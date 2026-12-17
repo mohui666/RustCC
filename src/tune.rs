@@ -148,12 +148,58 @@ pub(super) fn select(opts: &Options, args: &[String], out: &Path, dir: &Path) ->
         }
         Err(e) => eprintln!("rcc: skipping PGO: {e}"),
     }
-    for (name, flags) in variants {
-        let path = dir.join(name);
-        if let Err(e) = opts.native(&opts.inputs, &path, &flags) {
-            eprintln!("rcc: skipping {name}: {e}");
-            continue;
-        }
+    let gcc = env::var_os("RCC_GCC").unwrap_or_else(|| "gcc".into());
+    if Command::new(&gcc)
+        .arg("--version")
+        .output()
+        .is_ok_and(|version| {
+            version.status.success() && !String::from_utf8_lossy(&version.stdout).contains("clang")
+        })
+    {
+        variants.extend([
+            ("gcc-native", vec!["-O3", cpu()]),
+            ("gcc-unroll", vec!["-O3", cpu(), "-funroll-loops"]),
+            ("gcc-lto", vec!["-O3", cpu(), "-flto"]),
+        ]);
+    }
+    // Concurrent compiles are bounded. Never time a candidate while a build is running.
+    let jobs = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
+    let mut compiled = Vec::new();
+    for chunk in variants.chunks(jobs) {
+        std::thread::scope(|scope| {
+            let mut workers = Vec::new();
+            for &(name, ref flags) in chunk {
+                let path = dir.join(name);
+                let gcc = &gcc;
+                workers.push((
+                    name,
+                    scope.spawn(move || -> Result<PathBuf> {
+                        if name.starts_with("gcc-") {
+                            run(Command::new(gcc)
+                                .args(["-std=c89", "-pedantic-errors", "-ffp-contract=off"])
+                                .args(&opts.flags)
+                                .args(flags)
+                                .args(&opts.inputs)
+                                .arg("-lm")
+                                .arg("-o")
+                                .arg(&path))?;
+                        } else {
+                            opts.native(&opts.inputs, &path, flags)?;
+                        }
+                        Ok(path)
+                    }),
+                ));
+            }
+            for (name, worker) in workers {
+                match worker.join() {
+                    Ok(Ok(path)) => compiled.push((name, path)),
+                    Ok(Err(e)) => eprintln!("rcc: skipping {name}: {e}"),
+                    Err(_) => eprintln!("rcc: {name} worker failed"),
+                }
+            }
+        });
+    }
+    for (name, path) in compiled {
         if !matches!(measure(&path,args,None),Ok((answer,_)) if answer==reference) {
             eprintln!("rcc: rejected {name} during validation");
             continue;
@@ -169,7 +215,7 @@ pub(super) fn select(opts: &Options, args: &[String], out: &Path, dir: &Path) ->
     for round in 0..7 {
         let count = pool.len();
         for n in 0..count {
-            let c = &mut pool[(n + round * 3) % count];
+            let c = &mut pool[(n + round) % count];
             match measure(&c.path, args, None) {
                 Ok((answer, elapsed)) if answer == reference => c.samples.push(elapsed),
                 _ if c.name == "O3-native" => return Err("unstable baseline".into()),
