@@ -1,0 +1,26 @@
+name: C89
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y clang llvm lld qemu-system-x86 expect
+          rustup show
+      - name: Native C89
+        run: |
+          cargo fmt --all --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+      - name: Static Linux and RustLinux in QEMU
+        run: |
+          ./scripts/sysroot
+          ./scripts/check-cross
+      - name: Compare against Clang and GCC
+        run: ./scripts/bench

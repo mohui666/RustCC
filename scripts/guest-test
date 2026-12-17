@@ -1,0 +1,29 @@
+#!/usr/bin/expect -f
+set timeout 180
+spawn ./scripts/guest target/guest-ccc target/guest-llvm
+expect {
+    -exact {rl:/ $ } {}
+    timeout {exit 1}
+    eof {exit 1}
+}
+foreach i {0 1} {
+    send "/home/test$i\r"
+    expect {
+        -exact "C89 runtime OK" {}
+        -exact {rl:/ $ } {exit 1}
+        timeout {exit 1}
+        eof {exit 1}
+    }
+    expect {
+        -exact {rl:/ $ } {}
+        timeout {exit 1}
+        eof {exit 1}
+    }
+}
+send "shutdown\r"
+expect {
+    -exact "power off" {}
+    timeout {exit 1}
+    eof {exit 1}
+}
+expect eof

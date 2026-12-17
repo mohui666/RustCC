@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export PATH="/opt/homebrew/opt/llvm/bin:/usr/local/opt/llvm/bin:$PATH"
+cargo build --release --locked
+for backend in ccc llvm; do
+    target/release/rcc --target linux --backend "$backend" -O2 tests/c89.c -o "target/linux-$backend"
+    if [[ $(uname -s) == Linux && $(uname -m) == x86_64 ]]; then
+        "target/linux-$backend" | grep -Fx 'C89 runtime OK'
+    fi
+    target/release/rcc --target rustlinux --backend "$backend" -O2 tests/c89.c -o "target/guest-$backend"
+done
+./scripts/guest-test
