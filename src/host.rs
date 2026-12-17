@@ -40,7 +40,8 @@ pub fn entry() -> Result<u8> {
     let mut target = Target::Linux;
     let mut mode = None;
     let mut level = 1;
-    let mut extensions = false;
+    let mut gnu = false;
+    let mut pedantic = false;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--version" => {
@@ -49,7 +50,7 @@ pub fn entry() -> Result<u8> {
             }
             "--help" | "-h" => {
                 println!(
-                    "rcc [--target linux|rustlinux] [-O0|-O1|-O2] [-E|-c|-S] [-I dir] [-Dname=value] [-Uname] source.c ... [-o a.out]\nrcc [--run|--emit-ir|-fsyntax-only|-E] source.c ... [-- program arguments]\n--run interprets IR on the host. Both executable targets are x86-64 ELF."
+                    "rcc [--target linux|rustlinux] [-std=c89|-std=gnu89] [-pedantic-errors] [-O0|-O1|-O2] [-E|-c|-S] [-I dir] [-Dname=value] [-Uname] source.c ... [-o a.out]\nrcc [--run|--emit-ir|-fsyntax-only|-E] source.c ... [-- program arguments]\n--run interprets IR on the host. Both executable targets are x86-64 ELF."
                 );
                 return Ok(0);
             }
@@ -69,8 +70,9 @@ pub fn entry() -> Result<u8> {
             "-O0" => level = 0,
             "-O1" => level = 1,
             "-O2" => level = 2,
-            "-ansi" | "-std=c89" | "-std=c90" => extensions = false,
-            "-std=gnu89" => extensions = true,
+            "-ansi" | "-std=c89" | "-std=c90" => gnu = false,
+            "-std=gnu89" => gnu = true,
+            "-pedantic-errors" => pedantic = true,
             "--" => {
                 argv.extend(args);
                 break;
@@ -107,6 +109,8 @@ pub fn entry() -> Result<u8> {
     if !argv.is_empty() && mode.as_deref() != Some("--run") {
         return Err("rcc: program arguments require --run".into());
     }
+    let extensions = !pedantic;
+    let mut warnings = Vec::new();
     let optimize = level != 0;
     let mut units = Vec::new();
     let mut objects = Vec::new();
@@ -123,21 +127,20 @@ pub fn entry() -> Result<u8> {
         }
         let source = fs::read_to_string(input).map_err(|e| format!("{input}: {e}"))?;
         let mut pp = rustcc::Preprocessor::default();
-        pp.extensions = extensions;
         pp.includes.clone_from(&includes);
         if extensions {
-            pp.process(
-                "#define __builtin_expect(x,y) (x)\n#define __attribute__(x)\n",
-                "<builtins>",
-                0,
-            )
-            .map_err(|e| e.message)?;
+            pp.enable_extensions().map_err(|e| e.message)?;
         }
         pp.process(&defines, "<command>", 0)
             .map_err(|e| e.render("<command>", &defines))?;
         let mut words = pp
             .process(&source, input, 0)
             .map_err(|e| e.render(input, &source))?;
+        for w in pp.warnings {
+            if !gnu || w.message.starts_with("ignoring") {
+                eprintln!("{}", w.render_as(input, &source, "warning"));
+            }
+        }
         if mode.as_deref() == Some("-E") {
             printed.push_str(
                 &words
@@ -165,7 +168,7 @@ pub fn entry() -> Result<u8> {
         }
         return Ok(0);
     }
-    let diagnostic = |mut e: rustcc::Diagnostic| {
+    let render = |mut e: rustcc::Diagnostic, kind: &str| {
         if sources.is_empty() {
             return e.message;
         }
@@ -173,7 +176,15 @@ pub fn entry() -> Result<u8> {
             .partition_point(|v| v.0 <= e.offset)
             .saturating_sub(1)];
         e.offset -= base;
-        e.render(name, source)
+        e.render_as(name, source, kind)
+    };
+    let diagnostic = |e| render(e, "error");
+    let report = |warnings: Vec<rustcc::Diagnostic>| {
+        for w in warnings {
+            if !gnu || !w.message.ends_with("extension to C89") {
+                eprintln!("{}", render(w, "warning"));
+            }
+        }
     };
     if matches!(mode.as_deref(), Some("-c" | "-S")) {
         if inputs.len() != 1 {
@@ -182,12 +193,16 @@ pub fn entry() -> Result<u8> {
         let asm = mode.as_deref() == Some("-S");
         let default = Path::new(&inputs[0]).with_extension(if asm { "s" } else { "o" });
         let dest = output.as_deref().map_or(default.as_path(), Path::new);
-        let bytes = rustcc::relocatable(units, target, optimize, asm).map_err(diagnostic)?;
+        let bytes = rustcc::relocatable_with_warnings(units, target, optimize, asm, &mut warnings)
+            .map_err(diagnostic)?;
+        report(warnings);
         publish(&inputs, dest, &bytes, false)?;
         return Ok(0);
     }
     if !objects.is_empty() {
-        let bytes = rustcc::link(&objects, units, target, optimize).map_err(diagnostic)?;
+        let bytes = rustcc::link_with_warnings(&objects, units, target, optimize, &mut warnings)
+            .map_err(diagnostic)?;
+        report(warnings);
         publish(
             &inputs,
             Path::new(output.as_deref().unwrap_or("a.out")),
@@ -198,6 +213,7 @@ pub fn entry() -> Result<u8> {
     }
     let mut program =
         rustcc::build_units(units, mode.as_deref() == Some("-fsyntax-only")).map_err(diagnostic)?;
+    report(program.take_warnings());
     if level == 2 {
         program.optimize_size_and_calls();
     } else if optimize {

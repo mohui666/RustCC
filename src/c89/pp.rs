@@ -31,7 +31,7 @@ pub fn ident(s: &str) -> bool {
         .first()
         .is_some_and(|x| x.is_ascii_alphabetic() || *x == b'_')
 }
-fn translate(src: &str, extensions: bool) -> Result<String> {
+fn translate(src: &str, extensions: bool, warnings: &mut Vec<crate::Diagnostic>) -> Result<String> {
     let mut bytes = Vec::with_capacity(src.len());
     let mut raw = src.as_bytes();
     while let Some((&b, tail)) = raw.split_first() {
@@ -64,6 +64,7 @@ fn translate(src: &str, extensions: bool) -> Result<String> {
         } else if c == b'\'' || c == b'"' {
             quote = c;
         } else if extensions && out.as_bytes()[i..].starts_with(b"//") {
+            warnings.push(error(i, "// comment is an extension to C89"));
             let end = out[i..].find('\n').map_or(out.len(), |p| p + i);
             out.replace_range(i..end, &" ".repeat(end - i));
             i = end;
@@ -213,6 +214,7 @@ struct Definition {
 pub struct Preprocessor {
     defs: BTreeMap<String, Definition>,
     pub extensions: bool,
+    pub warnings: Vec<crate::Diagnostic>,
     saved: BTreeMap<String, Vec<Option<Definition>>>,
     pub includes: Vec<String>,
     path: String,
@@ -254,6 +256,15 @@ fn split_args(t: &[Word], i: &mut usize, at: usize) -> Result<Vec<Vec<Word>>> {
     Err(error(at, "unterminated macro invocation"))
 }
 impl Preprocessor {
+    pub fn enable_extensions(&mut self) -> Result<()> {
+        self.extensions = true;
+        self.process(
+            "#define __builtin_expect(x,y) (x)\n#define __attribute__(x)\n",
+            "<builtins>",
+            0,
+        )?;
+        Ok(())
+    }
     fn stamp(&self, date: bool) -> String {
         let seconds = self.timestamp.unwrap_or_default();
         if !date {
@@ -481,7 +492,7 @@ impl Preprocessor {
         }
         let orig = core::mem::replace(&mut self.path, path.into());
         let saved = self.line;
-        let text = translate(src, self.extensions)?;
+        let text = translate(src, self.extensions, &mut self.warnings)?;
         let mut out = Vec::new();
         let mut pending = Vec::new();
         let mut active = true;
@@ -539,6 +550,14 @@ impl Preprocessor {
                             let mut params = Vec::new();
                             while !t.get(i).is_some_and(|w| w.s == ")") {
                                 if self.extensions && t.get(i).is_some_and(|w| w.s == "...") {
+                                    if !t.get(i + 1).is_some_and(|w| w.s == ")") {
+                                        return Err(error(
+                                            pos,
+                                            "ellipsis must end macro parameters",
+                                        ));
+                                    }
+                                    self.warnings
+                                        .push(error(pos, "variadic macro is an extension to C89"));
                                     variadic = true;
                                     params.push("__VA_ARGS__".into());
                                     i += 1;
@@ -547,10 +566,21 @@ impl Preprocessor {
                                 let Some(w) = t.get(i).filter(|w| ident(&w.s)) else {
                                     return Err(error(pos, "invalid macro parameter"));
                                 };
+                                if params.contains(&w.s) {
+                                    return Err(error(pos, "duplicate macro parameter"));
+                                }
                                 params.push(w.s.to_owned());
                                 i += 1;
                                 if t.get(i).is_some_and(|w| w.s == ",") {
                                     i += 1;
+                                    if t.get(i).is_some_and(|w| w.s == ")") {
+                                        return Err(error(pos, "missing macro parameter"));
+                                    }
+                                } else if !t.get(i).is_some_and(|w| w.s == ")") {
+                                    return Err(error(
+                                        pos,
+                                        "expected comma or closing parenthesis",
+                                    ));
                                 }
                             }
                             i += 1;
@@ -645,7 +675,20 @@ impl Preprocessor {
                 }
             } else if active {
                 self.lines.push((pos, self.line));
-                pending.extend(tokens(line, pos)?);
+                let words = tokens(line, pos)?;
+                if self.extensions {
+                    for word in &words {
+                        if word.s == "__attribute__" {
+                            self.warnings
+                                .push(error(word.at, "ignoring unsupported GNU attribute"));
+                        }
+                        if word.s == "__builtin_expect" {
+                            self.warnings
+                                .push(error(word.at, "__builtin_expect is an extension to C89"));
+                        }
+                    }
+                }
+                pending.extend(words);
             }
             pos += line.len();
         }

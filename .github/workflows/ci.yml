@@ -15,7 +15,7 @@ jobs:
           cargo clippy --offline --locked --all-targets -- -D warnings
           cargo test --offline --locked
           cargo clippy --offline --locked --release --target x86_64-unknown-none --bin rcc -- -D warnings
-      - name: Run all upstream c89-tagged programs in compatibility mode
+      - name: Run every upstream c89-tagged program and report extension warnings
         run: ./scripts/c-testsuite
       - name: Compile and run stock Lua 5.1.5 with RustCC
         run: ./scripts/lua-test

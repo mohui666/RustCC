@@ -19,26 +19,42 @@ native=0
 if [[ $(uname -sm) == "Linux x86_64" ]]; then native=1; fi
 rcc() { env -i PATH=/no-tools "$bin" "$@" </dev/null; }
 run() {
-    rcc "$std" --run "$file" >vm.out 2>diagnostic && cmp -s vm.out "$file.expected" || return 1
+    rcc "${flags[@]}" --run "$file" >vm.out 2>diagnostic && cmp -s vm.out "$file.expected" || return 1
+    # Check that compatibility diagnostics and strict rejection agree. The
+    # output comparison above remains mandatory for every tagged program.
+    if [[ "${flags[*]}" == "-std=c89" ]]; then
+        if rcc -std=c89 -pedantic-errors -fsyntax-only "$file" 2>strict.log; then
+            if grep -q 'warning:' diagnostic; then echo "unexpected warning for $file"; return 1; fi
+        elif ! grep -q 'warning:' diagnostic || ! grep -q 'error:' strict.log; then
+            echo "missing extension diagnostic for $file"
+            return 1
+        fi
+    fi
     if (( native )); then
-        rcc "$std" "$file" -o executable 2>diagnostic && timeout 30 ./executable </dev/null >native.out &&
+        rcc "${flags[@]}" "$file" -o executable 2>diagnostic && timeout 30 ./executable </dev/null >native.out &&
             cmp -s native.out "$file.expected" || return 1
     fi
 }
 total=0
 accepted=0
 failed=0
-std=${1:--std=gnu89}
+with_warnings=0
+if [[ $# -eq 0 ]]; then set -- -std=c89; fi
+flags=("$@")
 for file in tests/single-exec/*.c; do
     grep -qx c89 "$file.tags" || continue
     total=$((total+1))
     if run; then
         accepted=$((accepted+1))
+        if grep -q 'warning:' diagnostic; then
+            with_warnings=$((with_warnings+1))
+            echo "WARN $file $(head -1 diagnostic)"
+        fi
     else
         echo "FAIL $file"
         head -1 diagnostic
         failed=$((failed+1))
     fi
 done
-echo "$std  $accepted/$total passed  VM=1 Linux_ELF=$native"
+echo "${flags[*]}  $accepted/$total passed  with_warnings=$with_warnings  VM=1 Linux_ELF=$native"
 [[ $failed == 0 && $total == 174 ]]

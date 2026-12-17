@@ -108,17 +108,19 @@ fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
 
 #[unsafe(no_mangle)]
 extern "C" fn _start(argc: usize, argv: *const *const u8) -> ! {
-    if argc != 4 {
-        fail("usage: rcc file.c -o executable");
+    let usage = "usage: rcc [-pedantic-errors] file.c -o executable";
+    if !matches!(argc, 4 | 5) {
+        fail(usage);
     }
-    // SAFETY: the guest loader supplies exactly argc valid NUL-terminated
-    // strings above the initial stack. Only indices 1 through 3 are used.
+    // SAFETY: the loader supplies argc valid NUL-terminated strings above
+    // the initial stack. The checked argument count covers all indices.
     let arg = |i: usize| unsafe { CStr::from_ptr((*argv.add(i)).cast()) };
-    if arg(2).to_bytes() != b"-o" {
-        fail("usage: rcc file.c -o executable");
+    let strict = argc == 5;
+    if strict && arg(1).to_bytes() != b"-pedantic-errors" || arg(argc - 2).to_bytes() != b"-o" {
+        fail(usage);
     }
-    let src = arg(1);
-    let dest = arg(3);
+    let src = arg(argc - 3);
+    let dest = arg(argc - 1);
     let fd = syscall(5, src.as_ptr() as usize, 0, 0);
     if fd < 0 {
         fail("rcc: cannot open input");
@@ -149,10 +151,19 @@ extern "C" fn _start(argc: usize, argv: *const *const u8) -> ! {
     };
     let mut pp = Preprocessor::default();
     pp.timestamp = Some(syscall(13, 0, 0, 0).max(0) as u64);
+    if !strict && let Err(e) = pp.enable_extensions() {
+        fail(&e.message);
+    }
     let result = pp
         .process(source, src.to_str().unwrap_or("input"), 0)
         .and_then(|tokens| build_units(alloc::vec![tokens], false))
         .and_then(|mut program| {
+            for w in pp.warnings.into_iter().chain(program.take_warnings()) {
+                let text = w.render_as(src.to_str().unwrap_or("input"), source, "warning");
+                if !write(2, text.as_bytes()) || !write(2, b"\n") {
+                    exit(2);
+                }
+            }
             program.optimize();
             program.executable(Target::RustLinux)
         });

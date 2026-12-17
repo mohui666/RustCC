@@ -49,49 +49,59 @@ pub enum Type {
         unspecified: bool,
     },
 }
-pub struct Types(pub Vec<Type>);
+// Each pointee can have one cached pointer type per qualification.
+pub struct Types {
+    pub entries: Vec<Type>,
+    pointers: Vec<[T; 2]>,
+}
 impl Default for Types {
     fn default() -> Self {
         use Type::*;
-        Self(vec![
-            Void,
-            Scalar(K::I8),
-            Scalar(K::U8),
-            Scalar(K::I16),
-            Scalar(K::U16),
-            Scalar(K::I),
-            Scalar(K::U),
-            Scalar(K::L),
-            Scalar(K::UL),
-            Scalar(K::F),
-            Scalar(K::D),
-        ])
+        Self {
+            entries: vec![
+                Void,
+                Scalar(K::I8),
+                Scalar(K::U8),
+                Scalar(K::I16),
+                Scalar(K::U16),
+                Scalar(K::I),
+                Scalar(K::U),
+                Scalar(K::L),
+                Scalar(K::UL),
+                Scalar(K::F),
+                Scalar(K::D),
+            ],
+            pointers: Vec::new(),
+        }
     }
 }
 impl core::ops::Index<T> for Types {
     type Output = Type;
     fn index(&self, i: T) -> &Type {
-        &self.0[i]
+        &self.entries[i]
     }
 }
 impl Types {
     pub fn add(&mut self, t: Type) -> T {
-        let n = self.0.len();
-        self.0.push(t);
+        let n = self.entries.len();
+        self.entries.push(t);
         n
     }
     pub fn ptr(&mut self, t: T) -> T {
         self.pointer(t, false)
     }
     pub fn pointer(&mut self, t: T, readonly: bool) -> T {
-        if let Some(id) = self
-            .0
-            .iter()
-            .position(|ty| matches!(*ty,Type::Ptr(p,q) if p==t&&q==readonly))
-        {
-            return id;
+        let index = usize::from(readonly);
+        if self.pointers.len() <= t {
+            self.pointers.resize(t + 1, [0; 2]);
         }
-        self.add(Type::Ptr(t, readonly))
+        let existing = self.pointers[t][index];
+        if existing != 0 {
+            return existing;
+        }
+        let id = self.add(Type::Ptr(t, readonly));
+        self.pointers[t][index] = id;
+        id
     }
     pub fn kind(&self, t: T) -> K {
         match self[t] {

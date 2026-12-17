@@ -225,10 +225,11 @@ impl Encoder {
                     }
                 }
                 Addr(n) | Local(n, _) => {
-                    self.raw(&[0x48, 0x8d, 0x85]);
-                    self.int(-(n as i32));
                     if let Local(_, k) = op {
-                        self.load(k);
+                        self.load(k, Some(n));
+                    } else {
+                        self.raw(&[0x48, 0x8d]);
+                        self.frame_offset(n);
                     }
                     self.raw(&[0x50]);
                 }
@@ -247,7 +248,7 @@ impl Encoder {
                     self.int(va);
                 }
                 Load(k) => {
-                    self.load(k);
+                    self.load(k, None);
                     self.raw(&[0x50]);
                 }
                 Store(k) => {
@@ -384,18 +385,37 @@ impl Encoder {
         }
         Ok(())
     }
-    fn load(&mut self, k: K) {
+    // ModR/M with destination RAX (or XMM0), using an RBP-relative
+    // operand. Most frame accesses fit in a signed byte displacement.
+    fn frame_offset(&mut self, slot: usize) {
+        let displacement = -(slot as i32);
+        if let Ok(d) = i8::try_from(displacement) {
+            self.raw(&[0x45, d as u8]);
+        } else {
+            self.raw(&[0x85]);
+            self.int(displacement);
+        }
+    }
+    fn load(&mut self, k: K, slot: Option<usize>) {
         use K::*;
         self.raw(match k {
-            I8 => &[0x48, 0x0f, 0xbe, 0],
-            U8 => &[0x0f, 0xb6, 0],
-            I16 => &[0x48, 0x0f, 0xbf, 0],
-            U16 => &[0x0f, 0xb7, 0],
-            I => &[0x48, 0x63, 0],
-            U => &[0x8b, 0],
-            F => &[0xf3, 0x0f, 0x5a, 0, 0x66, 0x48, 0x0f, 0x7e, 0xc0],
-            _ => &[0x48, 0x8b, 0],
+            I8 => &[0x48, 0x0f, 0xbe],
+            U8 => &[0x0f, 0xb6],
+            I16 => &[0x48, 0x0f, 0xbf],
+            U16 => &[0x0f, 0xb7],
+            I => &[0x48, 0x63],
+            U => &[0x8b],
+            F => &[0xf3, 0x0f, 0x5a],
+            _ => &[0x48, 0x8b],
         });
+        if let Some(n) = slot {
+            self.frame_offset(n);
+        } else {
+            self.raw(&[0]);
+        }
+        if k == F {
+            self.raw(&[0x66, 0x48, 0x0f, 0x7e, 0xc0]);
+        }
     }
     fn normalize(&mut self, k: K) {
         use K::*;

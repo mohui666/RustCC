@@ -9,6 +9,7 @@ impl Compiler {
                 return Err(self.err("unterminated block"));
             }
             if self.extensions && self.is_type() && self.next() != ":" {
+                self.warn("declaration after a statement is an extension to C89");
                 self.declare(false)?;
             } else {
                 self.statement()?;

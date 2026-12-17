@@ -88,7 +88,14 @@ cargo test --locked --offline
 | [Lua 5.1.5](scripts/lua-test) | 原始 30 个翻译单元，Linux 联合编译、RustLinux 分别编译再链接，执行[同一脚本](tests/workload.lua) |
 | [c-testsuite](scripts/c-testsuite) | 全部 174 个带 `c89` 标签的程序，核对退出状态和标准输出 |
 
-本地解释器在默认 `-std=c89` 下通过 154/174 项。`./scripts/c-testsuite -std=c89` 可复现 20 项失败，脚本会返回非零状态。这批程序包含与标准库原型冲突的声明、混合声明与语句、可变参数宏、`long long`、变长数组、语句表达式和 `_Generic`。脚本默认使用 `-std=gnu89` 兼容模式，解释器通过 174/174。该选项只支持部分扩展。
+宿主命令和 RustLinux 客体命令默认接受部分 C89 扩展并发出警告。加 `-pedantic-errors` 会拒绝这些扩展，宿主命令还支持 `-std=gnu89` 来关闭扩展语法警告。Rust 库入口 `analyze` 保留严格模式。
+
+| c-testsuite 验证方式 | 本地解释器结果 |
+| --- | --- |
+| `./scripts/c-testsuite`，默认 `-std=c89` | 174/174 通过，154 项无警告，20 项有警告 |
+| `./scripts/c-testsuite -std=c89 -pedantic-errors` | 154/174 通过，拒绝其余 20 项，脚本返回非零状态 |
+
+上游标签包含库函数返回类型声明冲突、混合声明与语句、可变参数宏、`long long`、变长数组、GNU 属性、语句表达式和 `_Generic`。默认脚本还检查严格模式的拒绝记录是否和警告对应。GNU 属性目前会提示并忽略，不能依赖其改变结构体布局或调用约定。
 
 ## 仍有限制
 

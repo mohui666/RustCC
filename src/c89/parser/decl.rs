@@ -51,9 +51,18 @@ impl Compiler {
         let mut unsigned = false;
         let mut short = false;
         let mut long = false;
+        let mut long_long = false;
         let mut base = None;
         let mut sign = false;
         loop {
+            if base.is_some()
+                && matches!(
+                    self.s(),
+                    "int" | "char" | "float" | "double" | "void" | "enum" | "struct" | "union"
+                )
+            {
+                return Err(self.err("conflicting type specifiers"));
+            }
             match self.s() {
                 "typedef" => storage = Storage::Alias,
                 "static" => storage = Storage::Internal,
@@ -67,14 +76,25 @@ impl Compiler {
                     sign = true;
                     unsigned = self.s() == "unsigned";
                 }
+                "short" if short => return Err(self.err("duplicate short specifier")),
                 "short" => short = true,
                 "long" => {
+                    if long_long {
+                        return Err(self.err("too many long specifiers"));
+                    }
+                    long_long = long;
+                    if long && self.extensions {
+                        self.warn("long long is an extension to C89");
+                    }
                     if long && !self.extensions {
                         return Err(self.err("long long is not C89"));
                     }
                     long = true;
                 }
-                "_Bool" if self.extensions => base = Some(UCHAR),
+                "_Bool" if self.extensions => {
+                    self.warn("_Bool is an extension to C89");
+                    base = Some(UCHAR);
+                }
                 "int" => base = Some(INT),
                 "float" => base = Some(FLOAT),
                 "double" => base = Some(DOUBLE),
@@ -100,6 +120,12 @@ impl Compiler {
                 _ => break,
             }
             self.i += 1;
+        }
+        if let Some(t) = base
+            && t != INT
+            && ((sign && t != CHAR) || short || long && (t != DOUBLE || long_long))
+        {
+            return Err(self.err("invalid type specifiers"));
         }
         let ty = match base.unwrap_or(INT) {
             INT if long && short => return Err(self.err("invalid integer type")),
@@ -253,7 +279,7 @@ impl Compiler {
             }
             self.need(";")?;
         }
-        self.types.0[ty] = Type::Record {
+        self.types.entries[ty] = Type::Record {
             tag,
             fields,
             size: size.next_multiple_of(align),
@@ -299,6 +325,7 @@ impl Compiler {
                     let n = match self.constant() {
                         Ok(n) => n,
                         Err(_) if self.extensions && !self.scopes.is_empty() => {
+                            self.warn("variable length array is an extension to C89");
                             self.i = start;
                             self.f.ops.truncate(mark);
                             let expr = self.expr(1)?;
@@ -410,11 +437,25 @@ impl Compiler {
             })
             .copied();
         if let Some(s) = old {
-            if let Loc::Function(id) = s.loc
-                && (self.types.compatible(s.ty, ty)
-                    || self.extensions
-                        && matches!((&self.types[s.ty],&self.types[ty]),(Type::Function{ret:a,..},Type::Function{ret:b,..}) if *a<=ULONG&&*b<=ULONG))
-            {
+            if let Loc::Function(id) = s.loc {
+                if !self.types.compatible(s.ty, ty) {
+                    // Some legacy sources redeclare an integer-returning library
+                    // routine with the wrong width. Accept only matching arguments
+                    // and convert the result at the call site.
+                    let legacy = self.extensions
+                        && id < self.library_end
+                        && self.s() == ";"
+                        && matches!((&self.types[s.ty],&self.types[ty]),
+                        (Type::Function{ret:a,params:p,varargs:v,..},Type::Function{ret:b,params:q,varargs:w,..})
+                        if (CHAR..=ULONG).contains(a)&&(CHAR..=ULONG).contains(b)&&v==w&&p.len()==q.len()
+                        && p.iter().zip(q).all(|(x,y)|self.types.compatible(x.ty,y.ty)));
+                    if !legacy {
+                        return Err(self.err(&format!("conflicting declaration of {name}")));
+                    }
+                    self.warn(&format!(
+                        "declaration of {name} changes its library return type"
+                    ));
+                }
                 if !internal {
                     self.statics
                         .names

@@ -33,5 +33,6 @@ target/install "$root" target/c89 /home/c89 target/symbols /home/symbols \
     examples/hello.c /home/hello.c examples/sieve.c /home/sieve.c \
     examples/sort.c /home/sort.c target/cross /home/cross \
     reference/tests/c89.c /home/c89.c reference/tests/symbols.c /home/symbols.c \
+    tests/extension.c /home/extension.c \
     tests/values.c /home/values.c tests/ops.c /home/ops.c tests/error.c /home/error.c "$@"
 "$os/scripts/qemu.sh" -drive file="$root",if=ide,index=1,format=raw,snapshot=on -snapshot

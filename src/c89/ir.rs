@@ -280,6 +280,7 @@ pub struct Module {
     pub data: Vec<u8>,
     pub main: usize,
     pub finish: Option<usize>,
+    pub warnings: Vec<crate::Diagnostic>,
 }
 impl Default for Module {
     fn default() -> Self {
@@ -291,6 +292,7 @@ impl Default for Module {
             data: vec![0; 8],
             main: 0,
             finish: None,
+            warnings: Vec::new(),
         }
     }
 }

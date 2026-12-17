@@ -520,10 +520,19 @@ impl Compiler {
             argc += 1;
         }
         self.emit(direct.map_or(Call(argc), |id| Direct(id, argc)));
+        if let Some(id) = direct
+            && id < self.library_end
+            && let Some(sym) = self.globals.names.get(&self.module.funcs[id].name)
+            && let Type::Function { ret: real, .. } = self.types[sym.ty]
+            && real != ret
+        {
+            self.emit(Cast(self.types.kind(real), self.types.kind(ret)));
+        }
         Ok(val(ret))
     }
     fn atom(&mut self) -> Result<Expr> {
         if self.extensions && self.eat("_Generic") {
+            self.warn("_Generic selection is an extension to C89");
             self.need("(")?;
             let start = self.f.ops.len();
             let operand = self.expr(1)?;
@@ -561,6 +570,7 @@ impl Compiler {
             return Ok(expr);
         }
         if self.extensions && self.s() == "(" && self.next() == "{" {
+            self.warn("statement expression is an extension to C89");
             self.i += 2;
             self.scopes.push(Scope::default());
             let mark = self.f.ops.len();

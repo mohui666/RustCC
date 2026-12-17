@@ -52,7 +52,13 @@ fn encoder(target: Target, heap: usize) -> Encoder {
         needs_heap: false,
     }
 }
-fn compile(units: Vec<Vec<Word>>, runtime: bool, target: Target, optimize: bool) -> Result<Object> {
+fn compile(
+    units: Vec<Vec<Word>>,
+    runtime: bool,
+    target: Target,
+    optimize: bool,
+    warnings: &mut Vec<crate::Diagnostic>,
+) -> Result<Object> {
     let (prefix, bodies) = library::select(&units)?;
     let mut c = Compiler::default();
     c.prelude(prefix)?;
@@ -68,6 +74,7 @@ fn compile(units: Vec<Vec<Word>>, runtime: bool, target: Target, optimize: bool)
     }
     let bindings = c.linkage();
     let mut m = c.finish(true)?;
+    warnings.append(&mut m.warnings);
     let mut e = encoder(target, m.data.len().next_multiple_of(16));
     let mut obj = Object {
         data: m.data,
@@ -146,7 +153,16 @@ pub fn relocatable(
     optimize: bool,
     assembly: bool,
 ) -> Result<Vec<u8>> {
-    let obj = compile(units, false, target, optimize)?;
+    relocatable_with_warnings(units, target, optimize, assembly, &mut Vec::new())
+}
+pub fn relocatable_with_warnings(
+    units: Vec<Vec<Word>>,
+    target: Target,
+    optimize: bool,
+    assembly: bool,
+    warnings: &mut Vec<crate::Diagnostic>,
+) -> Result<Vec<u8>> {
+    let obj = compile(units, false, target, optimize, warnings)?;
     if assembly {
         obj.assembly()
     } else {
@@ -370,12 +386,21 @@ pub fn link(
     target: Target,
     optimize: bool,
 ) -> Result<Vec<u8>> {
+    link_with_warnings(files, units, target, optimize, &mut Vec::new())
+}
+pub fn link_with_warnings(
+    files: &[Vec<u8>],
+    units: Vec<Vec<Word>>,
+    target: Target,
+    optimize: bool,
+    warnings: &mut Vec<crate::Diagnostic>,
+) -> Result<Vec<u8>> {
     let mut objects = Vec::new();
     for b in files {
         objects.push(read(b, target)?);
     }
     if !units.is_empty() {
-        objects.push(compile(units, false, target, optimize)?);
+        objects.push(compile(units, false, target, optimize, warnings)?);
     }
     let mut required = String::new();
     for obj in &objects {
@@ -387,7 +412,13 @@ pub fn link(
             }
         }
     }
-    let runtime = compile(vec![pp::tokens(&required, 0)?], true, target, optimize)?;
+    let runtime = compile(
+        vec![pp::tokens(&required, 0)?],
+        true,
+        target,
+        optimize,
+        warnings,
+    )?;
     objects.insert(0, runtime);
     let mut e = encoder(target, 0);
     let mut defs = BTreeMap::new();

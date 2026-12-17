@@ -66,6 +66,7 @@ struct Switch {
 }
 #[derive(Default)]
 pub struct Compiler {
+    library_end: usize,
     readonly: bool,
     last_expr: T,
     extensions: bool,
@@ -98,6 +99,17 @@ impl Compiler {
             .get(self.i)
             .or_else(|| self.ts.last())
             .map_or(0, |w| w.at)
+    }
+    fn warn(&mut self, msg: &str) {
+        let at = self.at();
+        if self
+            .module
+            .warnings
+            .last()
+            .is_none_or(|e| e.offset != at || e.message != msg)
+        {
+            self.module.warnings.push(error(at, msg));
+        }
     }
     fn err(&self, msg: &str) -> Diagnostic {
         error(self.at(), format!("{msg} near '{}'", self.s()))
@@ -208,6 +220,7 @@ impl Compiler {
     }
     pub fn prelude(&mut self, ts: Vec<Word>) -> Result<()> {
         self.unit(ts)?;
+        self.library_end = self.module.funcs.len();
         self.globals.names.append(&mut self.statics.names);
         self.globals.tags.append(&mut self.statics.tags);
         Ok(())

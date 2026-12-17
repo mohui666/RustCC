@@ -20,6 +20,9 @@ pub struct Diagnostic {
 }
 impl Diagnostic {
     pub fn render(&self, path: &str, source: &str) -> String {
+        self.render_as(path, source, "error")
+    }
+    pub fn render_as(&self, path: &str, source: &str, kind: &str) -> String {
         let before = source.get(..self.offset).unwrap_or(source);
         let line = before.bytes().filter(|&b| b == 10).count() + 1;
         let prefix = before.rsplit('\n').next().unwrap_or("");
@@ -30,7 +33,7 @@ impl Diagnostic {
             .map(|c| if c == '\t' { c } else { ' ' })
             .collect();
         format!(
-            "{path}:{line}:{col}: error: {}\n{row}\n{pad}^",
+            "{path}:{line}:{col}: {kind}: {}\n{row}\n{pad}^",
             self.message
         )
     }
@@ -45,7 +48,7 @@ fn error(offset: usize, msg: impl Into<String>) -> Diagnostic {
 
 pub struct Program(c89::ir::Module);
 #[cfg(not(target_os = "none"))]
-pub use c89::native::object::{link, relocatable};
+pub use c89::native::object::{link, link_with_warnings, relocatable, relocatable_with_warnings};
 pub use c89::pp::{Preprocessor, Word};
 pub fn analyze(source: &str) -> Result<Program> {
     let mut pp = Preprocessor::default();
@@ -55,6 +58,9 @@ pub fn build_units(units: Vec<Vec<Word>>, check: bool) -> Result<Program> {
     Ok(Program(c89::build(units, check)?))
 }
 impl Program {
+    pub fn take_warnings(&mut self) -> Vec<Diagnostic> {
+        core::mem::take(&mut self.0.warnings)
+    }
     pub fn optimize(&mut self) {
         for f in &mut self.0.funcs {
             f.optimize();

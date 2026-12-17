@@ -215,3 +215,88 @@ int main(int argc,char **argv) {
     fs::remove_dir_all(dir)?;
     Ok(())
 }
+
+#[test]
+fn extension_warnings_and_strict_diagnostics() -> Result {
+    let dir = std::env::temp_dir().join(format!("rustcc-diagnostics-{}", std::process::id()));
+    fs::create_dir(&dir)?;
+    let rcc = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_rcc"))
+            .args(args)
+            .arg("case.c")
+            .current_dir(&dir)
+            .env_clear()
+            .env("PATH", "/no-tools")
+            .output()
+    };
+    for (src, expected) in [
+        (
+            "int strlen(char *); int main(void){return strlen(\"test\")-4;}",
+            "library return type",
+        ),
+        (
+            "#define SUM(x,...) ((x)+(__VA_ARGS__))\nint main(void){return SUM(1,2)-3;}",
+            "variadic macro",
+        ),
+        (
+            "int main(void){int a=3; a++; int b=a; return b-4;}",
+            "declaration after",
+        ),
+        ("int main(void){long long x=7;return x-7;}", "long long"),
+        (
+            "int main(void){int n=3; int a[n]; a[2]=5; return a[2]+sizeof a-17;}",
+            "variable length",
+        ),
+        (
+            "int main(void){return _Generic(42, int: 0, default: 1);}",
+            "_Generic",
+        ),
+        (
+            "int main(void){return ({ int x=3; x-3; });}",
+            "statement expression",
+        ),
+        ("int main(void){ // extension\nreturn 0;}", "// comment"),
+    ] {
+        fs::write(dir.join("case.c"), src)?;
+        for args in [
+            &["--run"][..],
+            &["-std=c89", "-c"],
+            &["-S"],
+            &["-fsyntax-only"],
+        ] {
+            let output = rcc(args)?;
+            let diagnostic = String::from_utf8_lossy(&output.stderr);
+            assert!(output.status.success(), "{src}: {diagnostic}");
+            assert!(
+                diagnostic.contains("warning:") && diagnostic.contains(expected),
+                "{src}: {diagnostic}"
+            );
+        }
+        let strict = rcc(&["-pedantic-errors", "-std=c89", "-fsyntax-only"])?;
+        assert!(
+            !strict.status.success(),
+            "accepted {src} without a diagnostic"
+        );
+        assert!(String::from_utf8_lossy(&strict.stderr).contains("error:"));
+    }
+    fs::write(dir.join("a.out"), b"old")?;
+    for src in [
+        "int strlen(int);int main(void){return 0;}",
+        "int f(int);long f(int);int main(void){return 0;}",
+        "int f(char *);int f(int);int main(void){return 0;}",
+        "#define F(...)\nint main(void){return missing;}",
+        "#define F(a,...,b) a\nint main(void){return 0;}",
+        "#define F(a,a) a\nint main(void){return 0;}",
+        "int main(void){long long long x;return 0;}",
+        "int main(void){unsigned float x;return 0;}",
+    ] {
+        fs::write(dir.join("case.c"), src)?;
+        for mode in ["-std=c89", "-std=gnu89"] {
+            let out = rcc(&[mode])?;
+            assert!(!out.status.success(), "accepted {src} in {mode}");
+            assert_eq!(fs::read(dir.join("a.out"))?, b"old");
+        }
+    }
+    fs::remove_dir_all(dir)?;
+    Ok(())
+}
