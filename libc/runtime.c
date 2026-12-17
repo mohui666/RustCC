@@ -1,0 +1,791 @@
+/* RustCC C89 runtime. Each marked function is compiled on demand.
+   OS calls, stack argument traversal and nonlocal jumps use compiler primitives. */
+typedef unsigned long size_t;
+typedef long ptrdiff_t;
+typedef int wchar_t;
+typedef long time_t;
+typedef long clock_t;
+typedef int sig_atomic_t;
+typedef char *va_list;
+typedef long fpos_t;
+typedef long jmp_buf[8];
+typedef void (*__handler)(int);
+typedef void (*__callback)(void);
+typedef int (*__cmp)(const void *, const void *);
+typedef struct { int quot, rem; } div_t;
+typedef struct { long quot, rem; } ldiv_t;
+typedef struct { int fd, eof, bad, push, temp; char path[32]; } FILE;
+struct tm { int tm_sec,tm_min,tm_hour,tm_mday,tm_mon,tm_year,tm_wday,tm_yday,tm_isdst; };
+struct lconv {
+    char *decimal_point,*thousands_sep,*grouping,*int_curr_symbol,*currency_symbol;
+    char *mon_decimal_point,*mon_thousands_sep,*mon_grouping,*positive_sign,*negative_sign;
+    char int_frac_digits,frac_digits,p_cs_precedes,p_sep_by_space,n_cs_precedes;
+    char n_sep_by_space,p_sign_posn,n_sign_posn;
+};
+int errno;
+FILE __in, __out={1}, __err={2};
+unsigned __seed=1;
+__handler __signals[32];
+__callback __callbacks[32];
+int __count;
+char *__arena;
+unsigned long __used;
+struct __alloc { size_t n; struct __alloc *next; };
+struct __alloc *__free;
+struct tm __calendar;
+struct lconv __locale;
+int __tmpnum;
+char __tmpname[32];
+char __datebuf[80];
+/*@*/
+int isupper(int c){return c>='A' && c<='Z';}
+/*@*/
+int islower(int c){return c>='a' && c<='z';}
+/*@*/
+int isalpha(int c){return islower(c)||isupper(c);}
+/*@*/
+int isdigit(int c){return c>='0' && c<='9';}
+/*@*/
+int isalnum(int c){return isdigit(c)||isalpha(c);}
+/*@*/
+int isspace(int c){return c==' '||(c>=9 && c<=13);}
+/*@*/
+int iscntrl(int c){return (c>=0&&c<32)||c==127;}
+/*@*/
+int isgraph(int c){return c>=33&&c<=126;}
+/*@*/
+int isprint(int c){return c>=32&&c<=126;}
+/*@*/
+int ispunct(int c){return isgraph(c)&&!isalnum(c);}
+/*@*/
+int isxdigit(int c){return isdigit(c)||(c>='a'&&c<='f')||(c>='A'&&c<='F');}
+/*@*/
+int toupper(int c){return islower(c)?c-32:c;}
+/*@*/
+int tolower(int c){return isupper(c)?c+32:c;}
+/*@*/
+void *memcpy(void *dst,const void *src,size_t n){
+    unsigned char *p=dst;const unsigned char *q=src;
+    while(n--) *p++=*q++;
+    return dst;
+}
+/*@*/
+void *memmove(void *dst,const void *src,size_t n){
+    unsigned char *p=dst;const unsigned char *q=src;
+    if(p>q){while(n){--n;p[n]=q[n];}}else memcpy(dst,src,n);
+    return dst;
+}
+/*@*/
+void *memset(void *dst,int ch,size_t n){unsigned char *p=dst;while(n--) *p++=ch;return dst;}
+/*@*/
+int memcmp(const void *a,const void *b,size_t n){
+    const unsigned char *p=a,*q=b;
+    while(n--){if(*p!=*q)return *p-*q;p++;q++;}return 0;
+}
+/*@*/
+void *memchr(const void *s,int c,size_t n){
+    const unsigned char *p=s;while(n--){if(*p==(unsigned char)c)return (void *)p;p++;}return 0;
+}
+/*@*/
+size_t strlen(const char *s){const char *p=s;while(*p)p++;return p-s;}
+/*@*/
+char *strcpy(char *p,const char *s){char *d=p;while((*d++=*s++)!=0){}return p;}
+/*@*/
+char *strncpy(char *p,const char *s,size_t n){char *d=p;while(n--){*d++=*s;if(*s)s++;}return p;}
+/*@*/
+char *strcat(char *p,const char *s){strcpy(p+strlen(p),s);return p;}
+/*@*/
+char *strncat(char *p,const char *s,size_t n){char *d=p+strlen(p);while(n--&&*s)*d++=*s++;*d=0;return p;}
+/*@*/
+int strcmp(const char *p,const char *q){while(*p&&*p==*q){p++;q++;}return (unsigned char)*p-(unsigned char)*q;}
+/*@*/
+int strncmp(const char *p,const char *q,size_t n){while(n&&*p&&*p==*q){p++;q++;n--;}return n?(unsigned char)*p-(unsigned char)*q:0;}
+/*@*/
+int strcoll(const char *p,const char *q){return strcmp(p,q);}
+/*@*/
+size_t strxfrm(char *p,const char *s,size_t n){if(n)strncpy(p,s,n);return strlen(s);}
+/*@*/
+char *strchr(const char *s,int c){while(*s&&*s!=(char)c)s++;return *s==(char)c?(char *)s:(char *)0;}
+/*@*/
+char *strrchr(const char *s,int c){char *p=0;do{if(*s==(char)c)p=(char *)s;}while(*s++);return p;}
+/*@*/
+size_t strspn(const char *s,const char *set){size_t n=0;while(s[n]&&strchr(set,s[n]))n++;return n;}
+/*@*/
+size_t strcspn(const char *s,const char *set){size_t n=0;while(s[n]&&!strchr(set,s[n]))n++;return n;}
+/*@*/
+char *strpbrk(const char *s,const char *set){s+=strcspn(s,set);return *s?(char *)s:(char *)0;}
+/*@*/
+char *strstr(const char *s,const char *p){size_t n=strlen(p);if(!n)return (char *)s;while(*s){if(!strncmp(s,p,n))return (char *)s;s++;}return 0;}
+/*@*/
+char *strtok(char *s,const char *sep){
+    static char *next;char *p;
+    if(s)next=s;
+    if(!next)return 0;
+    p=next+strspn(next,sep);if(!*p){next=0;return 0;}
+    next=p+strcspn(p,sep);if(*next)*next++=0;
+    return p;
+}
+/*@*/
+char *strerror(int n){if(n==0)return "Success";if(n==33)return "Domain error";if(n==34)return "Range error";if(n==2)return "No such file";return "Unknown error";}
+/*@*/
+void *malloc(size_t n){
+    struct __alloc *p,**link=&__free;
+    if(!__arena)__arena=(char *)__heap();
+    if(n>524272UL){errno=12;return 0;}
+    n=(n+15UL)&~15UL;
+    while(*link){
+        p=*link;
+        if(p->n>=n){*link=p->next;return p+1;}
+        link=&p->next;
+    }
+    if(__used+sizeof(*p)+n>524288UL){errno=12;return 0;}
+    p=(struct __alloc *)(__arena+__used);
+    p->n=n;__used+=n+sizeof(*p);return p+1;
+}
+/*@*/
+void free(void *ptr){struct __alloc *p;if(!ptr)return;p=(struct __alloc *)ptr-1;p->next=__free;__free=p;}
+/*@*/
+void *calloc(size_t n,size_t size){
+    void *p;if(size&&n>~0UL/size)return 0;p=malloc(n*size);if(p)memset(p,0,n*size);return p;
+}
+/*@*/
+void *realloc(void *ptr,size_t n){
+    void *q;size_t old;
+    if(!ptr)return malloc(n);
+    if(!n){free(ptr);return 0;}
+    old=((struct __alloc *)ptr-1)->n;
+    if(n<=old)return ptr;
+    q=malloc(n);if(q){memcpy(q,ptr,old);free(ptr);}return q;
+}
+/*@*/
+void qsort(void *base,size_t count,size_t width,__cmp cmp){
+    unsigned char *p=base,tmp;size_t gap,i,j,k;
+    for(gap=count/2;gap;gap/=2)for(i=gap;i<count;i++){
+        for(j=i;j>=gap&&cmp(p+(j-gap)*width,p+j*width)>0;j-=gap){
+            for(k=0;k<width;k++){
+                tmp=p[(j-gap)*width+k];p[(j-gap)*width+k]=p[j*width+k];p[j*width+k]=tmp;
+            }
+        }
+    }
+}
+/*@*/
+void *bsearch(const void *key,const void *base,size_t n,size_t width,__cmp cmp){
+    const char *p=base;size_t mid;int c;
+    while(n){mid=n/2;c=cmp(key,p+mid*width);if(!c)return (void *)(p+mid*width);
+        if(c<0)n=mid;else{p+=(mid+1)*width;n-=mid+1;}}
+    return 0;
+}
+/*@*/
+int abs(int v){return v<0?-v:v;}
+/*@*/
+long labs(long v){return v<0?-v:v;}
+/*@*/
+div_t div(int a,int b){div_t d;d.quot=a/b;d.rem=a%b;return d;}
+/*@*/
+ldiv_t ldiv(long a,long b){ldiv_t d;d.quot=a/b;d.rem=a%b;return d;}
+/*@*/
+void srand(unsigned seed){__seed=seed;}
+/*@*/
+int rand(void){__seed=__seed*1103515245U+12345U;return (__seed>>1)&2147483647;}
+/*@*/
+unsigned long __parse_int(const char *s,char **end,int base,int sign){
+    const char *p=s,*start;unsigned long value=0,max;int d,neg=0,overflow=0;
+    while(isspace(*p))p++;
+    if(*p=='+'||*p=='-')neg=*p++=='-';
+    if((!base||base==16)&&p[0]=='0'&&tolower(p[1])=='x'&&isxdigit(p[2])){base=16;p+=2;}
+    if(!base)base=*p=='0'?8:10;
+    max=sign?(neg?9223372036854775808UL:9223372036854775807UL):~0UL;
+    start=p;
+    while(isalnum(*p)){
+        d=isdigit(*p)?*p-'0':tolower(*p)-'a'+10;
+        if(d>=base)break;
+        if(value>(max-d)/base)overflow=1;
+        value=value*base+d;p++;
+    }
+    if(end)*end=(char *)(p==start?s:p);
+    if(overflow){errno=34;value=max;}
+    return neg&&(!overflow||sign)?-value:value;
+}
+/*@*/
+unsigned long strtoul(const char *s,char **end,int base){return __parse_int(s,end,base,0);}
+/*@*/
+long strtol(const char *s,char **end,int base){return (long)__parse_int(s,end,base,1);}
+/*@*/
+int atoi(const char *s){return (int)strtol(s,0,10);}
+/*@*/
+long atol(const char *s){return strtol(s,0,10);}
+/*@*/
+double strtod(const char *s,char **end){
+    const char *p=s,*start,*mark;double v=0.0,scale=1.0;int neg=0,exp=0,minus=0,have=0;
+    while(isspace(*p))p++;
+    if(*p=='+'||*p=='-')neg=*p++=='-';
+    start=p;
+    while(isdigit(*p)){v=v*10+(*p++-'0');have=1;}
+    if(*p=='.'){p++;while(isdigit(*p)){scale*=0.1;v+=(*p++-'0')*scale;have=1;}}
+    if(have&&tolower(*p)=='e'){
+        mark=p++;if(*p=='-'||*p=='+')minus=*p++=='-';
+        if(!isdigit(*p))p=mark;
+        else{
+            while(isdigit(*p)){if(exp<400)exp=exp*10+(*p-'0');p++;}
+            while(exp-->0)v=minus?v/10:v*10;
+        }
+    }
+    if(end)*end=(char *)(have?p:s);return neg?-v:v;
+}
+/*@*/
+double atof(const char *s){return strtod(s,0);}
+/*@*/
+int mblen(const char *s,size_t n){if(!s)return 0;if(!n||(unsigned char)*s>127)return -1;return *s!=0;}
+/*@*/
+int mbtowc(wchar_t *wc,const char *s,size_t n){int m=mblen(s,n);if(m>=0&&s&&wc)*wc=*s;return m;}
+/*@*/
+int wctomb(char *s,wchar_t wc){if(!s)return 0;if(wc>127||wc<0)return -1;*s=wc;return 1;}
+/*@*/
+size_t mbstowcs(wchar_t *s,const char *p,size_t n){size_t i=0;while(i<n){if(mbtowc(s+i,p+i,1)<0)return ~0UL;if(!p[i])break;i++;}return i;}
+/*@*/
+size_t wcstombs(char *s,const wchar_t *p,size_t n){size_t i=0;while(i<n){if(wctomb(s+i,p[i])<0)return ~0UL;if(!p[i])break;i++;}return i;}
+/*@*/
+char *setlocale(int category,const char *name){if(category<0||category>5)return 0;if(!name||!*name||!strcmp(name,"C"))return "C";return 0;}
+/*@*/
+struct lconv *localeconv(void){
+    __locale.decimal_point=".";
+    __locale.thousands_sep=__locale.grouping=__locale.int_curr_symbol=__locale.currency_symbol="";
+    __locale.mon_decimal_point=__locale.mon_thousands_sep=__locale.mon_grouping="";
+    __locale.positive_sign=__locale.negative_sign="";
+    memset(&__locale.int_frac_digits,127,8);return &__locale;
+}
+/*@*/
+int atexit(__callback callback){if(__count==32)return 1;__callbacks[__count++]=callback;return 0;}
+/*@*/
+void __rcc_finish(void){while(__count)__callbacks[--__count]();}
+/*@*/
+void exit(int status){__rcc_finish();__exit(status);}
+/*@*/
+void abort(void){raise(6);__exit(134);}
+/*@*/
+char *getenv(const char *name){
+    char **v=(char **)__env();
+    size_t n=strlen(name);
+    if(v&&n)while(*v){if(strncmp(*v,name,n)==0&&(*v)[n]=='=')return *v+n+1;v++;}
+    return 0;
+}
+/*@*/
+int system(const char *s){return (int)__shell(s);}
+/*@*/
+__handler signal(int n,__handler handler){
+    __handler prev;
+    if(n<=0||n>=32)return (__handler)-1;
+    prev=__signals[n];__signals[n]=handler;return prev;
+}
+/*@*/
+int raise(int n){
+    __handler h;
+    if(n<=0||n>=32)return 1;
+    h=__signals[n];if(!h)__exit(128+n);
+    if(h!=(__handler)1){__signals[n]=0;h(n);}return 0;
+}
+/*@*/
+void longjmp(jmp_buf buf,int val){__restore(buf,val);}
+/*@*/
+void __assert_fail(char *text,char *file,int line){printf("%s:%d: assertion failed: %s\n",file,line,text);abort();}
+/*@*/
+size_t fwrite(const void *ptr,size_t width,size_t n,FILE *f){
+    const char *s=ptr;size_t len=width*n,done=0;long r;
+    if(!width||!n)return 0;
+    while(done<len){r=__write(f->fd,s+done,len-done>4096?4096:len-done);if(r<=0){f->bad=1;break;}done+=r;}
+    return done/width;
+}
+/*@*/
+size_t fread(void *ptr,size_t width,size_t n,FILE *f){
+    char *s=ptr;size_t len=width*n,done=0;long r;
+    if(!width||!n)return 0;
+    if(f->push){*s=f->push-1;f->push=0;done++;}
+    while(done<len){r=__read(f->fd,s+done,len-done>4096?4096:len-done);
+        if(r==0){f->eof=1;break;}if(r<0){f->bad=1;break;}done+=r;}
+    return done/width;
+}
+/*@*/
+int fputc(int c,FILE *f){unsigned char b=c;return fwrite(&b,1,1,f)==1?b:-1;}
+/*@*/
+int putc(int c,FILE *f){return fputc(c,f);}
+/*@*/
+int putchar(int c){return fputc(c,&__out);}
+/*@*/
+int fgetc(FILE *f){unsigned char c;return fread(&c,1,1,f)==1?c:-1;}
+/*@*/
+int getc(FILE *f){return fgetc(f);}
+/*@*/
+int getchar(void){return fgetc(&__in);}
+/*@*/
+int ungetc(int c,FILE *f){if(f->push||c==-1)return -1;f->push=(unsigned char)c+1;f->eof=0;return (unsigned char)c;}
+/*@*/
+int fputs(const char *s,FILE *f){size_t n=strlen(s);return fwrite(s,1,n,f)==n?0:-1;}
+/*@*/
+int puts(const char *s){if(fputs(s,&__out)<0)return -1;return putchar('\n');}
+/*@*/
+char *fgets(char *s,int n,FILE *f){
+    int i=0,c;
+    while(i+1<n){c=fgetc(f);if(c==-1){if(i==0)return 0;break;}s[i++]=c;if(c=='\n')break;}
+    s[i]=0;return s;
+}
+/*@*/
+char *gets(char *s){int c;char *p=s;while((c=getchar())!=-1&&c!='\n')*p++=c;if(c==-1&&p==s)return 0;*p=0;return s;}
+/*@*/
+int ferror(FILE *f){return f->bad;}
+/*@*/
+int feof(FILE *f){return f->eof;}
+/*@*/
+void clearerr(FILE *f){f->bad=f->eof=0;}
+/*@*/
+int fflush(FILE *f){return f&&f->bad?-1:0;}
+/*@*/
+int setvbuf(FILE *f,char *buf,int mode,size_t n){if(mode<0||mode>2)return -1;return 0;}
+/*@*/
+void setbuf(FILE *f,char *buf){setvbuf(f,buf,buf?0:2,1024);}
+/*@*/
+FILE *fopen(const char *path,const char *mode){
+    int flags,fd;FILE *fp;
+    if(!mode||!*mode)return 0;
+    flags=strchr(mode,'+')?2:(*mode=='r'?0:1);
+    if(*mode=='w')flags|=64|512;else if(*mode=='a')flags|=64|1024;else if(*mode!='r')return 0;
+    fd=__open(path,flags,0666);
+    if(fd<0){errno=-fd;return 0;}
+    fp=calloc(1,sizeof(FILE));if(!fp){__close(fd);return 0;}
+    fp->fd=fd;return fp;
+}
+/*@*/
+int fclose(FILE *f){
+    int status=__close(f->fd);
+    if(f->temp)__delete(f->path);
+    if(f!=&__in&&f!=&__out&&f!=&__err)free(f);
+    return status<0?-1:0;
+}
+/*@*/
+FILE *freopen(const char *name,const char *mode,FILE *f){
+    FILE *p;__close(f->fd);p=fopen(name,mode);if(!p)return 0;*f=*p;free(p);return f;
+}
+/*@*/
+int fseek(FILE *f,long pos,int origin){
+    long result;
+    if(origin==1&&f->push)--pos;
+    result=__seek(f->fd,pos,origin);if(result<0)return -1;f->eof=f->push=0;return 0;
+}
+/*@*/
+long ftell(FILE *f){return __seek(f->fd,0,1)-(f->push!=0);}
+/*@*/
+int fgetpos(FILE *f,fpos_t *p){*p=ftell(f);return *p<0?-1:0;}
+/*@*/
+int fsetpos(FILE *f,const fpos_t *p){return fseek(f,*p,0);}
+/*@*/
+void rewind(FILE *f){fseek(f,0,0);clearerr(f);}
+/*@*/
+int remove(const char *p){return __delete(p)<0?-1:0;}
+/*@*/
+int rename(const char *a,const char *b){return __rename(a,b)<0?-1:0;}
+/*@*/
+char *tmpnam(char *out){
+    unsigned n;char *p;
+    if(!out)out=__tmpname;
+    do{
+        strcpy(out,"/tmp/rcc");p=out+8;n=++__tmpnum;
+        do{*p++='0'+n%10;n/=10;}while(n);*p=0;
+        n=__open(out,0,0);if((int)n>=0)__close(n);
+    }while((int)n>=0);
+    return out;
+}
+/*@*/
+FILE *tmpfile(void){
+    FILE *f;char name[32];int fd;
+    tmpnam(name);fd=__open(name,2|64|128,0600);if(fd<0)return 0;
+    f=calloc(1,sizeof(FILE));if(!f){__close(fd);__delete(name);return 0;}
+    f->temp=1;strcpy(f->path,name);f->fd=fd;return f;
+}
+/*@*/
+void perror(const char *s){if(s&&*s){fputs(s,&__err);fputs(": ",&__err);}fputs(strerror(errno),&__err);fputc('\n',&__err);}
+/*@*/
+int __float_text(char *dst,double v,int fmt,int precision,int alt){
+    int e=0,i,n=0,d,g=fmt=='g'||fmt=='G',sci=fmt=='e'||fmt=='E',end;
+    double half=0.5;
+    if(v!=v){strcpy(dst,"nan");return 3;}
+    if(v>1.7976931348623157e308){strcpy(dst,"inf");return 3;}
+    if(precision<0)precision=6;
+    if(precision>100)precision=100;
+    if(v>0){while(v>=10){v/=10;e++;}while(v<1){v*=10;e--;}}
+    if(g){if(!precision)precision=1;sci=e< -4||e>=precision;precision-=sci?1:e+1;}
+    end=sci?precision:e+precision;
+    for(i=0;i<end;i++)half*=0.1;
+    if(end>=0)v+=half;else if(end==-1&&v>=5){v=1;e++;}else v=0;
+    if(v>=10){v/=10;e++;}
+    for(i=sci?0:(e>0?e:0);i>=-precision;i--){
+        if(i==-1)dst[n++]='.';
+        d=0;
+        if(sci||i<=e){d=(int)v;if(d>9)d=9;v=(v-d)*10;}
+        dst[n++]='0'+d;
+    }
+    if(!precision&&alt)dst[n++]='.';
+    if(g&&!alt&&precision>0){while(n&&dst[n-1]=='0')n--;if(n&&dst[n-1]=='.')n--;}
+    if(sci){
+        dst[n++]=fmt=='E'||fmt=='G'?'E':'e';dst[n++]=e<0?'-':'+';
+        if(e<0)e=-e;
+        if(e>=100)dst[n++]='0'+e/100;
+        dst[n++]='0'+e/10%10;dst[n++]='0'+e%10;
+    }
+    dst[n]=0;return n;
+}
+/*@*/
+int __format(FILE *stream,char *dest,const char *fmt,va_list ap){
+    int n=0,i,width,prec,base,len,left,zero,sign,space,alt,wide,negative,extra,zeros;
+    char buf[480],prefix[4],c,*s,*digits;
+    unsigned long u;long v;double real;
+    while(*fmt){
+        if(*fmt!='%'){
+            len=0;while(fmt[len]&&fmt[len]!='%')len++;
+            if(dest)memcpy(dest+n,fmt,len);else if(fwrite(fmt,1,len,stream)!=len)return -1;
+            n+=len;fmt+=len;continue;
+        }
+        fmt++;left=zero=sign=space=alt=0;
+        while(*fmt&&strchr("-+ 0#",*fmt)){
+            if(*fmt=='-')left=1;if(*fmt=='0')zero=1;if(*fmt=='+')sign=1;
+            if(*fmt==' ')space=1;if(*fmt=='#')alt=1;fmt++;
+        }
+        width=0;prec=-1;
+        if(*fmt=='*'){width=*(int *)ap;ap-=8;fmt++;if(width<0){left=1;width=-width;}}
+        else while(isdigit(*fmt))width=width*10+*fmt++-'0';
+        if(*fmt=='.'){
+            fmt++;prec=0;
+            if(*fmt=='*'){prec=*(int *)ap;ap-=8;fmt++;}
+            else while(isdigit(*fmt))prec=prec*10+*fmt++-'0';
+        }
+        wide=0;if(*fmt=='l'||*fmt=='L'){wide=1;fmt++;}else if(*fmt=='h'){wide=-1;fmt++;}
+        c=*fmt++;len=extra=zeros=negative=0;s=buf;
+        if(c=='%'){buf[0]='%';len=1;}
+        else if(c=='c'){buf[0]=*(int *)ap;ap-=8;len=1;}
+        else if(c=='s'){
+            s=*(char **)ap;ap-=8;if(!s)s="(null)";
+            while((prec<0||len<prec)&&s[len])len++;
+        }else if(c=='n'){
+            if(wide==1)**(long **)ap=n;else if(wide<0)**(short **)ap=n;else **(int **)ap=n;
+            ap-=8;continue;
+        }else if(c&&strchr("feEgG",c)){
+            real=*(double *)ap;ap-=8;negative=real<0;
+            if(negative)real=-real;
+            len=__float_text(buf,real,c,prec,alt);
+            if(negative||sign||space)prefix[extra++]=negative?'-':sign?'+':' ';
+        }else if(c&&strchr("diuxXop",c)){
+            base=c=='o'?8:c=='x'||c=='X'||c=='p'?16:10;
+            digits=c=='X'?"0123456789ABCDEF":"0123456789abcdef";
+            if(c=='d'||c=='i'){
+                v=wide==1?*(long *)ap:wide<0?*(short *)ap:*(int *)ap;
+                negative=v<0;u=negative?0UL-(unsigned long)v:(unsigned long)v;
+                if(negative||sign||space)prefix[extra++]=negative?'-':sign?'+':' ';
+            }else u=wide==1||c=='p'?*(unsigned long *)ap:wide<0?*(unsigned short *)ap:*(unsigned *)ap;
+            ap-=8;
+            if(c=='p'||(alt&&base==16&&u)){prefix[extra++]='0';prefix[extra++]=c=='X'?'X':'x';}
+            s=buf+479;
+            if(u||prec!=0)do{*--s=digits[u%base];len++;u/=base;}while(u);
+            if(alt&&base==8&&(!len||*s!='0')&&prec<=len)prec=len+1;
+            if(prec>=0){zero=0;if(prec>len)zeros=prec-len;}
+        }else return -1;
+        width-=len+extra+zeros;
+        if(!left&&!zero)while(width-->0){if(dest)dest[n]=' ';else fputc(' ',stream);n++;}
+        for(i=0;i<extra;i++){if(dest)dest[n]=prefix[i];else fputc(prefix[i],stream);n++;}
+        if(!left&&zero&&width>0)zeros+=width;
+        while(zeros-->0){if(dest)dest[n]='0';else fputc('0',stream);n++;}
+        if(dest)memcpy(dest+n,s,len);else if(fwrite(s,1,len,stream)!=len)return -1;
+        n+=len;
+        if(left)while(width-->0){if(dest)dest[n]=' ';else fputc(' ',stream);n++;}
+    }
+    if(dest)dest[n]=0;
+    return n;
+}
+/*@*/
+int printf(const char *fmt,...){return __format(&__out,0,fmt,__rcc_va());}
+/*@*/
+int sprintf(char *s,const char *fmt,...){return __format(0,s,fmt,__rcc_va());}
+/*@*/
+int fprintf(FILE *f,const char *fmt,...){return __format(f,0,fmt,__rcc_va());}
+/*@*/
+int vprintf(const char *fmt,va_list ap){return __format(&__out,0,fmt,ap);}
+/*@*/
+int vsprintf(char *s,const char *fmt,va_list ap){return __format(0,s,fmt,ap);}
+/*@*/
+int vfprintf(FILE *f,const char *fmt,va_list ap){return __format(f,0,fmt,ap);}
+/*@*/
+int __scan(FILE *file,const char *str,const char *fmt,va_list ap){
+    int ch,n=0,count=0,suppress,wide,width,i,base,c,negate,k,prev,ok,set[256];
+    char buf[512],*end,*dst;void *out;long v;double r;
+    ch=file?fgetc(file):(*str?(unsigned char)*str++:-1);
+    while(*fmt){
+        if(isspace(*fmt)){
+            fmt++;while(ch>=0&&isspace(ch)){ch=file?fgetc(file):(*str?(unsigned char)*str++:-1);n++;}
+            continue;
+        }
+        if(*fmt!='%'||fmt[1]=='%'){
+            if(*fmt=='%')fmt++;
+            if(*fmt++!=ch)break;
+            ch=file?fgetc(file):(*str?(unsigned char)*str++:-1);n++;continue;
+        }
+        fmt++;suppress=*fmt=='*';if(suppress)fmt++;
+        width=0;while(isdigit(*fmt))width=width*10+*fmt++-'0';
+        wide=0;if(*fmt=='h'){wide=-1;fmt++;}else if(*fmt=='l'||*fmt=='L'){wide=1;fmt++;}
+        c=*fmt++;
+        if(!suppress){out=*(void **)ap;ap-=8;}
+        if(c=='n'){
+            if(!suppress){if(wide==1)*(long *)out=n;else if(wide<0)*(short *)out=n;else *(int *)out=n;}
+            continue;
+        }
+        if(c!='c'&&c!='[')while(ch>=0&&isspace(ch)){ch=file?fgetc(file):(*str?(unsigned char)*str++:-1);n++;}
+        if(ch<0)break;
+        if(c=='['){
+            negate=*fmt=='^';if(negate)fmt++;
+            for(i=0;i<256;i++)set[i]=negate;
+            prev=-1;
+            do{
+                if(!*fmt)return count;
+                if(*fmt=='-'&&prev>=0&&fmt[1]&&fmt[1]!=']'){
+                    fmt++;for(k=prev;k<=(unsigned char)*fmt;k++)set[k]=!negate;
+                }else set[(unsigned char)*fmt]=!negate;
+                prev=*fmt++;
+            }while(*fmt!=']');
+            fmt++;
+        }
+        if(c=='c'||c=='s'||c=='['){
+            if(!width)width=c=='c'?1:2147483647;
+            dst=out;i=0;
+            while(ch>=0&&i<width&&(c=='c'||(c=='s'?!isspace(ch):set[ch]))){
+                if(!suppress)dst[i]=ch;i++;n++;ch=file?fgetc(file):(*str?(unsigned char)*str++:-1);
+            }
+            if(!i)break;
+            if(!suppress&&c!='c')dst[i]=0;
+        }else{
+            if(!width||width>510)width=510;
+            base=c=='o'?8:c=='x'||c=='X'||c=='p'?16:c=='i'?0:10;
+            i=0;
+            while(i<width&&ch>=0){
+                ok=isdigit(ch)||(!i&&(ch=='+'||ch=='-'));
+                if(c=='f'||c=='e'||c=='g'||c=='E'||c=='G'){
+                    if(ch=='.'||tolower(ch)=='e'||(i&&tolower(buf[i-1])=='e'&&(ch=='+'||ch=='-')))ok=1;
+                }else if((base==16||!base)&&(isxdigit(ch)||tolower(ch)=='x'))ok=1;
+                if(!ok)break;
+                buf[i++]=ch;ch=file?fgetc(file):(*str?(unsigned char)*str++:-1);
+            }
+            buf[i]=0;if(!i)break;
+            if(c=='f'||c=='e'||c=='g'||c=='E'||c=='G'){
+                r=strtod(buf,&end);if(end==buf)break;
+                if(!suppress){if(wide)*(double *)out=r;else *(float *)out=r;}
+            }else{
+                if(c=='i'||c=='d')v=strtol(buf,&end,base);else v=strtoul(buf,&end,base);
+                if(end==buf)break;
+                if(!suppress){if(wide==1||c=='p')*(long *)out=v;else if(wide<0)*(short *)out=v;else *(int *)out=v;}
+            }
+            n+=end-buf;
+        }
+        if(!suppress)count++;
+    }
+    if(file&&ch>=0)ungetc(ch,file);
+    return !count&&ch<0&&*fmt?-1:count;
+}
+/*@*/
+int scanf(const char *fmt,...){return __scan(&__in,0,fmt,__rcc_va());}
+/*@*/
+int sscanf(const char *s,const char *fmt,...){return __scan(0,s,fmt,__rcc_va());}
+/*@*/
+int fscanf(FILE *f,const char *fmt,...){return __scan(f,0,fmt,__rcc_va());}
+/*@*/
+double fabs(double x){return x<0?-x:x;}
+/*@*/
+double modf(double v,double *whole){if(fabs(v)>=4503599627370496.0){*whole=v;return 0.0;}*whole=(long)v;return v-*whole;}
+/*@*/
+double ceil(double x){double i,r=modf(x,&i);return r>0?i+1:i;}
+/*@*/
+double floor(double x){double i,r=modf(x,&i);return r<0?i-1:i;}
+/*@*/
+double fmod(double x,double y){
+    double a=fabs(x),b=fabs(y),t;
+    if(!b){errno=33;return 0;}
+    while(a>=b){t=b;while(t<=a*0.5)t*=2;a-=t;}
+    return x<0?-a:a;
+}
+/*@*/
+double frexp(double v,int *exp){
+    int n=0;if(v!=0){while(fabs(v)>=1&&n<1024){v*=0.5;n++;}while(fabs(v)<0.5&&n>-1074){v*=2;n--;}}
+    *exp=n;return v;
+}
+/*@*/
+double ldexp(double v,int e){
+    if(v==0)return v;
+    if(e>2100){errno=34;return 1.0/0.0;}
+    if(e< -2100)return 0;
+    while(e>0){v*=2;e--;}while(e<0){v*=0.5;e++;}return v;
+}
+/*@*/
+double sqrt(double x){
+    int e,i;double a,r=1;
+    if(x<0){errno=33;return 0;}if(!x)return 0;
+    a=frexp(x,&e);if(e%2){a*=2;e--;}
+    for(i=0;i<7;i++)r=(r+a/r)*0.5;
+    return ldexp(r,e/2);
+}
+/*@*/
+double exp(double x){
+    int n,i;double a,r=1;
+    if(x>709.782712893384){errno=34;return 1.0/0.0;}if(x< -745.14){errno=34;return 0;}
+    n=(int)(x*1.4426950408889634+(x>=0?0.5:-0.5));
+    a=(x-n*0.6931471803691238)-n*1.9082149292705877e-10;
+    for(i=18;i>0;i--)r=1+a*r/i;return ldexp(r,n);
+}
+/*@*/
+double log(double x){
+    int n,i;double z,t,r,a;
+    if(x<=0){errno=x==0?34:33;return -1.0/0.0;}
+    a=frexp(x,&n);if(a<0.7071067811865476){a*=2;n--;}
+    z=(a-1)/(a+1);t=z;r=z;
+    for(i=3;i<=29;i+=2){t*=z*z;r+=t/i;}
+    return 2*r+n*0.6931471805599453;
+}
+/*@*/
+double log10(double v){return log(v)*0.4342944819032518;}
+/*@*/
+double pow(double x,double y){
+    double r=1;long n;
+    if(!y)return 1;
+    if(!x){if(y<0){errno=34;return 1.0/0.0;}return 0;}
+    if(fabs(y)<2147483648.0&&y==(long)y){
+        n=(long)fabs(y);while(n){if(n&1)r*=x;x*=x;n>>=1;}return y<0?1/r:r;
+    }
+    if(x<0){errno=33;return 0;}return exp(y*log(x));
+}
+/*@*/
+double sin(double x){
+    double t,r;int i;
+    x=fmod(x,6.283185307179586);
+    if(x>3.141592653589793)x-=6.283185307179586;
+    if(x< -3.141592653589793)x+=6.283185307179586;
+    if(x>1.5707963267948966)x=3.141592653589793-x;
+    if(x< -1.5707963267948966)x= -3.141592653589793-x;
+    t=x;r=t;
+    for(i=2;i<=24;i+=2){t*= -x*x/(i*(i+1));r+=t;}return r;
+}
+/*@*/
+double cos(double x){return sin(1.5707963267948966-x);}
+/*@*/
+double tan(double x){return sin(x)/cos(x);}
+/*@*/
+double atan(double x){
+    int i,neg=x<0,recip,shift;double v,t,r;
+    v=fabs(x);recip=v>1;if(recip)v=1/v;
+    shift=v>0.414213562373095;if(shift)v=(v-1)/(v+1);
+    t=r=v;for(i=3;i<=49;i+=2){t*= -v*v;r+=t/i;}
+    if(shift)r+=0.7853981633974483;
+    if(recip)r=1.5707963267948966-r;
+    return neg?-r:r;
+}
+/*@*/
+double atan2(double y,double x){
+    if(x>0)return atan(y/x);
+    if(x<0)return atan(y/x)+(y<0?-3.141592653589793:3.141592653589793);
+    if(y==0){errno=33;return 0;}return y<0?-1.5707963267948966:1.5707963267948966;
+}
+/*@*/
+double asin(double x){if(fabs(x)>1){errno=33;return 0;}return atan2(x,sqrt((1-x)*(1+x)));}
+/*@*/
+double acos(double x){if(fabs(x)>1){errno=33;return 0;}return atan2(sqrt((1-x)*(1+x)),x);}
+/*@*/
+double cosh(double x){return 0.5*(exp(x)+exp(-x));}
+/*@*/
+double sinh(double x){if(fabs(x)<1e-7)return x;return 0.5*(exp(x)-exp(-x));}
+/*@*/
+double tanh(double x){if(x>20)return 1;if(x< -20)return -1;return sinh(x)/cosh(x);}
+/*@*/
+time_t time(time_t *out){time_t v=__time();if(out)*out=v;return v;}
+/*@*/
+clock_t clock(void){return __clock();}
+/*@*/
+double difftime(time_t a,time_t b){return (double)a-(double)b;}
+/*@*/
+long __floor_div(long a,long b){return a/b-(a%b<0);}
+/*@*/
+long __yearstart(long year){
+    long y=year-1;
+    return 365*y+__floor_div(y,4)-__floor_div(y,100)+__floor_div(y,400)-719162;
+}
+/*@*/
+int __monthlen(long y,int m){
+    if(m==1)return 28+(y%4==0&&(y%100!=0||y%400==0));
+    return 30+((m+(m>=7)+1)%2);
+}
+/*@*/
+struct tm *gmtime(const time_t *t){
+    struct tm *p=&__calendar;
+    long d=__floor_div(*t,86400),s=(*t%86400+86400)%86400;
+    long y=1970+__floor_div(d*400,146097);
+    int m=0;
+    if(y< -2147481748L||y>2147485547L)return 0;
+    while(__yearstart(y)>d)y--;
+    while(__yearstart(y+1)<=d)y++;
+    p->tm_hour=s/3600;p->tm_min=s/60%60;p->tm_sec=s%60;
+    p->tm_year=y-1900;p->tm_wday=((d+4)%7+7)%7;
+    d-=__yearstart(y);p->tm_yday=d;
+    while(d>=__monthlen(y,m)){d-=__monthlen(y,m);m++;}
+    p->tm_mon=m;p->tm_mday=d+1;p->tm_isdst=0;return p;
+}
+/*@*/
+struct tm *localtime(const time_t *t){return gmtime(t);}
+/*@*/
+time_t mktime(struct tm *p){
+    long y=p->tm_year+1900L+__floor_div(p->tm_mon,12);
+    long d=__yearstart(y)+p->tm_mday-1;
+    int i,m=(p->tm_mon%12+12)%12;
+    time_t s;
+    struct tm *q;
+    for(i=0;i<m;i++)d+=__monthlen(y,i);
+    s=d*86400+p->tm_hour*3600L+p->tm_min*60L+p->tm_sec;
+    q=localtime(&s);if(!q)return -1;*p=*q;return s;
+}
+/*@*/
+size_t strftime(char *s,size_t cap,const char *fmt,const struct tm *p){
+    char *days[]={"Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"};
+    char *months[]={"January","February","March","April","May","June","July","August","September","October","November","December"};
+    char b[80];
+    size_t n=0,len;
+    int c;
+    while((c=*fmt++)!=0){
+        if(c!='%'){if(n>=cap)return 0;s[n++]=c;continue;}
+        c=*fmt++;
+        switch(c){
+            case 'a':sprintf(b,"%.3s",days[p->tm_wday]);break;
+            case 'A':strcpy(b,days[p->tm_wday]);break;
+            case 'b':sprintf(b,"%.3s",months[p->tm_mon]);break;
+            case 'B':strcpy(b,months[p->tm_mon]);break;
+            case 'c':strftime(b,80,"%a %b %d %X %Y",p);break;
+            case 'd':sprintf(b,"%02d",p->tm_mday);break;
+            case 'H':sprintf(b,"%02d",p->tm_hour);break;
+            case 'I':sprintf(b,"%02d",(p->tm_hour+11)%12+1);break;
+            case 'j':sprintf(b,"%03d",p->tm_yday+1);break;
+            case 'm':sprintf(b,"%02d",p->tm_mon+1);break;
+            case 'M':sprintf(b,"%02d",p->tm_min);break;
+            case 'p':strcpy(b,p->tm_hour<12?"AM":"PM");break;
+            case 'S':sprintf(b,"%02d",p->tm_sec);break;
+            case 'U':sprintf(b,"%02d",(p->tm_yday+7-p->tm_wday)/7);break;
+            case 'w':sprintf(b,"%d",p->tm_wday);break;
+            case 'W':sprintf(b,"%02d",(p->tm_yday+7-(p->tm_wday+6)%7)/7);break;
+            case 'x':strftime(b,80,"%m/%d/%y",p);break;
+            case 'X':strftime(b,80,"%H:%M:%S",p);break;
+            case 'y':sprintf(b,"%02d",(p->tm_year%100+100)%100);break;
+            case 'Y':sprintf(b,"%04ld",p->tm_year+1900L);break;
+            case 'Z':strcpy(b,"UTC");break;
+            case '%':strcpy(b,"%");break;
+            default:return 0;
+        }
+        len=strlen(b);if(n+len>=cap)return 0;memcpy(s+n,b,len);n+=len;
+    }
+    if(n>=cap)return 0;s[n]=0;return n;
+}
+/*@*/
+char *asctime(const struct tm *p){
+    char a[16],b[16];
+    strftime(a,16,"%a %b",p);strftime(b,16,"%X",p);
+    sprintf(__datebuf,"%s %2d %s %ld\n",a,p->tm_mday,b,p->tm_year+1900L);return __datebuf;
+}
+/*@*/
+char *ctime(const time_t *t){return asctime(localtime(t));}

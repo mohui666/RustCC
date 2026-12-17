@@ -2,14 +2,10 @@
 #![no_std]
 #![forbid(unsafe_code)]
 extern crate alloc;
-use alloc::{format, string::String, vec::Vec};
-mod elf;
-mod ir;
-mod lex;
-mod parse;
 #[cfg(not(target_os = "none"))]
-mod vm;
-mod x86;
+extern crate std;
+mod c89;
+use alloc::{format, string::String, vec::Vec};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
@@ -47,27 +43,84 @@ fn error(offset: usize, msg: impl Into<String>) -> Diagnostic {
     }
 }
 
-pub struct Program<'s>(ir::Module<'s>);
-pub fn analyze(source: &str) -> Result<Program<'_>> {
-    if source.len() > 65536 {
-        return Err(error(0, "input exceeds 64 KiB"));
-    }
-    let tokens = lex::scan(source)?;
-    let mut module = parse::parse(&tokens)?;
-    module.resolve()?;
-    Ok(Program(module))
+pub struct Program(c89::ir::Module);
+#[cfg(not(target_os = "none"))]
+pub use c89::native::object::{link, relocatable};
+pub use c89::pp::{Preprocessor, Word};
+pub fn analyze(source: &str) -> Result<Program> {
+    let mut pp = Preprocessor::default();
+    build_units(alloc::vec![pp.process(source, "input.c", 0)?], false)
 }
-impl Program<'_> {
+pub fn build_units(units: Vec<Vec<Word>>, check: bool) -> Result<Program> {
+    Ok(Program(c89::build(units, check)?))
+}
+impl Program {
     pub fn optimize(&mut self) {
-        self.0.fold();
+        for f in &mut self.0.funcs {
+            f.optimize();
+        }
+    }
+    /// Inline short scalar functions whose arguments are consumed exactly
+    /// once, in order. Arguments are already evaluated in stack order.
+    #[cfg(not(target_os = "none"))]
+    pub fn optimize_size_and_calls(&mut self) {
+        use c89::ir::Op::*;
+        self.optimize();
+        let bodies: Vec<_> = self
+            .0
+            .funcs
+            .iter()
+            .map(|func| {
+                let n = func.params;
+                let end = func.ops.iter().position(|x| matches!(x, Ret))?;
+                if end < n || end > 12 {
+                    return None;
+                }
+                let (args, body) = func.ops[..end].split_at(n);
+                if !args
+                    .iter()
+                    .enumerate()
+                    .all(|(i, op)| matches!(op,Local(pos,_) if *pos==(i+1)*8))
+                {
+                    return None;
+                }
+                if !body
+                    .iter()
+                    .all(|op| matches!(op, Kst(_) | Bin(..) | Cast(..)))
+                {
+                    return None;
+                }
+                Some((n, body.to_vec()))
+            })
+            .collect();
+        for f in &mut self.0.funcs {
+            let mut replaced = false;
+            for op in core::mem::take(&mut f.ops) {
+                if let Direct(id, n) = op
+                    && let Some((arity, body)) = &bodies[id]
+                    && *arity == n
+                {
+                    f.ops.extend_from_slice(body);
+                    replaced = true;
+                } else {
+                    f.ops.push(op);
+                }
+            }
+            if replaced {
+                f.optimize();
+            }
+        }
     }
     pub fn executable(&self, target: Target) -> Result<Vec<u8>> {
-        let code = x86::emit(&self.0, target)?;
-        Ok(elf::executable(&code))
+        c89::native::emit(&self.0, target)
     }
     #[cfg(not(target_os = "none"))]
     pub fn run(&self) -> Result<(i32, Vec<u8>)> {
-        vm::run(&self.0)
+        self.run_with_args(&[String::from("a.out")])
+    }
+    #[cfg(not(target_os = "none"))]
+    pub fn run_with_args(&self, argv: &[String]) -> Result<(i32, Vec<u8>)> {
+        c89::vm::run(&self.0, argv)
     }
     #[cfg(not(target_os = "none"))]
     pub fn ir(&self) -> String {

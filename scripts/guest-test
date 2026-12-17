@@ -12,11 +12,24 @@ proc command {line result} {
     if {$result ne ""} {waitfor $result}
     waitfor {rl:/home $ }
 }
-spawn ./scripts/guest
+set lua [expr {[lsearch -exact $argv "--lua"] >= 0}]
+if {$lua} {
+    spawn ./scripts/guest target/lua-rl /home/lua tests/workload.lua /home/test.lua
+} else {
+    spawn ./scripts/guest
+}
 waitfor {rl:/ $ }
 command {cd /home} {}
 command {./cross} {Primes below 1000: count=168 sum=76127}
+command {./c89} {C89 runtime OK}
+command {./symbols} {140 functions linked}
+if {$lua} {command {./lua test.lua} {Lua 5.1 workload OK}}
+command {rcc c89.c -o full} {}
+command {./full} {C89 runtime OK}
+command {rcc symbols.c -o all} {}
+command {./all} {140 functions linked}
 foreach {name expected} {
+    values {first}
     hello {Hello from RustCC! fib(20) = 6765}
     sort {0 1 2 3 4 5 6 7}
     sieve {Primes below 1000: count=168 sum=76127}

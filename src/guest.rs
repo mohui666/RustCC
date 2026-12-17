@@ -3,19 +3,41 @@ use core::{
     alloc::{GlobalAlloc, Layout},
     ffi::CStr,
     ptr,
-    sync::atomic::{AtomicUsize, Ordering},
+    sync::atomic::{AtomicPtr, AtomicUsize, Ordering},
 };
-use rustcc::{Target, compile};
+extern crate alloc;
+use rustcc::{Preprocessor, Target, build_units};
 
-const CAP: usize = 1280 * 1024;
+const CAP: usize = 1536 * 1024;
 static mut ARENA: [u8; CAP] = [0; CAP];
+// RustLinux runs this executable in a single-threaded address space.
+static FREE: [AtomicPtr<u8>; 21] = [const { AtomicPtr::new(ptr::null_mut()) }; 21];
 struct Arena(AtomicUsize);
+
+fn class(layout: Layout) -> Option<(usize, &'static AtomicPtr<u8>)> {
+    let size = layout.size().max(8).checked_next_power_of_two()?;
+    Some((size, FREE.get(size.trailing_zeros() as usize)?))
+}
 #[global_allocator]
 static HEAP: Arena = Arena(AtomicUsize::new(0));
 
 // SAFETY: allocations are aligned and disjoint, and never recycled while live.
 unsafe impl GlobalAlloc for Arena {
+    // SAFETY: GlobalAlloc requires a nonzero valid layout. Only blocks
+    // returned by dealloc with the same rounded size are reused.
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        let Some((size, head)) = class(layout) else {
+            return ptr::null_mut();
+        };
+        if layout.align() <= 8 {
+            let node = head.load(Ordering::Relaxed);
+            if !node.is_null() {
+                // SAFETY: single-threaded, and free blocks have an aligned link.
+                let next = unsafe { node.cast::<*mut u8>().read() };
+                head.store(next, Ordering::Relaxed);
+                return node;
+            }
+        }
         let base = (&raw mut ARENA).cast::<u8>();
         let mut start = 0;
         let reserved = self
@@ -24,17 +46,27 @@ unsafe impl GlobalAlloc for Arena {
                 let aligned = base
                     .addr()
                     .checked_add(used)?
-                    .checked_next_multiple_of(layout.align())?;
+                    .checked_next_multiple_of(layout.align().max(8))?;
                 start = aligned - base.addr();
-                start.checked_add(layout.size()).filter(|&end| end <= CAP)
+                start.checked_add(size).filter(|&end| end <= CAP)
             });
         if reserved.is_err() {
             return ptr::null_mut();
         }
         base.wrapping_add(start)
     }
-    // SAFETY: the entire arena is reclaimed on exit, with no reuse here.
-    unsafe fn dealloc(&self, _p: *mut u8, _layout: Layout) {}
+    // SAFETY: the caller returns a live block of the original layout.
+    unsafe fn dealloc(&self, p: *mut u8, layout: Layout) {
+        if layout.align() <= 8
+            && let Some((_, head)) = class(layout)
+        {
+            // SAFETY: the block is exclusively ours and holds at least one pointer.
+            unsafe {
+                p.cast::<*mut u8>().write(head.load(Ordering::Relaxed));
+            }
+            head.store(p, Ordering::Relaxed);
+        }
+    }
 }
 
 fn syscall(op: usize, a: usize, b: usize, c: usize) -> isize {
@@ -115,7 +147,16 @@ extern "C" fn _start(argc: usize, argv: *const *const u8) -> ! {
     let Ok(source) = core::str::from_utf8(&input[..pos]) else {
         fail("rcc: invalid UTF-8");
     };
-    let bytes = match compile(source, Target::RustLinux) {
+    let mut pp = Preprocessor::default();
+    pp.timestamp = Some(syscall(13, 0, 0, 0).max(0) as u64);
+    let result = pp
+        .process(source, src.to_str().unwrap_or("input"), 0)
+        .and_then(|tokens| build_units(alloc::vec![tokens], false))
+        .and_then(|mut program| {
+            program.optimize();
+            program.executable(Target::RustLinux)
+        });
+    let bytes = match result {
         Ok(bytes) => bytes,
         Err(e) => fail(&e.render(src.to_str().unwrap_or("input"), source)),
     };

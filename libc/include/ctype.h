@@ -1,0 +1,1 @@
+/* Function declarations are supplied by the compiler. */

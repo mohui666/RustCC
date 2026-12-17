@@ -7,15 +7,22 @@ use std::{
 };
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-fn publish(input: &Path, dest: &Path, bytes: &[u8]) -> Result<()> {
-    if dest.exists() && (!dest.is_file() || dest.canonicalize()? == input.canonicalize()?) {
-        return Err("rcc: refusing to overwrite input or non-file".into());
+fn publish(inputs: &[String], dest: &Path, bytes: &[u8], executable: bool) -> Result<()> {
+    if dest.exists() {
+        let path = dest.canonicalize()?;
+        if !dest.is_file()
+            || inputs
+                .iter()
+                .any(|name| fs::canonicalize(name).is_ok_and(|p| p == path))
+        {
+            return Err("rcc: refusing to overwrite input or non-file".into());
+        }
     }
     let tmp = dest.with_file_name(format!(".rcc-{}.tmp", std::process::id()));
     let mut file = fs::OpenOptions::new()
         .create_new(true)
         .write(true)
-        .mode(0o755)
+        .mode(if executable { 0o755 } else { 0o644 })
         .open(&tmp)?;
     if let Err(e) = file.write_all(bytes).and_then(|_| fs::rename(&tmp, dest)) {
         fs::remove_file(tmp)?;
@@ -25,11 +32,15 @@ fn publish(input: &Path, dest: &Path, bytes: &[u8]) -> Result<()> {
 }
 pub fn entry() -> Result<u8> {
     let mut args = env::args().skip(1);
-    let mut input = None;
+    let mut inputs = Vec::new();
+    let mut defines = String::new();
+    let mut includes = Vec::new();
+    let mut argv = Vec::new();
     let mut output = None;
     let mut target = Target::Linux;
     let mut mode = None;
-    let mut optimize = true;
+    let mut level = 1;
+    let mut extensions = false;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--version" => {
@@ -38,7 +49,7 @@ pub fn entry() -> Result<u8> {
             }
             "--help" | "-h" => {
                 println!(
-                    "rcc [--target linux|rustlinux] [-O0|-O1] source.c [-o a.out]\nrcc [--run|--emit-ir|-fsyntax-only] source.c\n--run interprets IR on the host. Both executable targets are x86-64 ELF."
+                    "rcc [--target linux|rustlinux] [-O0|-O1|-O2] [-E|-c|-S] [-I dir] [-Dname=value] [-Uname] source.c ... [-o a.out]\nrcc [--run|--emit-ir|-fsyntax-only|-E] source.c ... [-- program arguments]\n--run interprets IR on the host. Both executable targets are x86-64 ELF."
                 );
                 return Ok(0);
             }
@@ -49,35 +60,153 @@ pub fn entry() -> Result<u8> {
                     _ => return Err("rcc: expected linux or rustlinux".into()),
                 }
             }
-            "--run" | "--emit-ir" | "-fsyntax-only" => {
+            "-E" | "-c" | "-S" | "--run" | "--emit-ir" | "-fsyntax-only" => {
                 if mode.replace(arg).is_some() {
                     return Err("rcc: choose one action".into());
                 }
             }
             "-o" => output = Some(args.next().ok_or("rcc: missing output name")?),
-            "-O0" => optimize = false,
-            "-O1" => optimize = true,
-            _ if arg.starts_with('-') => return Err(format!("rcc: unknown option {arg}").into()),
-            _ => {
-                if input.replace(arg).is_some() {
-                    return Err("rcc: one C source file per invocation".into());
+            "-O0" => level = 0,
+            "-O1" => level = 1,
+            "-O2" => level = 2,
+            "-ansi" | "-std=c89" | "-std=c90" => extensions = false,
+            "-std=gnu89" => extensions = true,
+            "--" => {
+                argv.extend(args);
+                break;
+            }
+            _ if arg.starts_with("-I") || arg.starts_with("-D") || arg.starts_with("-U") => {
+                let value = if arg.len() > 2 {
+                    arg[2..].to_owned()
+                } else {
+                    args.next().ok_or("missing option argument")?
+                };
+                match &arg[..2] {
+                    "-I" => includes.push(value),
+                    "-U" => defines.push_str(&format!("#undef {value}\n")),
+                    _ => {
+                        let (key, val) = value.split_once('=').unwrap_or((&value, "1"));
+                        defines.push_str(&format!("#define {key} {val}\n"));
+                    }
                 }
             }
+            _ if arg.starts_with('-') => return Err(format!("rcc: unknown option {arg}").into()),
+            _ => inputs.push(arg),
         }
     }
-    if mode.is_some() && output.is_some() {
+    if matches!(
+        mode.as_deref(),
+        Some("--run" | "-fsyntax-only" | "--emit-ir")
+    ) && output.is_some()
+    {
         return Err("rcc: -o is only supported for executables".into());
     }
-    let input = input.ok_or("rcc: expected a C source file, see --help")?;
-    let source = fs::read_to_string(&input).map_err(|e| format!("{input}: {e}"))?;
-    let diagnostic = |e: rustcc::Diagnostic| e.render(&input, &source);
-    let mut program = rustcc::analyze(&source).map_err(diagnostic)?;
-    if optimize {
+    if inputs.is_empty() {
+        return Err("rcc: expected a C source file, see --help".into());
+    }
+    if !argv.is_empty() && mode.as_deref() != Some("--run") {
+        return Err("rcc: program arguments require --run".into());
+    }
+    let optimize = level != 0;
+    let mut units = Vec::new();
+    let mut objects = Vec::new();
+    let mut printed = String::new();
+    let mut sources = Vec::new();
+    let mut start = 0;
+    for input in &inputs {
+        if input.ends_with(".o") {
+            if mode.is_some() {
+                return Err("rcc: object inputs require linking".into());
+            }
+            objects.push(fs::read(input)?);
+            continue;
+        }
+        let source = fs::read_to_string(input).map_err(|e| format!("{input}: {e}"))?;
+        let mut pp = rustcc::Preprocessor::default();
+        pp.extensions = extensions;
+        pp.includes.clone_from(&includes);
+        if extensions {
+            pp.process(
+                "#define __builtin_expect(x,y) (x)\n#define __attribute__(x)\n",
+                "<builtins>",
+                0,
+            )
+            .map_err(|e| e.message)?;
+        }
+        pp.process(&defines, "<command>", 0)
+            .map_err(|e| e.render("<command>", &defines))?;
+        let mut words = pp
+            .process(&source, input, 0)
+            .map_err(|e| e.render(input, &source))?;
+        if mode.as_deref() == Some("-E") {
+            printed.push_str(
+                &words
+                    .iter()
+                    .map(|w| w.s.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            );
+            printed.push('\n');
+            continue;
+        }
+        for w in &mut words {
+            w.at = start + w.at.min(source.len());
+        }
+        units.push(words);
+        let end = start + source.len() + 1;
+        sources.push((start, input, source));
+        start = end;
+    }
+    if mode.as_deref() == Some("-E") {
+        if let Some(file) = output {
+            publish(&inputs, Path::new(&file), printed.as_bytes(), false)?;
+        } else {
+            io::stdout().write_all(printed.as_bytes())?;
+        }
+        return Ok(0);
+    }
+    let diagnostic = |mut e: rustcc::Diagnostic| {
+        if sources.is_empty() {
+            return e.message;
+        }
+        let (base, name, source) = &sources[sources
+            .partition_point(|v| v.0 <= e.offset)
+            .saturating_sub(1)];
+        e.offset -= base;
+        e.render(name, source)
+    };
+    if matches!(mode.as_deref(), Some("-c" | "-S")) {
+        if inputs.len() != 1 {
+            return Err("rcc: expected one source for -c or -S".into());
+        }
+        let asm = mode.as_deref() == Some("-S");
+        let default = Path::new(&inputs[0]).with_extension(if asm { "s" } else { "o" });
+        let dest = output.as_deref().map_or(default.as_path(), Path::new);
+        let bytes = rustcc::relocatable(units, target, optimize, asm).map_err(diagnostic)?;
+        publish(&inputs, dest, &bytes, false)?;
+        return Ok(0);
+    }
+    if !objects.is_empty() {
+        let bytes = rustcc::link(&objects, units, target, optimize).map_err(diagnostic)?;
+        publish(
+            &inputs,
+            Path::new(output.as_deref().unwrap_or("a.out")),
+            &bytes,
+            true,
+        )?;
+        return Ok(0);
+    }
+    let mut program =
+        rustcc::build_units(units, mode.as_deref() == Some("-fsyntax-only")).map_err(diagnostic)?;
+    if level == 2 {
+        program.optimize_size_and_calls();
+    } else if optimize {
         program.optimize();
     }
     match mode.as_deref() {
         Some("--run") => {
-            let (code, stdout) = program.run().map_err(diagnostic)?;
+            argv.insert(0, inputs[0].clone());
+            let (code, stdout) = program.run_with_args(&argv).map_err(diagnostic)?;
             io::stdout().write_all(&stdout)?;
             return Ok(code as u8);
         }
@@ -86,9 +215,10 @@ pub fn entry() -> Result<u8> {
         _ => {
             let bytes = program.executable(target).map_err(diagnostic)?;
             publish(
-                Path::new(&input),
+                &inputs,
                 Path::new(output.as_deref().unwrap_or("a.out")),
                 &bytes,
+                true,
             )?;
         }
     }

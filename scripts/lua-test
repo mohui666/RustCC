@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Build the stock standalone Lua interpreter, including the standard libraries.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+mkdir -p target
+if [[ ! -f target/lua.tar.gz ]]; then
+    curl -fsSL --retry 3 https://www.lua.org/ftp/lua-5.1.5.tar.gz -o target/lua.tar.gz
+fi
+echo '2640fc56a795f29d28ef15e13c34a47e223960b0240e8cb0a82d9b0738695333  target/lua.tar.gz' | shasum -a 256 -c -
+src=$(mktemp -d "$PWD/target/stock.XXXXXX")
+trap 'rm -rf "$src"' EXIT
+tar -xzf target/lua.tar.gz -C "$src"
+cargo build --release --offline --locked
+units=()
+for file in "$src"/lua-5.1.5/src/*.c; do
+    case "$file" in
+        */luac.c|*/print.c) continue ;;
+    esac
+    units+=("$file")
+done
+echo "Compiling ${#units[@]} unmodified C files"
+program=$(cat tests/workload.lua)
+rcc() { PATH=/nonexistent target/release/rcc "${units[@]}" "$@"; }
+rcc --run -- -e "$program" | grep -Fx 'Lua 5.1 workload OK'
+for unit in "${units[@]}"; do
+    PATH=/nonexistent target/release/rcc --target rustlinux -c "$unit" -o "$src/$(basename "$unit" .c).o"
+done
+PATH=/nonexistent target/release/rcc --target rustlinux "$src"/*.o -o target/lua-rl
+rcc --target linux -o target/lua-linux
+if [[ $(uname -sm) == "Linux x86_64" ]]; then
+    target/lua-linux -e "$program" | grep -Fx 'Lua 5.1 workload OK'
+fi

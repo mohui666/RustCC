@@ -24,8 +24,14 @@ cp "$os/target/012/root.img" "$root"
 cargo build --release --locked --offline --target x86_64-unknown-none
 cargo build --release --locked --offline
 PATH=/nonexistent target/release/rcc --target rustlinux examples/sieve.c -o target/cross
-target/install "$root" target/x86_64-unknown-none/release/rcc /bin/rcc \
+for sample in c89 symbols; do
+    PATH=/nonexistent target/release/rcc --target rustlinux -c "reference/tests/$sample.c" -o "target/$sample.o"
+    PATH=/nonexistent target/release/rcc --target rustlinux "target/$sample.o" -o "target/$sample"
+done
+target/install "$root" target/c89 /home/c89 target/symbols /home/symbols \
+    target/x86_64-unknown-none/release/rcc /bin/rcc \
     examples/hello.c /home/hello.c examples/sieve.c /home/sieve.c \
     examples/sort.c /home/sort.c target/cross /home/cross \
-    tests/ops.c /home/ops.c tests/error.c /home/error.c "$@"
+    reference/tests/c89.c /home/c89.c reference/tests/symbols.c /home/symbols.c \
+    tests/values.c /home/values.c tests/ops.c /home/ops.c tests/error.c /home/error.c "$@"
 "$os/scripts/qemu.sh" -drive file="$root",if=ide,index=1,format=raw,snapshot=on -snapshot

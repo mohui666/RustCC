@@ -2,7 +2,18 @@ use rustcc::{Target, analyze, compile};
 use std::{fs, process::Command};
 
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
-const CASES: [(&str, &str, i32); 4] = [
+const CASES: [(&str, &str, i32); 7] = [
+    (include_str!("values.c"), "values OK\nsecond\nfirst\n", 0),
+    (
+        include_str!("../reference/tests/c89.c"),
+        "shell-ok\nC89 runtime OK\n",
+        0,
+    ),
+    (
+        include_str!("../reference/tests/symbols.c"),
+        "140 functions linked\n",
+        0,
+    ),
     (
         include_str!("../examples/hello.c"),
         "Hello from RustCC! fib(20) = 6765\n",
@@ -25,8 +36,10 @@ const CASES: [(&str, &str, i32); 4] = [
 fn compare_vm_and_machine_code() -> Result {
     for (src, expected, status) in CASES {
         let mut program = analyze(src).map_err(|e| e.render("test.c", src))?;
-        for optimize in [false, true] {
-            if optimize {
+        for level in 0..=2 {
+            if level == 2 {
+                program.optimize_size_and_calls();
+            } else if level == 1 {
                 program.optimize();
             }
             let (exit, output) = program.run().map_err(|e| e.render("test.c", src))?;
@@ -60,6 +73,10 @@ fn compare_vm_and_machine_code() -> Result {
 fn reject_invalid_sources() {
     for src in [
         "int main(void){break;}",
+        "int main(){long long x;return 0;}",
+        "int main(){int n=3; int a[n];return 0;}",
+        "int main(){for(int i=0;i<2;i++){}return 0;}",
+        "int main(){//comment\nreturn 0;}",
         "int main(){int x,x;return x;}",
         "int main(){ int *p; p=5;return 0;}",
         "int f(int n){return n;}int main(){return f();}",
@@ -67,10 +84,10 @@ fn reject_invalid_sources() {
         "int main(){return 2=5;}",
         "int main(){int a[0];return 1;}",
         "int main(){printf(\"%d\");}",
-        "#include <stdlib.h>\nint main(){return 0;}",
+        "#include <missing.h>\nint main(){return 0;}",
         "int main(){return 0;} /*",
         "int main(){int n=1;n++;int j;return 0;}",
-        "int main(){return 1.5;}",
+        "int main(){return 1.5 & 3;}",
         "int main(){return '中';}",
         "int main(){ return 0;",
     ] {
@@ -85,7 +102,7 @@ fn driver_needs_no_external_tools() -> Result {
     fs::create_dir(&dir)?;
     let input = dir.join("in.c");
     let out = dir.join("out");
-    fs::write(&input, CASES[1].0)?;
+    fs::write(&input, CASES[4].0)?;
     let rcc = || {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_rcc"));
         cmd.env_clear().env("PATH", "/no-tools").arg(&input);
@@ -95,15 +112,106 @@ fn driver_needs_no_external_tools() -> Result {
     let original = fs::read(&out)?;
     assert_eq!(
         original,
-        compile(CASES[1].0, Target::Linux).map_err(|e| e.message)?
+        compile(CASES[4].0, Target::Linux).map_err(|e| e.message)?
     );
     assert!(!rcc().arg("-o").arg(&input).output()?.status.success());
-    assert_eq!(fs::read_to_string(&input)?, CASES[1].0);
+    assert_eq!(fs::read_to_string(&input)?, CASES[4].0);
     fs::write(&input, include_str!("error.c"))?;
     let failed = rcc().arg("-o").arg(&out).output()?;
     assert!(!failed.status.success());
     assert!(String::from_utf8_lossy(&failed.stderr).contains("in.c:2:12: error:"));
     assert_eq!(fs::read(&out)?, original);
+    fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+#[test]
+fn separate_compilation_and_linking() -> Result {
+    let dir = std::env::temp_dir().join(format!("rustcc-link-{}", std::process::id()));
+    fs::create_dir(&dir)?;
+    let rcc = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_rcc"))
+            .args(args)
+            .current_dir(&dir)
+            .env_clear()
+            .env("PATH", "/no-tools")
+            .env("SOURCE_DATE_EPOCH", "0")
+            .output()
+    };
+    fs::write(
+        dir.join("common.h"),
+        "extern int value;\nint sum(int,int);\n",
+    )?;
+    fs::write(
+        dir.join("main.c"),
+        r#"??=include <common.h>
+??=define NUM 4??/
+2
+#include <stdio.h>
+#include <stdlib.h>
+static int local=8;
+int main(int argc,char **argv) {
+    printf("%s %s %d %d %s\n",__DATE__,__TIME__,sum(NUM,DELTA)+value+local,argc,argv[1]);
+    return 0;
+}"#,
+    )?;
+    fs::write(
+        dir.join("lib.c"),
+        "int value=5;static int local=3;int sum(a,b) int a; int b; {return a+b+local;}\n",
+    )?;
+    let expected = b"Jan  1 1970 00:00:00 60 2 hello\n";
+    let vm = rcc(&[
+        "--run",
+        "-O2",
+        "-I.",
+        "-DDELTA=2",
+        "main.c",
+        "lib.c",
+        "--",
+        "hello",
+    ])?;
+    assert_eq!(
+        vm.stdout,
+        expected,
+        "{}",
+        String::from_utf8_lossy(&vm.stderr)
+    );
+    for (flag, file) in [("-E", "main.i"), ("-S", "main.s"), ("-c", "main.o")] {
+        let out = rcc(&[flag, "-I", ".", "-DDELTA=2", "main.c", "-o", file])?;
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(fs::metadata(dir.join(file))?.len() > 0);
+    }
+    let obj = fs::read(dir.join("main.o"))?;
+    assert_eq!(&obj[..7], b"\x7fELF\x02\x01\x01");
+    assert_eq!(&obj[16..20], &[1, 0, 62, 0]);
+    assert!(rcc(&["-c", "lib.c"])?.status.success());
+    fs::remove_file(dir.join("main.c"))?;
+    assert!(!rcc(&["main.o"])?.status.success());
+    assert!(
+        !rcc(&["main.o", "lib.o", "--target", "rustlinux"])?
+            .status
+            .success()
+    );
+    for extra in ["lib.o", "lib.c"] {
+        let linked = rcc(&["main.o", extra])?;
+        assert!(
+            linked.status.success(),
+            "{}",
+            String::from_utf8_lossy(&linked.stderr)
+        );
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        {
+            let out = Command::new(dir.join("a.out")).arg("hello").output()?;
+            assert!(out.status.success());
+            assert_eq!(out.stdout, expected);
+        }
+    }
+    fs::write(dir.join("bad.o"), &obj[..64])?;
+    assert!(!rcc(&["bad.o"])?.status.success());
     fs::remove_dir_all(dir)?;
     Ok(())
 }

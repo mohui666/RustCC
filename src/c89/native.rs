@@ -1,0 +1,582 @@
+//! x86-64 machine code encoder. No external assembler, linker or libc.
+use super::ir::{B, Function, K, Module, Op::*, Sys};
+use crate::{Result, Target, error};
+use alloc::{vec, vec::Vec};
+#[cfg(not(target_os = "none"))]
+pub mod object;
+const BASE: usize = 0x40000000;
+const PAGE: usize = 4096;
+struct Encoder {
+    bytes: Vec<u8>,
+    functions: Vec<(usize, usize)>,
+    globals: Vec<(usize, usize)>,
+    target: Target,
+    heap: usize,
+    needs_heap: bool,
+}
+pub fn emit(m: &Module, target: Target) -> Result<Vec<u8>> {
+    let mut e = Encoder {
+        bytes: vec![0; PAGE],
+        functions: Vec::new(),
+        globals: Vec::new(),
+        target,
+        heap: m.data.len().next_multiple_of(16),
+        needs_heap: false,
+    };
+    startup(&mut e, m.funcs[m.main].params, m.main, m.finish, 1)?;
+    let mut starts = Vec::new();
+    for f in &m.funcs {
+        starts.push(e.bytes.len());
+        e.function(f)?;
+    }
+    for (pos, id) in core::mem::take(&mut e.functions) {
+        e.patch(pos, starts[id]);
+    }
+    image(e, &m.data)
+}
+fn startup(
+    e: &mut Encoder,
+    n: usize,
+    main: usize,
+    finish: Option<usize>,
+    inits: usize,
+) -> Result<()> {
+    if e.target == Target::Linux {
+        e.raw(&[
+            0x4c, 0x8b, 0x24, 0x24, 0x4c, 0x8d, 0x6c, 0x24, 8, 0x4f, 0x8d, 0x74, 0xe5, 8,
+        ]);
+    } else {
+        e.raw(&[0x49, 0x89, 0xfc, 0x49, 0x89, 0xf5, 0x49, 0x89, 0xd6]);
+    }
+    for i in 0..inits {
+        e.direct(i, 0);
+    }
+    if n > 3 {
+        return Err(error(0, "invalid main signature"));
+    }
+    if n >= 1 {
+        e.raw(&[0x41, 0x54]);
+    }
+    if n >= 2 {
+        e.raw(&[0x41, 0x55]);
+    }
+    if n >= 3 {
+        e.raw(&[0x41, 0x56]);
+    }
+    e.direct(main, n);
+    e.raw(&[0x50]);
+    if let Some(f) = finish {
+        e.direct(f, 0);
+    }
+    e.raw(&[0x5f]);
+    e.syscall(60, 1);
+    e.raw(&[0x0f, 0x0b]);
+    Ok(())
+}
+fn image(mut e: Encoder, data: &[u8]) -> Result<Vec<u8>> {
+    let target = e.target;
+    let code_len = e.bytes.len();
+    let data_start = code_len.next_multiple_of(PAGE);
+    e.bytes.resize(data_start, 0);
+    e.bytes.extend_from_slice(data);
+    for (pos, off) in core::mem::take(&mut e.globals) {
+        e.patch(pos, data_start + off);
+    }
+    let mem = e.heap
+        + if e.needs_heap {
+            if target == Target::RustLinux {
+                512 * 1024
+            } else {
+                16 * 1024 * 1024
+            }
+        } else {
+            0
+        };
+    if target == Target::RustLinux && data_start + mem > 0x1cf000 {
+        return Err(error(0, "RustLinux image exceeds user memory"));
+    }
+    let out = &mut e.bytes;
+    out[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
+    for (i, v) in [(16, 2u16), (18, 62), (52, 64), (54, 56), (56, 2)] {
+        out[i..i + 2].copy_from_slice(&v.to_le_bytes());
+    }
+    for (i, v) in [(20, 1u32), (64, 1), (68, 5), (120, 1), (124, 6)] {
+        out[i..i + 4].copy_from_slice(&v.to_le_bytes());
+    }
+    for (i, v) in [
+        (24, BASE + PAGE),
+        (32, 64),
+        (80, BASE),
+        (88, BASE),
+        (96, code_len),
+        (104, code_len),
+        (112, PAGE),
+        (128, data_start),
+        (136, BASE + data_start),
+        (144, BASE + data_start),
+        (152, data.len()),
+        (160, mem),
+        (168, PAGE),
+    ] {
+        out[i..i + 8].copy_from_slice(&(v as u64).to_le_bytes());
+    }
+    Ok(e.bytes)
+}
+impl Encoder {
+    fn raw(&mut self, b: &[u8]) {
+        self.bytes.extend_from_slice(b);
+    }
+    fn int(&mut self, v: i32) {
+        self.raw(&v.to_le_bytes());
+    }
+    fn hole(&mut self) -> usize {
+        let n = self.bytes.len();
+        self.int(0);
+        n
+    }
+    fn patch(&mut self, n: usize, to: usize) {
+        self.bytes[n..n + 4].copy_from_slice(&(to as i32 - n as i32 - 4).to_le_bytes());
+    }
+    fn here(&mut self, n: usize) {
+        self.patch(n, self.bytes.len());
+    }
+    fn direct(&mut self, id: usize, n: usize) {
+        self.raw(&[0x41, 0xba]);
+        self.int(n as i32);
+        self.raw(&[0xe8]);
+        let at = self.hole();
+        self.functions.push((at, id));
+    }
+    fn global(&mut self, n: usize) {
+        self.raw(&[0x48, 0x8d, 0x05]);
+        let at = self.hole();
+        self.globals.push((at, n));
+    }
+    fn syscall(&mut self, linux: i32, guest: i32) {
+        self.raw(&[0xb8]);
+        if self.target == Target::Linux {
+            self.int(linux);
+            self.raw(&[0x0f, 5]);
+        } else {
+            self.int(guest);
+            self.raw(&[0xcd, 0x80]);
+        }
+    }
+    fn function(&mut self, f: &Function) -> Result<()> {
+        let va = -(f.frame as i32) - 8;
+        self.raw(&[0x55, 0x48, 0x89, 0xe5, 0x48, 0x81, 0xec]);
+        self.int(-va);
+        // R10 carries argc. RCX walks from the first argument down to the last.
+        self.raw(&[0x4a, 0x8d, 0x4c, 0xd5, 8]);
+        for i in 0..f.params {
+            self.raw(&[0x48, 0x8b, 0x01, 0x48, 0x89, 0x85]);
+            self.int(-8 * (i as i32 + 1));
+            self.raw(&[0x48, 0x83, 0xe9, 8]);
+        }
+        self.raw(&[0x48, 0x89, 0x8d]);
+        self.int(va);
+        let mut dest = vec![0; f.labels];
+        let mut branches = Vec::new();
+        let mut top_in_rax = false;
+        for &op in &f.ops {
+            // Eliminate adjacent push/pop pairs without moving values across
+            // labels or other control-flow boundaries.
+            let cached = top_in_rax
+                && matches!(
+                    op,
+                    Load(_) | Store(_) | Pop | Offset(_) | Cast(..) | Jz(_) | Ret
+                );
+            if cached {
+                self.bytes.pop();
+            }
+            top_in_rax = matches!(
+                op,
+                Local(..)
+                    | Addr(_)
+                    | Global(_)
+                    | Func(_)
+                    | Load(_)
+                    | Store(_)
+                    | Cast(..)
+                    | Offset(_)
+                    | Bin(..)
+                    | Call(_)
+                    | Direct(..)
+            );
+            if !cached
+                && matches!(
+                    op,
+                    Load(_) | Store(_) | Pop | Offset(_) | Cast(..) | Jz(_) | Ret
+                )
+            {
+                self.raw(&[0x58]);
+            }
+            match op {
+                Kst(x) => {
+                    if let Ok(n) = i8::try_from(x) {
+                        self.raw(&[0x6a, n as u8]);
+                    } else if let Ok(n) = i32::try_from(x) {
+                        self.raw(&[0x68]);
+                        self.int(n);
+                    } else {
+                        self.raw(&[0x48, 0xb8]);
+                        self.raw(&x.to_le_bytes());
+                        self.raw(&[0x50]);
+                    }
+                }
+                Addr(n) | Local(n, _) => {
+                    self.raw(&[0x48, 0x8d, 0x85]);
+                    self.int(-(n as i32));
+                    if let Local(_, k) = op {
+                        self.load(k);
+                    }
+                    self.raw(&[0x50]);
+                }
+                Global(n) => {
+                    self.global(n);
+                    self.raw(&[0x50]);
+                }
+                Func(n) => {
+                    self.raw(&[0x48, 0x8d, 0x05]);
+                    let at = self.hole();
+                    self.functions.push((at, n));
+                    self.raw(&[0x50]);
+                }
+                Va => {
+                    self.raw(&[0xff, 0xb5]);
+                    self.int(va);
+                }
+                Load(k) => {
+                    self.load(k);
+                    self.raw(&[0x50]);
+                }
+                Store(k) => {
+                    self.raw(&[0x59]);
+                    self.raw(match k {
+                        K::I8 | K::U8 => &[0x88, 1],
+                        K::I16 | K::U16 => &[0x66, 0x89, 1],
+                        K::I | K::U => &[0x89, 1],
+                        K::F => &[
+                            0x66, 0x48, 0x0f, 0x6e, 0xc0, 0xf2, 0x0f, 0x5a, 0xc0, 0xf3, 0x0f, 0x11,
+                            1,
+                        ],
+                        _ => &[0x48, 0x89, 1],
+                    });
+                    self.raw(&[0x50]);
+                }
+                StackAlloc(slot) => {
+                    // Spill byte count, round to 16 bytes and remember the base.
+                    self.raw(&[0x58, 0x48, 0x89, 0x85]);
+                    self.int(8 - slot as i32);
+                    self.raw(&[
+                        0x48, 0x83, 0xc0, 15, 0x48, 0x83, 0xe0, 0xf0, 0x48, 0x29, 0xc4, 0x48, 0x89,
+                        0xa5,
+                    ]);
+                    self.int(-(slot as i32));
+                }
+                Clear(n) => {
+                    self.raw(&[0x5f, 0x31, 0xc0, 0xb9]);
+                    self.int(n as i32);
+                    self.raw(&[0xf3, 0xaa]);
+                }
+                Copy(n) | RetCopy(n) => {
+                    self.raw(&[0x5e]);
+                    if matches!(op, Copy(_)) {
+                        self.raw(&[0x5f]);
+                    } else {
+                        self.raw(&[0x48, 0x8b, 0x7d, 16]);
+                    }
+                    self.raw(&[0x48, 0x89, 0xf8, 0xb9]);
+                    self.int(n as i32);
+                    self.raw(&[0xf3, 0xa4]);
+                    if matches!(op, Copy(_)) {
+                        self.raw(&[0x50]);
+                    } else {
+                        self.raw(&[0xc9, 0xc3]);
+                    }
+                }
+                Pop => {}
+                Dup => self.raw(&[0xff, 0x34, 0x24]),
+                Swap => self.raw(&[0x58, 0x59, 0x50, 0x51]),
+                Rot => self.raw(&[0x58, 0x59, 0x5a, 0x51, 0x50, 0x52]),
+                Offset(n) => {
+                    self.raw(&[0x48, 5]);
+                    self.int(n as i32);
+                    self.raw(&[0x50]);
+                }
+                Cast(a, b) => {
+                    if a.real() && !b.real() {
+                        self.raw(&[0x66, 0x48, 0x0f, 0x6e, 0xc0]);
+                        if b == K::UL {
+                            // Above 2^63, subtract that exact power before cvttsd2si.
+                            self.raw(&[0x48, 0xb9]);
+                            self.raw(&9223372036854775808f64.to_le_bytes());
+                            self.raw(&[
+                                0x66, 0x48, 0x0f, 0x6e, 0xc9, 0x66, 0x0f, 0x2e, 0xc1, 0x0f, 0x82,
+                            ]);
+                            let low = self.hole();
+                            self.raw(&[
+                                0xf2, 0x0f, 0x5c, 0xc1, 0xf2, 0x48, 0x0f, 0x2c, 0xc0, 0x48, 0x0f,
+                                0xba, 0xe8, 63, 0xe9,
+                            ]);
+                            let end = self.hole();
+                            self.here(low);
+                            self.raw(&[0xf2, 0x48, 0x0f, 0x2c, 0xc0]);
+                            self.here(end);
+                        } else {
+                            self.raw(&[0xf2, 0x48, 0x0f, 0x2c, 0xc0]);
+                        }
+                    }
+                    if !a.real() && b.real() {
+                        if a == K::UL {
+                            // Shift with a sticky low bit to preserve rounding.
+                            self.raw(&[0x48, 0x85, 0xc0, 0x0f, 0x89]);
+                            let low = self.hole();
+                            self.raw(&[
+                                0x48, 0x89, 0xc1, 0x83, 0xe1, 1, 0x48, 0xd1, 0xe8, 0x48, 0x09,
+                                0xc8, 0xf2, 0x48, 0x0f, 0x2a, 0xc0, 0xf2, 0x0f, 0x58, 0xc0, 0xe9,
+                            ]);
+                            let end = self.hole();
+                            self.here(low);
+                            self.raw(&[0xf2, 0x48, 0x0f, 0x2a, 0xc0]);
+                            self.here(end);
+                        } else {
+                            self.raw(&[0xf2, 0x48, 0x0f, 0x2a, 0xc0]);
+                        }
+                        self.raw(&[0x66, 0x48, 0x0f, 0x7e, 0xc0]);
+                    }
+                    self.normalize(b);
+                    self.raw(&[0x50]);
+                }
+                Bin(b, k) => self.binary(b, k)?,
+                Jump(n) | Jz(n) => {
+                    if matches!(op, Jz(_)) {
+                        self.raw(&[0x48, 0x85, 0xc0, 0x0f, 0x84]);
+                    } else {
+                        self.raw(&[0xe9]);
+                    }
+                    branches.push((self.hole(), n));
+                }
+                Label(n) => dest[n] = self.bytes.len(),
+                Direct(id, n) => {
+                    self.direct(id, n);
+                    if n != 0 {
+                        self.raw(&[0x48, 0x81, 0xc4]);
+                        self.int(n as i32 * 8);
+                    }
+                    self.raw(&[0x50]);
+                }
+                Call(n) => {
+                    self.raw(&[0x41, 0xba]);
+                    self.int(n as i32);
+                    self.raw(&[0xff, 0x94, 0x24]);
+                    self.int(n as i32 * 8);
+                    self.raw(&[0x48, 0x81, 0xc4]);
+                    self.int((n as i32 + 1) * 8);
+                    self.raw(&[0x50]);
+                }
+                Ret => self.raw(&[0xc9, 0xc3]),
+                Trap(s) => self.trap(s),
+            }
+        }
+        for (pos, id) in branches {
+            self.patch(pos, dest[id]);
+        }
+        Ok(())
+    }
+    fn load(&mut self, k: K) {
+        use K::*;
+        self.raw(match k {
+            I8 => &[0x48, 0x0f, 0xbe, 0],
+            U8 => &[0x0f, 0xb6, 0],
+            I16 => &[0x48, 0x0f, 0xbf, 0],
+            U16 => &[0x0f, 0xb7, 0],
+            I => &[0x48, 0x63, 0],
+            U => &[0x8b, 0],
+            F => &[0xf3, 0x0f, 0x5a, 0, 0x66, 0x48, 0x0f, 0x7e, 0xc0],
+            _ => &[0x48, 0x8b, 0],
+        });
+    }
+    fn normalize(&mut self, k: K) {
+        use K::*;
+        self.raw(match k {
+            I8 => &[0x48, 0x0f, 0xbe, 0xc0],
+            U8 => &[0x0f, 0xb6, 0xc0],
+            I16 => &[0x48, 0x0f, 0xbf, 0xc0],
+            U16 => &[0x0f, 0xb7, 0xc0],
+            I => &[0x48, 0x63, 0xc0],
+            U => &[0x89, 0xc0],
+            F => &[
+                0x66, 0x48, 0x0f, 0x6e, 0xc0, 0xf2, 0x0f, 0x5a, 0xc0, 0xf3, 0x0f, 0x5a, 0xc0, 0x66,
+                0x48, 0x0f, 0x7e, 0xc0,
+            ],
+            _ => &[],
+        });
+    }
+    fn binary(&mut self, b: B, k: K) -> Result<()> {
+        use B::*;
+        self.raw(&[0x59, 0x58]);
+        if k.real() {
+            self.raw(&[0x66, 0x48, 0x0f, 0x6e, 0xc0, 0x66, 0x48, 0x0f, 0x6e, 0xc9]);
+        }
+        if b.comparison() {
+            let u = k.unsigned() || k.real();
+            if k.real() {
+                self.raw(&[0x66, 0x0f, 0x2e, 0xc1]);
+            } else {
+                self.raw(&[0x48, 0x39, 0xc8]);
+            }
+            let cc = match b {
+                Eq => 0x94,
+                Ne => 0x95,
+                Lt if u => 0x92,
+                Le if u => 0x96,
+                Gt if u => 0x97,
+                Ge if u => 0x93,
+                Lt => 0x9c,
+                Le => 0x9e,
+                Gt => 0x9f,
+                _ => 0x9d,
+            };
+            self.raw(&[0x0f, cc, 0xc0]);
+            if k.real() {
+                if b == Ne {
+                    self.raw(&[0x0f, 0x9a, 0xc1, 0x08, 0xc8]);
+                } else {
+                    self.raw(&[0x0f, 0x9b, 0xc1, 0x20, 0xc8]);
+                }
+            }
+            self.raw(&[0x0f, 0xb6, 0xc0]);
+        } else if k.real() {
+            let op = match b {
+                Add => 0x58,
+                Sub => 0x5c,
+                Mul => 0x59,
+                Div => 0x5e,
+                _ => return Err(error(0, "invalid float operator")),
+            };
+            self.raw(&[0xf2, 0x0f, op, 0xc1, 0x66, 0x48, 0x0f, 0x7e, 0xc0]);
+        } else {
+            self.raw(match b {
+                Add => &[0x48, 1, 0xc8],
+                Sub => &[0x48, 0x29, 0xc8],
+                Mul => &[0x48, 0x0f, 0xaf, 0xc1],
+                Div | Rem if k.unsigned() => &[0x31, 0xd2, 0x48, 0xf7, 0xf1],
+                Div | Rem => &[0x48, 0x99, 0x48, 0xf7, 0xf9],
+                And => &[0x48, 0x21, 0xc8],
+                Or => &[0x48, 9, 0xc8],
+                Xor => &[0x48, 0x31, 0xc8],
+                Shl => &[0x48, 0xd3, 0xe0],
+                Shr if k.unsigned() => &[0x48, 0xd3, 0xe8],
+                Shr => &[0x48, 0xd3, 0xf8],
+                _ => return Err(error(0, "invalid operator")),
+            });
+            if b == Rem {
+                self.raw(&[0x48, 0x89, 0xd0]);
+            }
+            self.normalize(k);
+        }
+        self.raw(&[0x50]);
+        Ok(())
+    }
+    fn trap(&mut self, s: Sys) {
+        use Sys::*;
+        match s {
+            Heap => {
+                self.needs_heap = true;
+                self.global(self.heap);
+            }
+            Argc => self.raw(&[0x4c, 0x89, 0xe0]),
+            Argv => self.raw(&[0x4c, 0x89, 0xe8]),
+            Save => {
+                self.raw(&[0x5f, 0x48, 0x89, 0x27, 0x48, 0x89, 0x6f, 8, 0x48, 0x8d, 5]);
+                let at = self.hole();
+                self.raw(&[0x48, 0x89, 0x47, 16, 0x31, 0xc0]);
+                self.here(at);
+            }
+            Restore => self.raw(&[
+                0x58, 0x5f, 0x48, 0x85, 0xc0, 0x75, 2, 0xff, 0xc0, 0x48, 0x8b, 0x27, 0x48, 0x8b,
+                0x6f, 8, 0xff, 0x67, 16,
+            ]),
+            Env => self.raw(&[0x4c, 0x89, 0xf0]),
+            Clock => {
+                self.raw(&[0x48, 0x83, 0xec, 16]);
+                if self.target == Target::Linux {
+                    // CLOCK_PROCESS_CPUTIME_ID, then seconds * 1e6 + ns / 1000.
+                    self.raw(&[0xbf, 2, 0, 0, 0, 0x48, 0x89, 0xe6]);
+                    self.syscall(228, 0);
+                    self.raw(&[
+                        0x59, 0x58, 0x48, 0x69, 0xc9, 0x40, 0x42, 0x0f, 0, 0x31, 0xd2, 0xbf, 0xe8,
+                        3, 0, 0, 0x48, 0xf7, 0xf7, 0x48, 1, 0xc8,
+                    ]);
+                } else {
+                    self.raw(&[0x48, 0x89, 0xe7]);
+                    self.syscall(0, 43);
+                    self.raw(&[
+                        0x8b, 4, 0x24, 3, 0x44, 0x24, 4, 0x48, 0x83, 0xc4, 16, 0x48, 0x69, 0xc0,
+                        0x10, 0x27, 0, 0,
+                    ]);
+                }
+            }
+            Time => {
+                self.raw(&[0x31, 0xff]);
+                self.syscall(201, 13);
+            }
+            Shell => self.shell(),
+            Read | Write | Open | Seek => {
+                self.raw(&[0x5a, 0x5e, 0x5f]);
+                match s {
+                    Read => self.syscall(0, 3),
+                    Write => self.syscall(1, 4),
+                    Open => self.syscall(2, 5),
+                    _ => self.syscall(8, 19),
+                }
+            }
+            Rename => {
+                self.raw(&[0x5e, 0x5f]);
+                self.syscall(82, 38);
+            }
+            Close | Delete | Exit => {
+                self.raw(&[0x5f]);
+                match s {
+                    Close => self.syscall(3, 6),
+                    Delete => self.syscall(87, 10),
+                    _ => self.syscall(60, 1),
+                }
+            }
+        }
+        self.raw(&[0x50]);
+    }
+    fn shell(&mut self) {
+        self.raw(&[0x5f, 0x48, 0x85, 0xff, 0x0f, 0x84]);
+        let null = self.hole();
+        self.syscall(57, 2);
+        self.raw(&[0x48, 0x85, 0xc0, 0x0f, 0x85]);
+        let parent = self.hole();
+        self.raw(&[0x6a, 0, 0x57, 0x48, 0x8d, 5]);
+        let opt = self.hole();
+        self.raw(&[0x50, 0x48, 0x8d, 0x3d]);
+        let sh = self.hole();
+        self.raw(&[0x57, 0x48, 0x89, 0xe6, 0x31, 0xd2]);
+        self.syscall(59, 11);
+        self.raw(&[0xbf, 127, 0, 0, 0]);
+        self.syscall(60, 1);
+        self.here(opt);
+        self.raw(b"-c\0");
+        self.here(sh);
+        self.raw(b"/bin/sh\0");
+        self.here(parent);
+        self.raw(&[0x48, 0x85, 0xc0, 0x0f, 0x88]);
+        let fail = self.hole();
+        self.raw(&[
+            0x48, 0x89, 0xc7, 0x6a, 0, 0x48, 0x89, 0xe6, 0x31, 0xd2, 0x45, 0x31, 0xd2,
+        ]);
+        self.syscall(61, 7);
+        self.raw(&[0x58, 0xe9]);
+        let done = self.hole();
+        self.here(null);
+        self.raw(&[0xb8, 1, 0, 0, 0]);
+        self.here(done);
+        self.here(fail);
+    }
+}
