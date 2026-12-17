@@ -9,10 +9,17 @@ fn main() -> io::Result<()> {
     let mut disk = fs::read(&image)?;
     let mut volume =
         Fs::mount(&mut disk).map_err(|n| io::Error::other(format!("Minix FS error {n}")))?;
-    for (i, path) in args.enumerate() {
+    while let Some(path) = args.next() {
+        let name = args
+            .next()
+            .ok_or_else(|| io::Error::other("missing guest path"))?;
         let data = fs::read(path)?;
         let n = volume
-            .create(ROOT, &format!("/home/test{i}"), FILE | 0o755)
+            .create(
+                ROOT,
+                &name,
+                FILE | if name.ends_with(".c") { 0o644 } else { 0o755 },
+            )
             .map_err(|n| io::Error::other(format!("Minix FS error {n}")))?;
         let len = volume
             .write(n, 0, &data)

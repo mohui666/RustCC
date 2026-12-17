@@ -1,10 +1,10 @@
 [package]
 name = "rustcc"
-version = "1.0.0"
+version = "2.0.0-dev"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/mohui666/RustCC"
-description = "C89 compiler driver, x86-64 cross toolchain and native performance tuner"
+description = "Independent C compiler for Linux and RustLinux with direct x86-64 code generation"
 publish = false
 
 [[bin]]
@@ -18,12 +18,8 @@ unsafe_op_in_unsafe_fn = "deny"
 undocumented_unsafe_blocks = "deny"
 
 [profile.release]
-opt-level = 3
+opt-level = "s"
 panic = "abort"
-lto = "thin"
-codegen-units = 8
+lto = true
+codegen-units = 1
 strip = true
-
-[dependencies]
-ccc = { git = "https://github.com/anthropics/claudes-c-compiler", rev = "6f1b99acb2f4ec2414592136c2009fe7713deec3" }
-tempfile = "3.27"

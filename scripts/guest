@@ -21,5 +21,11 @@ rustc --edition=2024 scripts/install.rs --extern shared=target/libshared.rlib -o
 root=$(mktemp "$PWD/target/guest/disk.XXXXXX")
 trap 'rm -f "$root"' EXIT
 cp "$os/target/012/root.img" "$root"
-target/install "$root" "$@"
+cargo build --release --locked --offline --target x86_64-unknown-none
+cargo build --release --locked --offline
+PATH=/nonexistent target/release/rcc --target rustlinux examples/sieve.c -o target/cross
+target/install "$root" target/x86_64-unknown-none/release/rcc /bin/rcc \
+    examples/hello.c /home/hello.c examples/sieve.c /home/sieve.c \
+    examples/sort.c /home/sort.c target/cross /home/cross \
+    tests/ops.c /home/ops.c tests/error.c /home/error.c "$@"
 "$os/scripts/qemu.sh" -drive file="$root",if=ide,index=1,format=raw,snapshot=on -snapshot

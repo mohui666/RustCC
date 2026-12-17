@@ -1,18 +1,12 @@
 #include <stdio.h>
 
-static unsigned long fib(unsigned n)
+static int fib(int n)
 {
-    unsigned long a = 0, b = 1, next;
-    while (n--) {
-        next = a + b;
-        a = b;
-        b = next;
-    }
-    return a;
+    return n < 2 ? n : fib(n - 1) + fib(n - 2);
 }
 
 int main(void)
 {
-    printf("Hello from RustCC! fib(20) = %lu\n", fib(20));
+    printf("Hello from RustCC! fib(20) = %d\n", fib(20));
     return 0;
 }

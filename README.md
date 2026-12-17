@@ -1,73 +1,74 @@
 # RustCC
 
-Rust 编写的 C89 编译驱动和性能调优器。支持 macOS、Linux 本机编译，以及面向 x86-64 Linux 和 [RustLinux 0.12](https://github.com/mohui666/RustLinux) 的静态 ELF 交叉编译。
+用 Rust 自研的 C 编译器，目标是 C89。当前开发版支持整数和指针等子集。它直接生成 Linux 和 [RustLinux 0.12](https://github.com/mohui666/RustLinux) 的 x86-64 静态 ELF，也可以在 RustLinux 内编译和运行 C 程序。
 
-## 上手
+根目录的 Cargo 包没有第三方依赖。编译 C 时，词法分析、语法解析、类型检查、中间表示、优化、机器码编码、地址回填、程序入口和 ELF 写出都在进程内完成。遇到未支持的语法会报错，不会回退到外部编译器。
 
-需要 rustup 和 Clang。在 macOS 安装 Xcode 命令行工具后，可直接运行以下命令。
+## 先试一段 C
 
-```sh
-cargo build --release --locked
-target/release/rcc examples/hello.c -o target/hello
-target/hello
-cargo test --locked
-```
-
-默认使用严格 C89 模式。支持 `-E`、`-S`、`-c`、`-fsyntax-only`、`-O0` 到 `-O3`、`-Os`、`-I`、`-D`、`-U` 和多文件链接。完整选项见 `rcc --help`。
-
-| 目标 | 编译和链接 | 标准库 |
-| --- | --- | --- |
-| `native`（默认） | Clang 和系统链接器 | 系统 libc 与 libm |
-| `linux` | Clang 做 C89 约束检查和预处理，Rust 编写的 CCC 生成目标文件，LLD 链接 | 静态 musl |
-| `rustlinux` | 同上，增加客体链接脚本和入口 | 为 RustLinux 原生 ABI 移植的 musl |
-
-交叉编译支持 `--backend llvm` 切换到 Clang 代码生成。RustCC 负责参数、翻译单元、C89 标识符兼容、目标配置、链接和性能选优。语法和代码生成复用现有编译器。RustLinux 上运行的是生成的程序，编译器在宿主机运行。
-
-## 自动调优
+安装 rustup 并准备 [指定工具链](rust-toolchain.toml) 后，在 macOS 或 Linux 运行以下命令。第一次执行 `rustup show` 可能需要联网安装工具链。
 
 ```sh
-target/release/rcc --tune examples/kernels.c -o target/fast -- mat 42
-target/fast mat 9173
-./scripts/bench
+rustup show
+cargo build --locked --offline --release
+target/release/rcc --run examples/hello.c
+target/release/rcc --run examples/sort.c
+target/release/rcc --emit-ir examples/sieve.c
 ```
 
-`--tune` 以当前用户身份多次执行你信任的程序。请用短时、输出确定、无外部副作用的输入。程序应返回 0，标准输入关闭。普通编译不会运行输入程序。
-
-以本机 CPU 的 Clang `-O3` 为基线，搜索循环展开、向量交错、代码尺寸、ThinLTO 与 PGO 等配置。检测到独立 GCC 时，也纳入 GCC 本机优化、循环展开和 LTO。最多同时构建四个候选，全部编译结束后串行测量。逐次检查退出状态、标准输出和错误输出，轮换顺序计时七轮，选择中位数最小的版本，再和基线交替复测五轮。复测耗时至少下降 2% 才采用新版本。没有启用 fast-math。训练样本的输出相同无法保证其他输入也一致。
-
-### 一次实测
-
-Apple M5、macOS arm64、Homebrew Clang 23.1.6。本机没有独立 GCC。用种子 42 调优，同一源码改用 9173 测试，丢弃首轮，交错运行 15 轮取进程耗时中位数。两边都关闭浮点乘加收缩。每个负载独立选优，结果仅适用于这一轮测试。
-
-| 工作负载 | Clang -O3 本机优化 | RustCC --tune | 选中配置 | 调优时间 |
-| --- | ---: | ---: | --- | ---: |
-| 256 阶无符号整数矩阵乘法 | 24.814 ms | 19.856 ms | PGO 和循环展开 | 7.79 s |
-| 整数哈希 | 18.591 ms | 18.573 ms | 保留基线 | 5.54 s |
-| 素数筛 | 20.229 ms | 19.064 ms | 循环展开 | 5.77 s |
-
-Clang 单次构建中位数为 114.62 ms。反复运行同一工作负载才有机会抵消调优耗时。基准源码见 [kernels.c](examples/kernels.c)，测量程序见 [bench.rs](scripts/bench.rs)。
-
-## 交叉编译
-
-需要 Bash、curl、shasum、GNU Make、Clang、LLVM 和 LLD。QEMU 测试还需要 Git、expect、qemu-system-x86_64。macOS 可通过 `brew install llvm lld qemu` 安装工具。
+`--run` 在宿主机解释执行 IR，适用于 Apple Silicon。第一条示例输出 `Hello from RustCC! fib(20) = 6765`。生成机器码时可以清空工具搜索路径。
 
 ```sh
-./scripts/sysroot
-target/release/rcc --target linux examples/hello.c -o target/hello-linux
-target/release/rcc --target rustlinux examples/hello.c -o target/hello-rl
-./scripts/guest target/hello-rl
+PATH=/nonexistent target/release/rcc --target linux examples/sieve.c -o target/sieve
+PATH=/nonexistent target/release/rcc --target rustlinux examples/sieve.c -o target/sieve-rl
 ```
 
-在客体 Shell 输入 `/home/test0`，然后输入 `shutdown`。传入多个 ELF 时依次生成 `/home/test0`、`/home/test1` 等。脚本从固定提交构建独立镜像，退出后丢弃磁盘更改。运行 `./scripts/check-cross` 自动检查两套后端，Linux x86-64 宿主还会直接执行静态 Linux 程序。
+默认目标是 x86-64 Linux，在该平台直接执行 `./target/sieve`。macOS 不能直接运行这两种 ELF。`-O1` 默认启用常量折叠和局部加载优化，`-O0` 保留原始 IR。`-fsyntax-only` 同时检查入口、调用签名和函数定义。
 
-`scripts/sysroot` 校验源包摘要，分别生成 `target/sysroot/linux` 和 `target/sysroot/rustlinux`。可用 `--sysroot DIR` 或 `RCC_SYSROOT` 指定单个目标的目录。工具覆盖变量为 `RCC_CLANG`、`RCC_LD`、`RCC_PROFDATA` 和基准用的 `RCC_GCC`。
+## 在 RustLinux 里编译
 
-## 验证范围
+```sh
+./scripts/guest
+```
 
-`tests/c89.c` 包含全部 15 个 C89 头文件，覆盖旧式函数定义、位域、结构体传值、指针、可变参数、浮点、文件、动态内存、信号、非局部跳转和命令执行。`tests/symbols.c` 逐个取址并检查 140 个标准库函数的链接结果，函数行为单独以运行测试为准。`tests/driver.rs` 另测三字符序列、行拼接、单独编译、链接和错误诊断。测试属于抽样验证，尚未通过完整的 ANSI C89 一致性套件。
+脚本将同一套编译核心构建为约 64 KiB 的 `/bin/rcc`，把示例源码放到独立的临时根盘。出现 `rl:/ $` 后逐行输入
 
-RustLinux 目标面向 0.12 的 64 位原生环境。每进程地址空间 2 MiB，单线程。运行时将 musl 的部分系统调用映射到 `int 0x80`，未映射的调用返回 ENOSYS。资源限制、信号、时钟、文件系统和区域设置行为可能与桌面系统不同。
+```sh
+cd /home
+cat sieve.c
+rcc sieve.c -o sieve
+./sieve
+rcc sort.c -o sort
+./sort
+rcc error.c -o bad
+shutdown
+```
 
-## 许可
+素数筛应输出 `Primes below 1000: count=168 sum=76127`，排序应输出 `0 1 2 3 4 5 6 7`。错误样例会标出第 2 行第 12 列的未声明变量。客体编译器使用新文件名写入，拒绝覆盖已有文件。退出时丢弃这次的根盘更改。
 
-RustCC 项目代码按 [MIT](LICENSE) 发布。依赖的 [CCC](https://github.com/anthropics/claudes-c-compiler/tree/6f1b99acb2f4ec2414592136c2009fe7713deec3) 使用 CC0。构建交叉运行库时下载 [musl 1.2.5](https://github.com/ifduyue/musl/tree/v1.2.5)，其版权和许可声明保存在每个生成的 sysroot 下的 `COPYRIGHT`，分发静态程序时请一并保留。
+脚本优先使用同级 RustLinux 仓库的固定提交，否则从 GitHub 获取对应源码。构建 RustLinux 内核及其引导代码需要 Git、Bash、Clang、LLD 和 llvm-objcopy，启动需要 QEMU。构建 RustCC 本身使用 rustc 和 Rust 工具链的链接器。这些工具不参与 `rcc` 将 C 翻译成 ELF 的过程。
+
+## 当前边界
+
+- 单个 C 源文件，支持非负整数宏、`#undef`、块注释、`#include <stdio.h>` 和简单转义。
+- 支持有符号 32 位 `int`、局部一维整数数组、`int *`、取址、解引用、下标、指针偏移、块作用域、原型、前向调用和递归。函数返回 `int`，入口不接收参数。
+- 支持算术、位运算、比较、赋值、自增自减、短路逻辑、条件表达式、`if`、三种循环、`break`、`continue` 和 `return`。
+- 内置 `putchar`、字符串字面量形式的 `puts` 和 `printf` 语句，格式支持 `%d`、`%i`、`%c` 和 `%%`。程序直接调用目标系统的写入和退出接口。
+- 宿主输入上限 64 KiB，客体输入上限 8 KiB，单函数栈帧最多 32 KiB。客体使用固定的 1.25 MiB 分配区，复杂输入可能提前耗尽。解释器有步数、递归深度和输出限制。
+- 暂缺完整预处理器、全局对象、字符和浮点类型、结构体、函数指针、完整标准库、多文件链接及外部 ABI。当前采用内部调用约定，不能和系统目标文件混合链接。尚未完成 C89 一致性验证。
+
+## 代码与测试
+
+[词法和宏](src/lex.rs) → [解析和作用域](src/parse.rs) → [IR 与优化](src/ir.rs) → [x86-64 编码](src/x86.rs) → [ELF](src/elf.rs)。[解释器](src/vm.rs)和[客体程序入口](src/guest.rs)共用这套前端。
+
+```sh
+cargo tree --locked --offline
+cargo test --locked --offline
+./scripts/guest-test
+```
+
+最后一项使用 expect 驱动 QEMU。Linux x86-64 上的 Cargo 测试会执行优化前后的 ELF，检查输出和退出码。其他宿主使用解释器和 ELF 结构检查。
+
+早期基于 Clang、CCC 和 musl 的 [v1.0.0](https://github.com/mohui666/RustCC/tree/v1.0.0) 保留在 [reference/](reference/README.md) 供比较。它有独立的清单和依赖，旧版的语言覆盖和性能结果仅适用于旧版。
+
+[MIT](LICENSE)
