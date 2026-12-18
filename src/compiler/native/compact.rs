@@ -97,14 +97,14 @@ fn target(ops: &[Op], cc: u8) -> Option<(usize, usize, u8)> {
     }
 }
 impl Encoder {
-    fn width_prefix(&mut self, k: K) {
+    pub(super) fn width_prefix(&mut self, k: K) {
         match k.size() {
             2 => self.raw(&[0x66]),
             8 => self.raw(&[0x48]),
             _ => {}
         }
     }
-    fn frame_operand(&mut self, slot: usize, field: u8) {
+    pub(super) fn frame_operand(&mut self, slot: usize, field: u8) {
         let at = self.bytes.len();
         self.frame_offset(slot);
         self.bytes[at] |= field << 3;
@@ -210,5 +210,154 @@ impl Encoder {
         self.width_prefix(k);
         self.raw(&[if k.size() == 1 { 0x88 } else { 0x89 }]);
         self.frame_offset(slot);
+    }
+}
+
+impl Encoder {
+    // A register already extends every loaded integer to a full word.
+    // Reuse it through promotions and unsigned 64-bit conversions.
+    pub(super) fn trivial_cast(a: K, b: K) -> bool {
+        !a.real()
+            && !b.real()
+            && (b.size() == 8 || a == b || a.size() < b.size() && (a.unsigned() || !b.unsigned()))
+    }
+
+    pub(super) fn displaced_load(&mut self, ops: &[Op], cached: bool) -> bool {
+        let [offset, Load(k), ..] = *ops else {
+            return false;
+        };
+        let d = match offset {
+            Immediate(B::Add, K::L | K::UL, x) => x,
+            Immediate(B::Sub, K::L | K::UL, x) if x != i32::MIN => -x,
+            Offset(x) if i32::try_from(x).is_ok() => x as i32,
+            _ => return false,
+        };
+        if cached {
+            self.bytes.pop();
+        } else {
+            self.raw(&[0x58]);
+        }
+        self.load_opcode(k);
+        if let Ok(v) = i8::try_from(d) {
+            self.raw(&[0x40, v as u8]);
+        } else {
+            self.raw(&[0x80]);
+            self.int(d);
+        }
+        self.raw(&[0x50]);
+        true
+    }
+    pub(super) fn postfix_update(&mut self, ops: &[Op]) -> bool {
+        let [
+            Addr(slot),
+            Dup,
+            Load(k),
+            Dup,
+            Rot,
+            Swap,
+            Immediate(b, t, x),
+            Store(to),
+            Pop,
+            ..,
+        ] = *ops
+        else {
+            return false;
+        };
+        if k != t || k != to || !matches!(b, B::Add | B::Sub) || b == B::Sub && x == i32::MIN {
+            return false;
+        }
+        self.load(k, Some(slot));
+        self.update(slot, k, if b == B::Add { x } else { -x });
+        self.raw(&[0x50]);
+        true
+    }
+    pub(super) fn update(&mut self, slot: usize, k: K, delta: i32) {
+        self.width_prefix(k);
+        if matches!(delta, 1 | -1) {
+            self.raw(&[if k.size() == 1 { 0xfe } else { 0xff }]);
+            self.frame_operand(slot, u8::from(delta < 0));
+            return;
+        }
+        let short = i8::try_from(delta).is_ok();
+        self.raw(&[if k.size() == 1 {
+            0x80
+        } else if short {
+            0x83
+        } else {
+            0x81
+        }]);
+        self.frame_offset(slot);
+        self.raw(&delta.to_le_bytes()[..if short { 1 } else { k.size().min(4) }]);
+    }
+
+    // Select an x86 memory or immediate operand directly on the RHS of a
+    // binary operation. No instruction here may move a memory access across
+    // another operation. On success the result is either in RAX or consumed
+    // by a conditional branch.
+    pub(super) fn binary_operand(
+        &mut self,
+        ops: &[Op],
+        cached: bool,
+        branches: &mut Vec<(usize, usize)>,
+    ) -> Option<(usize, bool)> {
+        let [rhs, Bin(b, t), ref rest @ ..] = *ops else {
+            return None;
+        };
+        if t.real() || t.size() < 4 {
+            return None;
+        }
+        let cmp = condition(b, t.unsigned());
+        let which = match b {
+            B::Add => 0,
+            B::Or => 1,
+            B::And => 4,
+            B::Sub => 5,
+            B::Xor => 6,
+            B::Mul if matches!(rhs, Local(..)) => 0,
+            _ if cmp.is_some() => 7,
+            _ => return None,
+        };
+        match rhs {
+            Local(_, s) if s.size() >= t.size() && !s.real() => {}
+            Kst(x) if t.size() == 4 || i32::try_from(x).is_ok() => {}
+            _ => return None,
+        }
+        if cached {
+            self.bytes.pop();
+        } else {
+            self.raw(&[0x58]);
+        }
+        self.width_prefix(t);
+        match rhs {
+            Local(slot, _) => {
+                if b == B::Mul {
+                    self.raw(&[0x0f, 0xaf]);
+                } else {
+                    self.raw(&[3 | (which << 3)]);
+                }
+                self.frame_offset(slot);
+            }
+            Kst(0) if cmp.is_some() => self.raw(&[0x85, 0xc0]),
+            Kst(x) if i8::try_from(x as i32).is_ok() => {
+                self.raw(&[0x83, 0xc0 | (which << 3), x as u8])
+            }
+            Kst(x) => {
+                self.raw(&[5 | (which << 3)]);
+                self.int(x as i32);
+            }
+            _ => unreachable!(),
+        }
+        if let Some(cc) = cmp {
+            if let Some((n, label, cc)) = target(rest, cc) {
+                self.raw(&[0x0f, cc]);
+                branches.push((self.hole(), label));
+                return Some((2 + n, false));
+            }
+            self.raw(&[0x0f, cc + 0x10, 0xc0, 0x0f, 0xb6, 0xc0]);
+        } else if t == K::I {
+            self.normalize(t);
+        }
+        self.raw(&[0x50]);
+        Some((2, true))
     }
 }

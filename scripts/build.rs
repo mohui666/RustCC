@@ -287,6 +287,16 @@ fn main() {
         }
         let users = users.into_iter().collect::<Vec<_>>();
         let deps = dependencies(&body, name);
+        if name == "snprintf" {
+            // Only decimal literals reach this entry. Directly reference
+            // the decimal converter so that hex digit emission stays dead.
+            let decimal = body.replace("__float_text(", "__rcc_decimal_text(");
+            assert_ne!(body, decimal);
+            let used = dependencies(&decimal, name);
+            table.push_str(&format!(
+                "const DECIMAL_SNPRINTF:(&str,&[usize])=({decimal:?},&{used:?});\n"
+            ));
+        }
         let id = name.to_ascii_uppercase();
         table.push_str(&format!(
             "const FAST_{id}:(&str,&[usize])=({body:?},&{deps:?});\nconst {id}_USERS:&[usize]=&{users:?};\n"

@@ -292,6 +292,46 @@ impl Encoder {
                 continue;
             }
             if !f.volatile {
+                if matches!(op, Offset(_) | Immediate(B::Add | B::Sub, K::UL | K::L, _))
+                    && self.displaced_load(&f.ops[pc..], top_in_rax)
+                {
+                    pc += 2;
+                    top_in_rax = true;
+                    continue;
+                }
+                if let Cast(a, b) = op
+                    && Self::trivial_cast(a, b)
+                {
+                    pc += 1;
+                    continue;
+                }
+                if matches!(op, Local(..) | Kst(_))
+                    && let Some((n, has_value)) =
+                        self.binary_operand(&f.ops[pc..], top_in_rax, &mut branches)
+                {
+                    pc += n;
+                    top_in_rax = has_value;
+                    continue;
+                }
+                if let Local(slot, K::L | K::UL | K::D) = op
+                    && let [_, next, rest @ ..] = &f.ops[pc..]
+                    && (matches!(next, Direct(..) | Call(..) | Dup | Jump(_) | Label(_))
+                        || matches!(next, Addr(_) | Global(_) | Kst(_) | Local(..) | Func(_))
+                            && !matches!(rest.first(), Some(Bin(..))))
+                {
+                    // PUSH qword ptr [rbp + disp] when the next instruction
+                    // requires an actual stack operand instead of RAX.
+                    self.raw(&[0xff]);
+                    self.frame_operand(slot, 6);
+                    pc += 1;
+                    top_in_rax = false;
+                    continue;
+                }
+                if matches!(op, Addr(_)) && self.postfix_update(&f.ops[pc..]) {
+                    pc += 9;
+                    top_in_rax = true;
+                    continue;
+                }
                 if let Addr(slot) = op
                     && destination.is_none()
                 {
@@ -558,33 +598,18 @@ impl Encoder {
                     }
                     self.raw(&[0x50]);
                 }
-                Update(slot, k, delta) => {
-                    // add [rbp-slot], imm; the memory width performs truncation.
-                    match k.size() {
-                        2 => self.raw(&[0x66]),
-                        8 => self.raw(&[0x48]),
-                        _ => {}
-                    }
-                    let short = i8::try_from(delta).is_ok();
-                    self.raw(&[if k.size() == 1 {
-                        0x80
-                    } else if short {
-                        0x83
-                    } else {
-                        0x81
-                    }]);
-                    self.frame_offset(slot);
-                    let bytes = delta.to_le_bytes();
-                    self.raw(&bytes[..if short { 1 } else { k.size().min(4) }]);
-                }
+                Update(slot, k, delta) => self.update(slot, k, delta),
                 Immediate(b, k, n) => {
+                    if k.size() != 4 {
+                        self.raw(&[0x48]);
+                    }
                     match b {
+                        B::Mul if i8::try_from(n).is_ok() => self.raw(&[0x6b, 0xc0, n as u8]),
                         B::Mul => {
-                            self.raw(&[0x48, 0x69, 0xc0]);
+                            self.raw(&[0x69, 0xc0]);
                             self.int(n);
                         }
                         B::Shl | B::Shr => self.raw(&[
-                            0x48,
                             0xc1,
                             if b == B::Shl {
                                 0xe0
@@ -605,14 +630,16 @@ impl Encoder {
                                 _ => return Err(error(0, "invalid immediate")),
                             };
                             if let Ok(x) = i8::try_from(n) {
-                                self.raw(&[0x48, 0x83, 0xc0 | (code << 3), x as u8]);
+                                self.raw(&[0x83, 0xc0 | (code << 3), x as u8]);
                             } else {
-                                self.raw(&[0x48, 5 | (code << 3)]);
+                                self.raw(&[5 | (code << 3)]);
                                 self.int(n);
                             }
                         }
                     }
-                    self.normalize(k);
+                    if k != K::U {
+                        self.normalize(k);
+                    }
                     self.raw(&[0x50]);
                 }
                 Bin(b, k) => self.binary(b, k)?,
@@ -681,7 +708,7 @@ impl Encoder {
             self.int(displacement);
         }
     }
-    fn load(&mut self, k: K, slot: Option<usize>) {
+    fn load_opcode(&mut self, k: K) {
         use K::*;
         self.raw(match k {
             I8 => &[0x48, 0x0f, 0xbe],
@@ -692,6 +719,9 @@ impl Encoder {
             U | F => &[0x8b],
             _ => &[0x48, 0x8b],
         });
+    }
+    fn load(&mut self, k: K, slot: Option<usize>) {
+        self.load_opcode(k);
         if let Some(n) = slot {
             self.frame_offset(n);
         } else {
@@ -719,7 +749,7 @@ impl Encoder {
             U8 => &[0x0f, 0xb6, 0xc0],
             I16 => &[0x48, 0x0f, 0xbf, 0xc0],
             U16 => &[0x0f, 0xb7, 0xc0],
-            I => &[0x48, 0x63, 0xc0],
+            I => &[0x48, 0x98],
             U | F => &[0x89, 0xc0],
             _ => &[],
         });

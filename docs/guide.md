@@ -25,7 +25,7 @@ PATH=/nonexistent target/release/rcc --target linux examples/sieve.c -o target/s
 PATH=/nonexistent target/release/rcc --target rustlinux examples/sieve.c -o target/sieve-rl
 ```
 
-默认目标是 x86-64 Linux，在该平台直接执行 `./target/sieve`。macOS 不能直接运行这两种 ELF。`-O1` 默认启用常量折叠和局部加载优化，`-O0` 保留原始 IR。`-O2` 在源文件联合编译时还会内联部分简单标量函数，并为满足纯函数约束的分支递归复用结果。`-fsyntax-only` 允许缺少入口和外部函数定义。
+默认目标是 x86-64 Linux，在该平台直接执行 `./target/sieve`。macOS 不能直接运行这两种 ELF。`-O1` 默认启用常量折叠和局部加载优化，`-O0` 保留原始 IR。`-O2` 在源文件联合编译时还会内联部分简单标量函数、传播所有直接调用共同传入的常量，并为满足纯函数约束的分支递归复用结果。函数被取址或参数可能被改写时，停用对应的实参传播。`-fsyntax-only` 允许缺少入口和外部函数定义。
 
 在机器码阶段，连续字节填充可使用 `rep stosb`，计数循环可使用 SSE2 分组累加并单独处理尾部。Linux 将只读可执行段和可写数据段映射到不同的虚拟页，文件中省去整页填充。对于格式能静态确定、只含简单整数和窄字符转换的 `printf` 调用，联合编译时只链接相应的精简实现。函数指针、动态格式和分离链接保留通用实现。RustLinux 客体编译器使用可拆分、合并相邻空闲块的内存池。
 
@@ -88,7 +88,7 @@ shutdown
 
 ## 实现与验证
 
-[预处理器](../src/compiler/pp.rs)处理宏展开、条件指令和资源嵌入。条件表达式按 `intmax_t` 和 `uintmax_t` 的宽度运算。源文件使用 UTF-8，标识符采用 [Unicode XID 属性](https://www.unicode.org/reports/tr31/)并检查 [NFC](https://www.unicode.org/reports/tr15/)。普通字符常量中的单字节按有符号 `char` 转换为 `int`，多字节取最后四个字节并从高位到低位排列。`u8`、`u` 和 `U` 字符常量必须分别能用一个目标编码单元表示。[解析器](../src/compiler/parser.rs)生成类型化的栈式 IR，解释器和 x86-64 后端共用这一表示。[优化器](../src/compiler/ir.rs)处理常量折叠、立即数运算、局部加载、不可达基本块消除和部分定长循环。对适用的整数数组运算，后端会把局部变量放入寄存器并生成向量指令。Linux 按 CPU 与系统保存能力选择 SSE2、SSE4.1 或 AVX2，RustLinux 使用 SSE2。Linux 上的 `memcpy`、`memmove`、`memset`、`memcmp`、`memchr` 对至少 128 字节的区域可使用 AVX2。重叠复制先保留两端的原始数据，再沿安全方向写入。搜索定位第一处匹配或差异，尾部按剩余长度处理。[后端](../src/compiler/native.rs)直接写机器码与 ELF，合并比较和分支，压缩近距离跳转。整程序编译会沿启动代码、主函数、终结函数和取址引用保留可达函数。未初始化的静态数据使用零填充空间。
+[预处理器](../src/compiler/pp.rs)处理宏展开、条件指令和资源嵌入。条件表达式按 `intmax_t` 和 `uintmax_t` 的宽度运算。源文件使用 UTF-8，标识符采用 [Unicode XID 属性](https://www.unicode.org/reports/tr31/)并检查 [NFC](https://www.unicode.org/reports/tr15/)。普通字符常量中的单字节按有符号 `char` 转换为 `int`，多字节取最后四个字节并从高位到低位排列。`u8`、`u` 和 `U` 字符常量必须分别能用一个目标编码单元表示。[解析器](../src/compiler/parser.rs)生成类型化的栈式 IR，解释器和 x86-64 后端共用这一表示。[优化器](../src/compiler/ir.rs)处理常量折叠、短路表达式的跳转合并、立即数运算、局部加载、不可达基本块消除和部分定长循环。对适用的整数数组运算，后端会把局部变量放入寄存器并生成向量指令。Linux 按 CPU 与系统保存能力选择 SSE2、SSE4.1 或 AVX2，RustLinux 使用 SSE2。Linux 上的 `memcpy`、`memmove`、`memset`、`memcmp`、`memchr` 对至少 128 字节的区域可使用 AVX2。重叠复制先保留两端的原始数据，再沿安全方向写入。搜索定位第一处匹配或差异，尾部按剩余长度处理。[后端](../src/compiler/native.rs)直接写机器码与 ELF，直接选用栈帧内存操作数与带偏移的寻址方式，合并比较和分支，压缩近距离跳转。整程序编译会沿启动代码、主函数、终结函数和取址引用保留可达函数。未初始化的静态数据使用零填充空间。
 
 [`<stdatomic.h>`](../src/libc/include/stdatomic.h) 和 `_Atomic` 共用同一套[原子操作](../src/compiler/parser/atomic.rs)。目标机上自然对齐的标量操作无锁。复合赋值采用原子加法或比较交换重试，操作数只求值一次。结构体使用整个可执行文件共享的锁。当前各内存序统一加强为顺序一致，弱比较交换采用强比较交换实现。
 

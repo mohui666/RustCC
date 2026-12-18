@@ -311,5 +311,12 @@
 | float argument promotion | 6.5.3.3, 7.16 | run | PASS |
 | float complex lane conversions | 6.3.1.6 | run | PASS |
 | float classification without conversion | 7.12.3 | run | PASS |
+| short circuit chains | 6.5.14, 6.5.15 | run | PASS |
+| short circuit condition joins | 6.5.14, 6.5.15 | run | PASS |
+| call arguments and aliasing | 6.5.3.3 | run | PASS |
+| constant parameter control flow | 6.5.3.3 | run | PASS |
+| postfix local addresses | 6.5.3.5 | run | PASS |
+| wide integer operand narrowing | 6.3.1.3, 6.5.7 | run | PASS |
+| NaN payload conversion | 7.12.11, 7.24.1 | run | PASS |
 
-309 / 309 matched expectations.
+316 / 316 matched expectations.

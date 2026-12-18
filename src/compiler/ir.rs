@@ -353,6 +353,9 @@ impl Function {
                 _ => out.push(op),
             }
         }
+        if self.labels != 0 {
+            self.fold_conditions(&mut out);
+        }
         // A second pass keeps full constant folding and inlining available
         // before specializing arithmetic and discarded local increments.
         let mut input = out.as_slice();
@@ -417,6 +420,69 @@ impl Function {
         self.remove_unreachable();
         if !self.volatile {
             self.fold_recurrences();
+        }
+    }
+    // A short-circuit expression normally materializes a boolean value at
+    // its join. If the only consumer tests that value, route each edge
+    // directly to the corresponding successor. Work backwards for chains,
+    // preserving left-to-right evaluation and every side effect.
+    fn fold_conditions(&self, code: &mut Vec<Op>) {
+        use Op::*;
+        let mut references = vec![0usize; self.labels];
+        for &op in code.iter() {
+            if let Jump(l) | Jz(l) = op {
+                references[l] += 1;
+            }
+        }
+        let mut aliases: Vec<_> = (0..self.labels).collect();
+        let mut rev = Vec::with_capacity(code.len());
+        while let Some(op) = code.pop() {
+            let Jz(target) = op else {
+                rev.push(op);
+                continue;
+            };
+            let mut inverted = false;
+            loop {
+                if let [.., Kst(0), Bin(b @ (B::Eq | B::Ne), K::UL)] = **code {
+                    inverted ^= b == B::Eq;
+                    code.truncate(code.len() - 2);
+                    continue;
+                }
+                let [
+                    ..,
+                    Kst(0),
+                    Bin(B::Ne, K::UL),
+                    Jump(to),
+                    Label(short),
+                    Kst(x),
+                    Label(end),
+                ] = **code
+                else {
+                    break;
+                };
+                if to != end || references[end] != 1 || target == short {
+                    break;
+                }
+                if (x == 0) ^ inverted {
+                    aliases[short] = target;
+                } else {
+                    rev.push(Label(short));
+                }
+                code.truncate(code.len() - 6);
+            }
+            rev.push(Jz(target));
+            if inverted {
+                rev.push(Bin(B::Eq, K::UL));
+                rev.push(Kst(0));
+            }
+        }
+        for mut op in rev.into_iter().rev() {
+            if let Jump(l) | Jz(l) = &mut op {
+                while *l != aliases[*l] {
+                    *l = aliases[*l];
+                }
+            }
+            code.push(op);
         }
     }
     // Find reachable instructions after folding constant conditions. A
@@ -590,6 +656,90 @@ impl Default for Module {
     }
 }
 impl Module {
+    /// Propagate literal arguments common to every call to a function in a
+    /// complete program. An address-taken function may be reached by a
+    /// callback. An address-taken parameter may be overwritten through an
+    /// alias. Neither is eligible. Retain the argument evaluation and ABI.
+    pub fn propagate_arguments(&mut self) {
+        use Op::*;
+        let mut callers: Vec<Option<Vec<Option<i64>>>> = vec![None; self.funcs.len()];
+        for f in &self.funcs {
+            for (i, &op) in f.ops.iter().enumerate() {
+                let (id, n) = match op {
+                    Func(id) => {
+                        callers[id] = Some(Vec::new());
+                        continue;
+                    }
+                    Direct(id, n) if n != 0 => (id, n as usize),
+                    _ => continue,
+                };
+                let callee = &self.funcs[id];
+                if n != callee.params
+                    || callee.variadic
+                    || callee.returns_record
+                    || callee.volatile
+                    || id == self.main
+                    || id == 0
+                    || self.finish == Some(id)
+                {
+                    callers[id] = Some(Vec::new());
+                    continue;
+                }
+                let first = callers[id].is_none();
+                let candidates = callers[id].get_or_insert_with(|| vec![None; n]);
+                // A label, call or nontrivial expression ends the known
+                // suffix. Never infer an argument across a control-flow join.
+                let mut before = f.ops[..i].iter().rev();
+                let mut known = true;
+                for arg in candidates.iter_mut().rev() {
+                    let literal = if known {
+                        match before.next() {
+                            Some(Kst(x)) => Some(*x),
+                            Some(Addr(_) | Local(..) | Func(_) | Global(_)) => None,
+                            _ => {
+                                known = false;
+                                None
+                            }
+                        }
+                    } else {
+                        None
+                    };
+                    if first || *arg != literal {
+                        *arg = if first { literal } else { None };
+                    }
+                }
+            }
+        }
+        for (f, entry) in self.funcs.iter_mut().zip(callers) {
+            let Some(mut args) = entry else { continue };
+            if args.iter().all(Option::is_none) {
+                continue;
+            }
+            for &op in &f.ops {
+                if let Addr(slot) | Update(slot, _, _) = op
+                    && slot > 0
+                    && slot <= 8 * f.params
+                {
+                    args[(slot - 1) / 8] = None;
+                }
+            }
+            let mut changed = false;
+            for op in &mut f.ops {
+                if let Local(slot, k) = *op
+                    && slot > 0
+                    && slot <= 8 * f.params
+                    && slot % 8 == 0
+                    && let Some(value) = args[slot / 8 - 1]
+                {
+                    *op = Kst(k.normalize(value));
+                    changed = true;
+                }
+            }
+            if changed {
+                f.optimize();
+            }
+        }
+    }
     /// Reuse results for branching, pure integer recursion. A full-width key
     /// and a separate valid bit handle collisions and a zero first argument.
     /// No volatile access, loads through pointers, stores, non-self calls,

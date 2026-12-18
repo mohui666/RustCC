@@ -122,6 +122,7 @@ impl Program {
                 f.optimize();
             }
         }
+        self.0.propagate_arguments();
         self.0.memoize_recursion();
     }
     pub fn executable(&self, target: Target) -> Result<Vec<u8>> {

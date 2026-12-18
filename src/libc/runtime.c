@@ -81,27 +81,27 @@ _Atomic unsigned long __generation;
 thread_local tss_t __key_id[32];
 thread_local void *__value[32];
 /*@*/
-int isupper(int c){return c>='A' && c<='Z';}
+int isupper(int c){return (unsigned)c-'A'<26;}
 /*@*/
-int islower(int c){return c>='a' && c<='z';}
+int islower(int c){return (unsigned)c-'a'<26;}
 /*@*/
-int isalpha(int c){return islower(c)||isupper(c);}
+int isalpha(int c){return ((unsigned)c|32)-'a'<26;}
 /*@*/
-int isdigit(int c){return c>='0' && c<='9';}
+int isdigit(int c){return (unsigned)c-'0'<10;}
 /*@*/
 int isalnum(int c){return isdigit(c)||isalpha(c);}
 /*@*/
-int isspace(int c){return c==' '||(c>=9 && c<=13);}
+int isspace(int c){return c==' '||(unsigned)c-9<5;}
 /*@*/
 int iscntrl(int c){return (c>=0&&c<32)||c==127;}
 /*@*/
-int isgraph(int c){return c>=33&&c<=126;}
+int isgraph(int c){return (unsigned)c-33<94;}
 /*@*/
-int isprint(int c){return c>=32&&c<=126;}
+int isprint(int c){return (unsigned)c-32<95;}
 /*@*/
 int ispunct(int c){return isgraph(c)&&!isalnum(c);}
 /*@*/
-int isxdigit(int c){return isdigit(c)||(c>='a'&&c<='f')||(c>='A'&&c<='F');}
+int isxdigit(int c){return isdigit(c)||((unsigned)c|32)-'a'<6;}
 /*@*/
 int toupper(int c){return islower(c)?c-32:c;}
 /*@*/
@@ -339,46 +339,73 @@ int __rcc_subtract(unsigned *a,int n,const unsigned *b,int m){
     return n;
 }
 /*@*/
+int __rcc_prefix(const char *s,const char *lower){
+    while(*lower)if((*s++|32)!=*lower++)return 0;
+    return 1;
+}
+/*@*/
+unsigned long __rcc_nan_tag(const char *s,size_t n){
+    unsigned long value=0;
+    unsigned base=10,d;
+    if(n&&s[0]=='0'){
+        base=8;
+        if(n>2&&((s[1]|32)=='x'||(s[1]|32)=='b')){
+            base=(s[1]|32)=='x'?16:2;
+            s+=2;n-=2;
+        }
+    }
+    while(n--){
+        d=(unsigned)*s-'0';
+        if(d>=10)d=(*s|32)-'a'+10;
+        if(d>=base)return 0;
+        value=value*base+d;s++;
+    }
+    return value;
+}
+/*@*/
+double __rcc_quiet_nan(unsigned long payload,int single){
+    union {double d;unsigned long u;} v;
+    if(single)payload=(payload&0x3fffffUL)<<29;
+    v.u=0x7ff8000000000000UL|(payload&0x7ffffffffffffUL);
+    return v.d;
+}
+/*@*/
 double __rcc_read_float(const char *s,char **end,int single){
-    unsigned num[128],den[128];
     const char *p=s,*mark,*tag;
     int sign=0,hex=0,i,n=0,m=1,have=0,point=0,kept=0,sticky=0,guard=0;
     int power=0,shift=0,exp=0,minus=0,d,mode=fegetround(),count;
     unsigned long r=0,mantissa=0,scaled,tail,half,low;
     int top,drop;
     double value;
+    unsigned num[128],den[128];
     while(isspace(*p))p++;
     if(*p=='+'||*p=='-')sign=*p++=='-';
-    if((*p|32)=='i'&&tolower(p[1])=='n'&&tolower(p[2])=='f'){
+    if((*p|32)=='i'&&__rcc_prefix(p+1,"nf")){
         p+=3;
-        if(tolower(*p)=='i'&&tolower(p[1])=='n'&&tolower(p[2])=='i'&&tolower(p[3])=='t'&&tolower(p[4])=='y')p+=5;
+        if(__rcc_prefix(p,"inity"))p+=5;
         if(end)*end=(char *)p;
         return sign?-__rcc_inf:__rcc_inf;
     }
-    if((*p|32)=='n'&&tolower(p[1])=='a'&&tolower(p[2])=='n'){
+    if((*p|32)=='n'&&__rcc_prefix(p+1,"an")){
         p+=3;value=__rcc_nan;
         if(*p=='('){
             tag=mark=p+1;
             while(isalnum(*mark)||*mark=='_')mark++;
             if(*mark==')'){
-                char tmp[64];
-                if(mark-tag<64){
-                    for(i=0;i<mark-tag;i++)tmp[i]=tag[i];
-                    tmp[i]=0;value=single?(double)nanf(tmp):nan(tmp);
-                }
+                value=__rcc_quiet_nan(__rcc_nan_tag(tag,mark-tag),single);
                 p=mark+1;
             }
         }
         if(end)*end=(char *)p;
         return sign?-value:value;
     }
-    if(*p=='0'&&tolower(p[1])=='x'&&(isxdigit(p[2])||(p[2]=='.'&&isxdigit(p[3])))){
+    if(*p=='0'&&(p[1]|32)=='x'&&(isxdigit(p[2])||(p[2]=='.'&&isxdigit(p[3])))){
         hex=1;p+=2;
     }
     while(*p){
         if(!point&&*p=='.'){point=1;p++;continue;}
         if((unsigned)(*p-'0')<10)d=*p-'0';
-        else if(hex&&isxdigit(*p))d=tolower(*p)-'a'+10;
+        else if(hex&&isxdigit(*p))d=(*p|32)-'a'+10;
         else break;
         p++;have=1;
         if(point)power-=hex?4:1;
@@ -710,9 +737,10 @@ int __rcc_short_digits(char *digits,double x,int *exponent,int g,int sci,int pre
 }
 /*@*/
 int __rcc_decimal_digits(char *digits,double x,int *exp){
-    unsigned blocks[90],mul;
+    unsigned mul;
     unsigned long m,c;
     int power,k,n=0,i,j,len=0,p=0;
+    unsigned blocks[90];
     if(x==0){digits[0]='0';*exp=0;return 1;}
     m=__rcc_sig(x,&power);
     while(power<0&&!(m&1UL)){m>>=1;power++;}
@@ -742,12 +770,16 @@ int __rcc_decimal_digits(char *digits,double x,int *exp){
 }
 /*@*/
 int __float_text(char *dst,double v,int fmt,int precision,int alt,int neg){
-    char digits[800];
+    if((fmt=='a'||fmt=='A')&&v<__rcc_inf)return __rcc_hex_text(dst,v,fmt=='A',precision,alt,neg);
+    return __rcc_decimal_text(dst,v,fmt,precision,alt,neg);
+}
+/*@*/
+int __rcc_decimal_text(char *dst,double v,int fmt,int precision,int alt,int neg){
     int e,i,n=0,len,cut,odd,sticky,guard,g=fmt=='g'||fmt=='G',sci=fmt=='e'||fmt=='E';
     int upper=fmt>='A'&&fmt<='Z';
+    char digits[800];
     if(v!=v){strcpy(dst,upper?"NAN":"nan");return 3;}
     if(v==__rcc_inf){strcpy(dst,upper?"INF":"inf");return 3;}
-    if(fmt=='a'||fmt=='A')return __rcc_hex_text(dst,v,upper,precision,alt,neg);
     if(precision<0)precision=6;
     if(g&&!precision)precision=1;
     len=__rcc_short_digits(digits,v,&e,g,sci,precision);
@@ -2247,17 +2279,9 @@ double __rcc_remquo(double x,double y,int *quo,int nearest){
 /*@*/
 double remquo(double x,double y,int *quo){return __rcc_remquo(x,y,quo,1);}
 /*@*/
-double nan(const char *tag){
-    union {double d;unsigned long u;} v;
-    char *p;unsigned long n=strtoul(tag,&p,0);
-    v.u=0x7ff8000000000000UL|(*p?0:n&0x7ffffffffffffUL);return v.d;
-}
+double nan(const char *tag){return __rcc_quiet_nan(__rcc_nan_tag(tag,strlen(tag)),0);}
 /*@*/
-float nanf(const char *tag){
-    union {float f;unsigned u;} v;
-    char *p;unsigned long n=strtoul(tag,&p,0);
-    v.u=0x7fc00000U|(*p?0:n&0x3fffffU);return v.f;
-}
+float nanf(const char *tag){return __rcc_quiet_nan(__rcc_nan_tag(tag,strlen(tag)),1);}
 /*@*/
 long double nanl(const char *tag){return nan(tag);}
 /*@*/

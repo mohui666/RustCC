@@ -96,7 +96,7 @@ fn plain_printf(tokens: &[Word]) -> bool {
 
 // Match one literal real conversion. Delimiters inside either preceding
 // argument do not separate arguments (e.g. a call computing the size).
-fn real_snprintf(tokens: &[Word]) -> bool {
+fn real_snprintf(tokens: &[Word], decimal: &mut bool) -> bool {
     if !tokens.first().is_some_and(|t| t.s == "(") {
         return false;
     }
@@ -125,6 +125,7 @@ fn real_snprintf(tokens: &[Word]) -> bool {
                 else {
                     return false;
                 };
+                *decimal &= !spec.ends_with(['a', 'A']);
                 return digits.is_empty()
                     || digits.strip_prefix('.').is_some_and(|s| {
                         s.is_empty()
@@ -153,6 +154,7 @@ pub fn select(units: &[Vec<Word>]) -> Result<(Vec<Word>, Vec<&'static str>)> {
     let mut threads = false;
     let mut plain = true;
     let mut real = true;
+    let mut decimal = true;
     for unit in units {
         for (i, w) in unit.iter().enumerate() {
             match w.s.as_str() {
@@ -173,7 +175,7 @@ pub fn select(units: &[Vec<Word>]) -> Result<(Vec<Word>, Vec<&'static str>)> {
                         request("printf");
                     }
                     "snprintf" => {
-                        real &= real_snprintf(&unit[i + 1..]);
+                        real &= real_snprintf(&unit[i + 1..], &mut decimal);
                         request("snprintf");
                     }
                     "__rcc_bitop" => request("__rcc_bits"),
@@ -208,7 +210,11 @@ pub fn select(units: &[Vec<Word>]) -> Result<(Vec<Word>, Vec<&'static str>)> {
             if plain && f.name == "printf" && !PRINTF_USERS.iter().any(|&i| selected[i]) {
                 FAST_PRINTF
             } else if real && f.name == "snprintf" && !SNPRINTF_USERS.iter().any(|&i| selected[i]) {
-                FAST_SNPRINTF
+                if decimal {
+                    DECIMAL_SNPRINTF
+                } else {
+                    FAST_SNPRINTF
+                }
             } else {
                 (f.body, f.deps)
             };

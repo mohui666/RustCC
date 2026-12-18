@@ -321,22 +321,21 @@ impl Encoder {
         self.raw(&[0xc5, 0xf8, 0x77, 0xe9]);
         let tail = self.hole();
         self.forward(found);
-        // Identify the earliest non-uniform block before scanning its bits.
-        let mut selected = [0; 3];
-        for reg in 1..=4 {
-            self.ymm_mask(reg, cmp);
-            if reg < 4 {
-                selected[reg as usize - 1] = self.short_branch(0x75);
-                self.raw(&[0x48, 0x83, 0xc7, 32]);
-                if cmp {
-                    self.raw(&[0x48, 0x83, 0xc6, 32]);
-                }
-            }
+        // Collapse the matching block into two 64-bit masks. BSF's result
+        // for an empty mask is never consumed. At least one is nonempty.
+        // Select the first match without data-dependent per-lane branches.
+        self.raw(&[
+            0xc5, 0xfd, 0xd7, 0xd1, 0xc5, 0xfd, 0xd7, 0xca, // EDX, ECX
+            0xc5, 0xfd, 0xd7, 0xc3, 0xc5, 0x7d, 0xd7, 0xc4, // EAX, R8D
+            0xc5, 0xf8, 0x77, 0x48, 0xc1, 0xe1, 32, 0x49, 0xc1, 0xe0, 32, 0x48, 0x09, 0xca, 0x4c,
+            0x09, 0xc0,
+        ]);
+        if cmp {
+            self.raw(&[0x48, 0xf7, 0xd2, 0x48, 0xf7, 0xd0]);
         }
-        for p in selected {
-            self.forward(p);
-        }
-        self.raw(&[0xc5, 0xf8, 0x77, 0x0f, 0xbc, 0xd2]); // VZEROUPPER, BSF
+        self.raw(&[
+            0x48, 0x0f, 0xbc, 0xc0, 0x83, 0xc0, 64, 0x48, 0x0f, 0xbc, 0xd2, 0x0f, 0x44, 0xd0,
+        ]);
         if cmp {
             self.raw(&[
                 0x0f, 0xb6, 0x04, 0x16, 0x0f, 0xb6, 0x14, 0x17, 0x29, 0xd0, 0x48, 0x98, 0x50,
