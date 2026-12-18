@@ -28,7 +28,7 @@ typedef void (*__callback)(void);
 typedef int (*__cmp)(const void *, const void *);
 typedef struct { int quot, rem; } div_t;
 typedef struct { long quot, rem; } ldiv_t;
-typedef struct { int fd, eof, bad, push, temp, orientation; char path[32]; } FILE;
+typedef struct { int fd, eof, bad, push, temp, orientation, utf8; char path[32]; } FILE;
 struct tm { int tm_sec,tm_min,tm_hour,tm_mday,tm_mon,tm_year,tm_wday,tm_yday,tm_isdst; };
 struct lconv {
     char *decimal_point,*thousands_sep,*grouping,*int_curr_symbol,*currency_symbol;
@@ -39,6 +39,7 @@ struct lconv {
     char int_p_sign_posn,int_n_sign_posn;
 };
 thread_local int __rcc_errno;
+int __rcc_utf8;
 _Atomic int __heap_lock;
 FILE __in, __out={1}, __err={2};
 unsigned __seed=1;
@@ -494,17 +495,30 @@ double strtod(const char *s,char **end){return __rcc_read_float(s,end,0);}
 /*@*/
 double atof(const char *s){return strtod(s,0);}
 /*@*/
-int mblen(const char *s,size_t n){if(!s)return 0;if(!n||(unsigned char)*s>127)return -1;return *s!=0;}
+int mblen(const char *s,size_t n){return mbtowc(0,s,n);}
 /*@*/
-int mbtowc(wchar_t *wc,const char *s,size_t n){int m=mblen(s,n);if(m>=0&&s&&wc)*wc=*s;return m;}
+int mbtowc(wchar_t *wc,const char *s,size_t n){
+    mbstate_t st=0;
+    size_t k=__rcc_decode(wc,s,n,&st,__rcc_utf8);
+    return k>4?-1:(int)k;
+}
 /*@*/
-int wctomb(char *s,wchar_t wc){if(!s)return 0;if(wc>127||wc<0)return -1;*s=wc;return 1;}
+int wctomb(char *s,wchar_t wc){if(!s)return 0;return (int)__rcc_encode(s,wc,__rcc_utf8);}
 /*@*/
 size_t mbstowcs(wchar_t *s,const char *p,size_t n){mbstate_t state=0;return mbsrtowcs(s,&p,n,&state);}
 /*@*/
 size_t wcstombs(char *s,const wchar_t *p,size_t n){mbstate_t state=0;return wcsrtombs(s,&p,n,&state);}
 /*@*/
-char *setlocale(int category,const char *name){if(category<0||category>5)return 0;if(!name||!*name||!strcmp(name,"C"))return "C";return 0;}
+char *setlocale(int category,const char *name){
+    int utf8;
+    if(category<0||category>5)return 0;
+    if(name){
+        utf8=!*name||!strcmp(name,"C.UTF-8")||!strcmp(name,"C.utf8");
+        if(!utf8&&strcmp(name,"C")&&strcmp(name,"POSIX"))return 0;
+        if(!category||category==2)__rcc_utf8=utf8;
+    }
+    return (!category||category==2)&&__rcc_utf8?"C.UTF-8":"C";
+}
 /*@*/
 struct lconv *localeconv(void){
     __locale.decimal_point=".";
@@ -578,7 +592,7 @@ int getc(FILE *f){return fgetc(f);}
 /*@*/
 int getchar(void){return fgetc(&__in);}
 /*@*/
-int ungetc(int c,FILE *f){if(f->push||c==-1)return -1;f->push=(unsigned char)c+1;f->eof=0;return (unsigned char)c;}
+int ungetc(int c,FILE *f){if(f->push||c==-1)return -1;if(!f->orientation)f->orientation=-1;f->push=(unsigned char)c+1;f->eof=0;return (unsigned char)c;}
 /*@*/
 int fputs(const char *s,FILE *f){size_t n=strlen(s);return fwrite(s,1,n,f)==n?0:-1;}
 /*@*/
@@ -626,13 +640,21 @@ FILE *freopen(const char *name,const char *mode,FILE *f){
     FILE *p;__close(f->fd);p=fopen(name,mode);if(!p)return 0;*f=*p;free(p);return f;
 }
 /*@*/
+int __rcc_pushed(FILE *f){
+    unsigned c;
+    if(!f->push)return 0;
+    c=f->push-1;
+    if(f->orientation<=0||c<128)return 1;
+    return c<2048?2:c<65536?3:4;
+}
+/*@*/
 int fseek(FILE *f,long pos,int origin){
     long result;
-    if(origin==1&&f->push)--pos;
+    if(origin==1)pos-=__rcc_pushed(f);
     result=__seek(f->fd,pos,origin);if(result<0)return -1;f->eof=f->push=0;return 0;
 }
 /*@*/
-long ftell(FILE *f){return __seek(f->fd,0,1)-(f->push!=0);}
+long ftell(FILE *f){long pos=__seek(f->fd,0,1);return pos<0?-1:pos-__rcc_pushed(f);}
 /*@*/
 int fgetpos(FILE *f,fpos_t *p){*p=ftell(f);return *p<0?-1:0;}
 /*@*/
@@ -877,9 +899,21 @@ int __format(FILE *stream,char *dest,const char *fmt,va_list ap,size_t cap){
         else if(*fmt=='h'){wide=-1;fmt++;if(*fmt=='h'){wide=-2;fmt++;}}
         c=*fmt++;len=extra=zeros=negative=tail=0;s=buf;
         if(c=='%'){buf[0]='%';len=1;}
-        else if(c=='c'){if(wide==1){if(wctomb(buf,*(int *)ap)<0){__rcc_errno=84;return -1;}}else buf[0]=*(int *)ap;ap-=8;len=1;}
+        else if(c=='c'){
+            if(wide==1){len=wctomb(buf,*(int *)ap);if(len<0)return -1;}
+            else{buf[0]=*(int *)ap;len=1;}
+            ap-=8;
+        }
         else if(c=='s'){
-            if(wide==1){ws=*(const wchar_t **)ap;ap-=8;while((prec<0||len<prec)&&ws[len])len++;}
+            if(wide==1){
+                ws=*(const wchar_t **)ap;ap-=8;
+                for(i=0;(prec<0||len<prec)&&ws[i];i++){
+                    int k=wctomb(buf,ws[i]);
+                    if(k<0||k>2147483647-len)return -1;
+                    if(prec>=0&&k>prec-len)break;
+                    len+=k;
+                }
+            }
             else{s=*(char **)ap;ap-=8;if(!s)s="(null)";while((prec<0||len<prec)&&s[len])len++;}
         }else if(c=='n'){
             if(wide==1)**(long **)ap=n;else if(wide==-2)**(signed char **)ap=n;else if(wide<0)**(short **)ap=n;else **(int **)ap=n;
@@ -922,12 +956,13 @@ int __format(FILE *stream,char *dest,const char *fmt,va_list ap,size_t cap){
         if(zeros)n=__rcc_pad(stream,dest,cap,n,'0',zeros);
         if(n<0)return -1;
         if(ws){
-            for(i=0;i<len;i++){
-                if(wctomb(buf,ws[i])<0){__rcc_errno=84;return -1;}
-                if(stream){if(fputc(buf[0],stream)<0)return -1;}
-                else if(n+i<cap)dest[n+i]=buf[0];
+            for(i=0;len>0;i++){
+                int k=wctomb(buf,ws[i]);
+                if(k<0)return -1;
+                n=__rcc_write_span(stream,dest,cap,n,buf,k);
+                if(n<0)return -1;
+                len-=k;
             }
-            n+=len;
         }else if(tail){
             split=len;
             while(split>0&&s[split-1]!='+'&&s[split-1]!='-')split--;
@@ -1026,19 +1061,46 @@ int __rcc_scan_number(const char *s,int len,int ch,int base,int real){
     return (hex?isxdigit(ch):isdigit(ch))||tolower(ch)==(hex?'p':'e');
 }
 /*@*/
-int __scan(FILE *file,const char *str,const char *fmt,va_list ap,const wchar_t *wstr){
-    int ch,n=0,count=0,suppress,wide,width,i,base,c,negate,k,prev,ok,set[256];
+int __rcc_scan_ch(FILE *file,const char **s,const wchar_t **ws,int wide){
+    if(file)return wide?(int)fgetwc(file):fgetc(file);
+    if(wide)return **ws?*(*ws)++:-1;
+    return **s?(unsigned char)*(*s)++:-1;
+}
+/*@*/
+int __rcc_scan_set(const char *s,const char *end,const wchar_t *wide,int ch){
+    const char *start=s;
+    int first,last;
+    while(s<end){
+        first=wide?wide[s-start]:(unsigned char)*s;
+        if(first==ch)return 1;
+        s++;
+        if(end-s>=2&&*s=='-'){
+            s++;
+            last=wide?wide[s-start]:(unsigned char)*s;
+            if(first<=ch&&ch<=last)return 1;
+            s++;
+        }
+    }
+    return 0;
+}
+/*@*/
+int __scan(FILE *file,const char *str,const char *fmt,va_list ap,const wchar_t *wstr,const wchar_t *wfmt){
+    int ch,n=0,count=0,suppress,wide,width,i,base,c,negate=0,ok;
+    const char *start=fmt,*set=0;
+    const wchar_t *wset=0;
+    size_t bytes,units;mbstate_t st;wchar_t wc;char b;
     char buf[1200],*end,*dst;void *out=0;long v;double r;
-    ch=file?fgetc(file):wstr?(*wstr?*wstr++:-1):(*str?(unsigned char)*str++:-1);
+    ch=__rcc_scan_ch(file,&str,&wstr,wfmt!=0);
     while(*fmt){
         if(isspace(*fmt)){
-            fmt++;while(ch>=0&&isspace(ch)){ch=file?fgetc(file):wstr?(*wstr?*wstr++:-1):(*str?(unsigned char)*str++:-1);n++;}
+            fmt++;while(ch>=0&&(wfmt?iswspace(ch):isspace(ch))){ch=__rcc_scan_ch(file,&str,&wstr,wfmt!=0);n++;}
             continue;
         }
         if(*fmt!='%'||fmt[1]=='%'){
             if(*fmt=='%')fmt++;
-            if(*fmt++!=ch)break;
-            ch=file?fgetc(file):wstr?(*wstr?*wstr++:-1):(*str?(unsigned char)*str++:-1);n++;continue;
+            if((wfmt?wfmt[fmt-start]:(unsigned char)*fmt)!=ch)break;
+            fmt++;
+            ch=__rcc_scan_ch(file,&str,&wstr,wfmt!=0);n++;continue;
         }
         fmt++;suppress=*fmt=='*';if(suppress)fmt++;
         width=0;while(isdigit(*fmt))width=width*10+*fmt++-'0';
@@ -1052,29 +1114,44 @@ int __scan(FILE *file,const char *str,const char *fmt,va_list ap,const wchar_t *
             if(!suppress){if(wide==1)*(long *)out=n;else if(wide==-2)*(signed char *)out=n;else if(wide<0)*(short *)out=n;else *(int *)out=n;}
             continue;
         }
-        if(c!='c'&&c!='[')while(ch>=0&&isspace(ch)){ch=file?fgetc(file):wstr?(*wstr?*wstr++:-1):(*str?(unsigned char)*str++:-1);n++;}
+        if(c!='c'&&c!='[')while(ch>=0&&(wfmt?iswspace(ch):isspace(ch))){ch=__rcc_scan_ch(file,&str,&wstr,wfmt!=0);n++;}
         if(ch<0){if(!count)return -1;break;}
         if(c=='['){
             negate=*fmt=='^';if(negate)fmt++;
-            for(i=0;i<256;i++)set[i]=negate;
-            prev=-1;
-            do{
-                if(!*fmt)return count;
-                if(*fmt=='-'&&prev>=0&&fmt[1]&&fmt[1]!=']'){
-                    fmt++;for(k=prev;k<=(unsigned char)*fmt;k++)set[k]=!negate;
-                }else set[(unsigned char)*fmt]=!negate;
-                prev=*fmt++;
-            }while(*fmt!=']');
+            set=fmt;
+            if(wfmt)wset=wfmt+(fmt-start);
+            do{if(!*fmt)return count;fmt++;}while(*fmt!=']');
             fmt++;
         }
         if(c=='c'||c=='s'||c=='['){
             if(!width)width=c=='c'?1:2147483647;
-            dst=out;i=0;
-            while(ch>=0&&i<width&&(c=='c'||(c=='s'?!isspace(ch):ch<256&&set[ch]))){
-                if(!suppress){if(wide==1)((wchar_t *)out)[i]=ch;else dst[i]=ch;}i++;n++;ch=file?fgetc(file):wstr?(*wstr?*wstr++:-1):(*str?(unsigned char)*str++:-1);
+            dst=out;i=0;bytes=0;st=0;
+            while(ch>=0&&i<width){
+                if(c=='s'&&(wfmt?iswspace(ch):isspace(ch)))break;
+                if(c=='['&&__rcc_scan_set(set,fmt-1,wset,ch)==negate)break;
+                wc=ch;
+                if(wide==1&&!wfmt){
+                    for(;;){
+                        b=ch;units=__rcc_decode(&wc,&b,1,&st,__rcc_utf8);
+                        if(units!=(size_t)-2)break;
+                        n++;ch=__rcc_scan_ch(file,&str,&wstr,0);
+                        if(ch<0){__rcc_errno=84;return count?count:-1;}
+                    }
+                    if(units==(size_t)-1)return count?count:-1;
+                }
+                if(!suppress){
+                    if(wide==1)((wchar_t *)out)[i]=wc;
+                    else if(wfmt){
+                        units=__rcc_encode(dst+bytes,wc,__rcc_utf8);
+                        if(units==(size_t)-1)return count?count:-1;
+                        bytes+=units;
+                    }else dst[bytes++]=ch;
+                }
+                i++;n++;ch=__rcc_scan_ch(file,&str,&wstr,wfmt!=0);
             }
+            if(c=='c'&&i<width)return count?count:-1;
             if(!i)break;
-            if(!suppress&&c!='c'){if(wide==1)((wchar_t *)out)[i]=0;else dst[i]=0;}
+            if(!suppress&&c!='c'){if(wide==1)((wchar_t *)out)[i]=0;else dst[bytes]=0;}
         }else{
             if(!width||width>1199)width=1199;
             base=c=='b'||c=='B'?2:c=='o'?8:c=='x'||c=='X'||c=='p'?16:c=='i'?0:10;
@@ -1082,7 +1159,7 @@ int __scan(FILE *file,const char *str,const char *fmt,va_list ap,const wchar_t *
             while(i<width&&ch>=0){
                 ok=__rcc_scan_number(buf,i,ch,base,!!strchr("aAfFeEgG",c));
                 if(!ok)break;
-                buf[i++]=ch;ch=file?fgetc(file):wstr?(*wstr?*wstr++:-1):(*str?(unsigned char)*str++:-1);
+                buf[i++]=ch;ch=__rcc_scan_ch(file,&str,&wstr,wfmt!=0);
             }
             buf[i]=0;if(!i)break;
             if(c&&strchr("aAfFeEgG",c)){
@@ -1097,15 +1174,15 @@ int __scan(FILE *file,const char *str,const char *fmt,va_list ap,const wchar_t *
         }
         if(!suppress)count++;
     }
-    if(file&&ch>=0)ungetc(ch,file);
+    if(file&&ch>=0){if(wfmt)ungetwc(ch,file);else ungetc(ch,file);}
     return !count&&ch<0&&*fmt?-1:count;
 }
 /*@*/
-int scanf(const char *fmt,...){return __scan(&__in,0,fmt,__rcc_va(),0);}
+int scanf(const char *fmt,...){return __scan(&__in,0,fmt,__rcc_va(),0,0);}
 /*@*/
-int sscanf(const char *s,const char *fmt,...){return __scan(0,s,fmt,__rcc_va(),0);}
+int sscanf(const char *s,const char *fmt,...){return __scan(0,s,fmt,__rcc_va(),0,0);}
 /*@*/
-int fscanf(FILE *f,const char *fmt,...){return __scan(f,0,fmt,__rcc_va(),0);}
+int fscanf(FILE *f,const char *fmt,...){return __scan(f,0,fmt,__rcc_va(),0,0);}
 /*@*/
 double fabs(double x){union {double v;unsigned long u;} a;a.v=x;a.u&=0x7fffffffffffffffUL;return a.v;}
 /*@*/
@@ -1576,34 +1653,98 @@ int wctob(wint_t c){return c<128?(int)c:-1;}
 /*@*/
 int mbsinit(const mbstate_t *s){return !s||!*s;}
 /*@*/
-size_t mbrtowc(wchar_t *wc,const char *s,size_t n,mbstate_t *state){
-    if(!s)return 0;if(!n)return (size_t)-2;
-    if((unsigned char)*s>=128){__rcc_errno=84;return (size_t)-1;}
-    if(wc)*wc=*s;return *s!=0;
+size_t __rcc_ilseq(mbstate_t *st){
+    if(st)*st=0;
+    __rcc_errno=84;
+    return (size_t)-1;
 }
 /*@*/
-size_t mbrlen(const char *s,size_t n,mbstate_t *state){return mbrtowc(0,s,n,state);}
+size_t __rcc_decode(wchar_t *dst,const char *s,size_t n,mbstate_t *st,int utf8){
+    unsigned value=(unsigned)*st&0xffffffU,remaining=*st>>24,b;
+    size_t i=0;
+    if(!s){s="";n=1;dst=0;}
+    if(!n)return (size_t)-2;
+    if(!remaining){
+        b=(unsigned char)s[i++];
+        if(b<128){
+            if(dst)*dst=b;
+            return b!=0;
+        }
+        if(!utf8||b<194||b>244)return __rcc_ilseq(st);
+        if(b<224){value=b&31;remaining=1;}
+        else if(b<240){value=b&15;remaining=2;}
+        else{value=b&7;remaining=3;}
+    }
+    while(remaining){
+        if(i==n){*st=(remaining<<24)|value;return (size_t)-2;}
+        b=(unsigned char)s[i++];
+        if((b&192)!=128||
+            (remaining==2&&((value==0&&b<160)||(value==13&&b>=160)))||
+            (remaining==3&&((value==0&&b<144)||(value==4&&b>=144))))
+            return __rcc_ilseq(st);
+        value=(value<<6)|(b&63);
+        remaining--;
+    }
+    if(dst)*dst=value;
+    *st=0;
+    return i;
+}
+/*@*/
+size_t __rcc_encode(char *s,unsigned c,int utf8){
+    int n,i;
+    if(!s)return 1;
+    if(c<128){*s=c;return 1;}
+    if(!utf8||c>0x10ffffU||c-0xd800U<0x800U)return __rcc_ilseq(0);
+    n=c<2048?2:c<65536?3:4;
+    for(i=n-1;i;i--){s[i]=128|(c&63);c>>=6;}
+    s[0]=(n==2?192:n==3?224:240)|c;
+    return n;
+}
+/*@*/
+size_t mbrtowc(wchar_t *wc,const char *s,size_t n,mbstate_t *state){
+    static thread_local mbstate_t local;
+    return __rcc_decode(wc,s,n,state?state:&local,__rcc_utf8);
+}
+/*@*/
+size_t mbrlen(const char *s,size_t n,mbstate_t *state){
+    static thread_local mbstate_t local;
+    return __rcc_decode(0,s,n,state?state:&local,__rcc_utf8);
+}
 /*@*/
 size_t wcrtomb(char *s,wchar_t c,mbstate_t *state){
-    if(!s)return 1;if(c<0||c>=128){__rcc_errno=84;return (size_t)-1;}*s=c;return 1;
+    if(state)*state=0;
+    return __rcc_encode(s,c,__rcc_utf8);
 }
 /*@*/
 size_t mbsrtowcs(wchar_t *out,const char **src,size_t n,mbstate_t *st){
-    size_t i=0;const char *p=*src;
+    static thread_local mbstate_t local;
+    size_t i=0,k;
+    const char *p=*src;
+    mbstate_t copy;
+    if(!st)st=&local;
+    if(!out){copy=*st;st=&copy;}
     while(!out||i<n){
-        size_t k=mbrtowc(out?out+i:0,p,1,st);
+        k=__rcc_decode(out?out+i:0,p,4,st,__rcc_utf8);
         if(k==(size_t)-1){if(out)*src=p;return k;}
-        if(!k){if(out)*src=0;return i;}p+=k;i++;
+        if(!k){if(out)*src=0;return i;}
+        p+=k;i++;
     }
     *src=p;return i;
 }
 /*@*/
 size_t wcsrtombs(char *out,const wchar_t **src,size_t n,mbstate_t *st){
-    size_t i=0;const wchar_t *p=*src;char tmp[4];
+    size_t i=0,j,k;
+    const wchar_t *p=*src;char tmp[4];
     while(!out||i<n){
-        size_t k=wcrtomb(out?out+i:tmp,*p,st);
+        k=__rcc_encode(tmp,*p,__rcc_utf8);
         if(k==(size_t)-1){if(out)*src=p;return k;}
-        if(!*p){if(out)*src=0;return i;}p++;i+=k;
+        if(out){
+            if(k>n-i)break;
+            for(j=0;j<k;j++)out[i+j]=tmp[j];
+            if(st)*st=0;
+        }
+        if(!*p){if(out)*src=0;return i;}
+        p++;i+=k;
     }
     *src=p;return i;
 }
@@ -1613,8 +1754,21 @@ wctype_t wctype(const char *name){
     int i;for(i=0;i<12;i++)if(!strcmp(name,classes[i]))return i+1;return 0;
 }
 /*@*/
+unsigned __rcc_wproperty(wint_t c,unsigned index){
+    const unsigned *table=__rcc_wide_table;
+    unsigned base=table[0],lo=1,hi=base,mid;
+    if(!__rcc_utf8||c>=0x110000U)return 0;
+    while(hi-lo>1){
+        mid=(lo+hi)>>1;
+        if((table[mid]>>11)<=c)lo=mid;
+        else hi=mid;
+    }
+    return table[base+3*(table[lo]&2047)+index];
+}
+/*@*/
 int iswctype(wint_t c,wctype_t t){
-    if(c>127)return 0;
+    if(!t||t>12)return 0;
+    if(c>=128)return (__rcc_wproperty(c,0)>>(t-1))&1;
     switch(t){
         case 1:return isalnum(c);case 2:return isalpha(c);case 3:return isblank(c);
         case 4:return iscntrl(c);case 5:return isdigit(c);case 6:return isgraph(c);
@@ -1625,53 +1779,115 @@ int iswctype(wint_t c,wctype_t t){
 /*@*/
 wctrans_t wctrans(const char *s){return !strcmp(s,"tolower")?1:!strcmp(s,"toupper")?2:0;}
 /*@*/
-wint_t towlower(wint_t c){return c<128?tolower(c):c;}
+wint_t towlower(wint_t c){return c<128?tolower(c):c+__rcc_wproperty(c,1);}
 /*@*/
-wint_t towupper(wint_t c){return c<128?toupper(c):c;}
+wint_t towupper(wint_t c){return c<128?toupper(c):c+__rcc_wproperty(c,2);}
 /*@*/
 wint_t towctrans(wint_t c,wctrans_t t){return t==1?towlower(c):t==2?towupper(c):c;}
 /*@*/
-int iswalnum(wint_t c){return c<128&&isalnum(c);}
+int iswalnum(wint_t c){return iswctype(c,1);}
 /*@*/
-int iswalpha(wint_t c){return c<128&&isalpha(c);}
+int iswalpha(wint_t c){return iswctype(c,2);}
 /*@*/
-int iswblank(wint_t c){return c<128&&isblank(c);}
+int iswblank(wint_t c){return iswctype(c,3);}
 /*@*/
-int iswcntrl(wint_t c){return c<128&&iscntrl(c);}
+int iswcntrl(wint_t c){return iswctype(c,4);}
 /*@*/
 int iswdigit(wint_t c){return c<128&&isdigit(c);}
 /*@*/
-int iswgraph(wint_t c){return c<128&&isgraph(c);}
+int iswgraph(wint_t c){return iswctype(c,6);}
 /*@*/
-int iswlower(wint_t c){return c<128&&islower(c);}
+int iswlower(wint_t c){return iswctype(c,7);}
 /*@*/
-int iswprint(wint_t c){return c<128&&isprint(c);}
+int iswprint(wint_t c){return iswctype(c,8);}
 /*@*/
-int iswpunct(wint_t c){return c<128&&ispunct(c);}
+int iswpunct(wint_t c){return iswctype(c,9);}
 /*@*/
-int iswspace(wint_t c){return c<128&&isspace(c);}
+int iswspace(wint_t c){
+    if(c<128)return isspace(c);
+    if(!__rcc_utf8)return 0;
+    return c==0x85||c==0xa0||c==0x1680||c-0x2000U<=10||c==0x2028||
+        c==0x2029||c==0x202f||c==0x205f||c==0x3000;
+}
 /*@*/
-int iswupper(wint_t c){return c<128&&isupper(c);}
+int iswupper(wint_t c){return iswctype(c,11);}
 /*@*/
 int iswxdigit(wint_t c){return c<128&&isxdigit(c);}
 /*@*/
 size_t mbrtoc8(unsigned char *d,const char *s,size_t n,mbstate_t *st){
-    wchar_t w;size_t k=mbrtowc(&w,s,n,st);if(s&&d&&k<=1)*d=(unsigned char)w;return k;
+    static thread_local mbstate_t local;
+    wchar_t w;char bytes[4];size_t count,k;
+    if(!st)st=&local;
+    if(!s)d=0;
+    if(*st&&*st<0x1000000UL){
+        if(d)*d=*st;
+        *st>>=8;
+        return (size_t)-3;
+    }
+    k=__rcc_decode(&w,s,n,st,__rcc_utf8);
+    if(k>4)return k;
+    count=__rcc_encode(bytes,w,1);
+    if(d)*d=bytes[0];
+    while(count>1){count--;*st=(*st<<8)|(unsigned char)bytes[count];}
+    return k;
 }
 /*@*/
-size_t c8rtomb(char *d,unsigned char c,mbstate_t *st){return wcrtomb(d,(wchar_t)c,st);}
+size_t c8rtomb(char *d,unsigned char c,mbstate_t *st){
+    static thread_local mbstate_t local;
+    size_t k;wchar_t w;char b;
+    if(!st)st=&local;
+    b=d?c:0;
+    k=__rcc_decode(&w,&b,1,st,1);
+    if(k==(size_t)-2)return 0;
+    if(k==(size_t)-1)return k;
+    return __rcc_encode(d,w,__rcc_utf8);
+}
 /*@*/
 size_t mbrtoc16(unsigned short *d,const char *s,size_t n,mbstate_t *st){
-    wchar_t w;size_t k=mbrtowc(&w,s,n,st);if(s&&d&&k<=1)*d=(unsigned short)w;return k;
+    static thread_local mbstate_t local;
+    wchar_t w;size_t k;
+    if(!st)st=&local;
+    if(!s)d=0;
+    if(*st&&*st<0x1000000UL){
+        if(d)*d=*st;
+        *st=0;
+        return (size_t)-3;
+    }
+    k=__rcc_decode(&w,s,n,st,__rcc_utf8);
+    if(k>4)return k;
+    if(w>=65536){
+        w-=65536;
+        *st=0xdc00U|(w&1023);
+        w=0xd800U|(w>>10);
+    }
+    if(d)*d=w;
+    return k;
 }
 /*@*/
-size_t c16rtomb(char *d,unsigned short c,mbstate_t *st){return wcrtomb(d,(wchar_t)c,st);}
+size_t c16rtomb(char *d,unsigned short c,mbstate_t *st){
+    static thread_local mbstate_t local;
+    unsigned w;
+    if(!st)st=&local;
+    if(!d)c=0;
+    if(*st){
+        if(c<0xdc00U||c>0xdfffU)return __rcc_ilseq(st);
+        w=65536+((*st&1023)<<10)+(c&1023);
+        *st=0;
+    }else if(c>=0xd800U&&c<=0xdbffU){
+        *st=c;return 0;
+    }else w=c;
+    return __rcc_encode(d,w,__rcc_utf8);
+}
 /*@*/
 size_t mbrtoc32(unsigned int *d,const char *s,size_t n,mbstate_t *st){
-    wchar_t w;size_t k=mbrtowc(&w,s,n,st);if(s&&d&&k<=1)*d=(unsigned int)w;return k;
+    static thread_local mbstate_t local;
+    wchar_t w;
+    size_t k=__rcc_decode(&w,s,n,st?st:&local,__rcc_utf8);
+    if(s&&d&&k<=4)*d=w;
+    return k;
 }
 /*@*/
-size_t c32rtomb(char *d,unsigned int c,mbstate_t *st){return wcrtomb(d,(wchar_t)c,st);}
+size_t c32rtomb(char *d,unsigned int c,mbstate_t *st){return wcrtomb(d,c,st);}
 /*@*/
 int fegetround(void){return __rcc_getfp()&24576;}
 /*@*/
@@ -1708,11 +1924,11 @@ int fegetmode(femode_t *p){*p=fegetround();return 0;}
 /*@*/
 int fesetmode(const femode_t *p){return fesetround(p==(const femode_t *)-1?0:*p);}
 /*@*/
-int vscanf(const char *fmt,va_list ap){return __scan(&__in,0,fmt,ap,0);}
+int vscanf(const char *fmt,va_list ap){return __scan(&__in,0,fmt,ap,0,0);}
 /*@*/
-int vsscanf(const char *s,const char *fmt,va_list ap){return __scan(0,s,fmt,ap,0);}
+int vsscanf(const char *s,const char *fmt,va_list ap){return __scan(0,s,fmt,ap,0,0);}
 /*@*/
-int vfscanf(FILE *f,const char *fmt,va_list ap){return __scan(f,0,fmt,ap,0);}
+int vfscanf(FILE *f,const char *fmt,va_list ap){return __scan(f,0,fmt,ap,0,0);}
 /*@*/
 long imaxabs(long x){return x<0?-x:x;}
 /*@*/
@@ -1898,17 +2114,24 @@ double compoundn(double x,long n){if(x< -1)return __rcc_nan;if(fabs(x)<1e-8)retu
 
 /*@*/
 int fwide(FILE *f,int mode){
-    if(!f->orientation&&mode)f->orientation=mode>0?1:-1;
+    if(!f->orientation&&mode){f->orientation=mode>0?1:-1;f->utf8=__rcc_utf8;}
     return f->orientation;
 }
 /*@*/
 wint_t fgetwc(FILE *f){
-    int c;
+    int c;char b;mbstate_t st=0;size_t k;wchar_t w;
     if(fwide(f,1)<0)return ~0U;
-    c=fgetc(f);
-    if(c<0)return ~0U;
-    if(c>127){__rcc_errno=84;f->bad=1;return ~0U;}
-    return c;
+    if(f->push){c=f->push-1;f->push=0;return c;}
+    do{
+        c=fgetc(f);
+        if(c<0){
+            if(st){__rcc_errno=84;f->bad=1;}
+            return ~0U;
+        }
+        b=c;k=__rcc_decode(&w,&b,1,&st,f->utf8);
+    }while(k==(size_t)-2);
+    if(k==(size_t)-1){f->bad=1;return ~0U;}
+    return w;
 }
 /*@*/
 wint_t getwc(FILE *f){return fgetwc(f);}
@@ -1916,10 +2139,11 @@ wint_t getwc(FILE *f){return fgetwc(f);}
 wint_t getwchar(void){return fgetwc(&__in);}
 /*@*/
 wint_t fputwc(wchar_t c,FILE *f){
-    char b;
+    char b[4];size_t k;
     if(fwide(f,1)<0)return ~0U;
-    if(wctomb(&b,c)<0){__rcc_errno=84;f->bad=1;return ~0U;}
-    return fputc(b,f)<0?~0U:(wint_t)c;
+    k=__rcc_encode(b,c,f->utf8);
+    if(k==(size_t)-1){f->bad=1;return ~0U;}
+    return fwrite(b,1,k,f)==k?(wint_t)c:~0U;
 }
 /*@*/
 wint_t putwc(wchar_t c,FILE *f){return fputwc(c,f);}
@@ -1927,7 +2151,8 @@ wint_t putwc(wchar_t c,FILE *f){return fputwc(c,f);}
 wint_t putwchar(wchar_t c){return fputwc(c,&__out);}
 /*@*/
 wint_t ungetwc(wint_t c,FILE *f){
-    if(fwide(f,1)<0||c>127||ungetc(c,f)<0)return ~0U;return c;
+    if(c==~0U||fwide(f,1)<0||f->push||c>(f->utf8?0x10ffffU:127U)||c-0xd800U<0x800U)return ~0U;
+    f->push=c+1;f->eof=0;return c;
 }
 /*@*/
 wchar_t *fgetws(wchar_t *s,int n,FILE *f){
@@ -1947,28 +2172,35 @@ int fputws(const wchar_t *s,FILE *f){
     return 0;
 }
 /*@*/
-char *__rcc_narrow(const wchar_t *s,int prefix){
-    size_t i=0;
-    char *r=malloc(wcslen(s)+1);
+char *__rcc_numeric_prefix(const wchar_t *s){
+    size_t i,n=0;
+    char *r;
+    while(iswspace(s[n]))n++;
+    while(s[n]&&(unsigned)s[n]<128)n++;
+    r=malloc(n+1);
     if(!r)return 0;
-    while(s[i]){
-        if((unsigned)s[i]>127){
-            if(prefix)break;
-            free(r);__rcc_errno=84;return 0;
-        }
-        r[i]=s[i];i++;
-    }
-    r[i]=0;return r;
+    for(i=0;i<n;i++)r[i]=(unsigned)s[i]<128?s[i]:32;
+    r[n]=0;return r;
 }
 /*@*/
 size_t wcsftime(wchar_t *dst,size_t cap,const wchar_t *fmt,const struct tm *t){
-    char *str,*narrow;size_t n;
+    char spec[4],tmp[128];size_t n=0,i,k;
     if(!cap)return 0;
-    narrow=__rcc_narrow(fmt,0);if(!narrow)return 0;
-    str=malloc(cap);if(!str){free(narrow);return 0;}
-    n=strftime(str,cap,narrow,t);
-    if(n||!*narrow)mbstowcs(dst,str,cap);
-    free(str);free(narrow);return n;
+    while(*fmt){
+        if(*fmt!='%'){
+            if(n+1>=cap)return 0;
+            dst[n++]=*fmt++;
+        }else{
+            fmt++;spec[0]='%';k=1;
+            if(*fmt=='E'||*fmt=='O')spec[k++]=*fmt++;
+            if(!*fmt||(unsigned)*fmt>127)return 0;
+            spec[k++]=*fmt++;spec[k]=0;
+            k=strftime(tmp,sizeof tmp,spec,t);
+            if(k>=cap-n)return 0;
+            for(i=0;i<k;i++)dst[n++]=(unsigned char)tmp[i];
+        }
+    }
+    dst[n]=0;return n;
 }
 /*@*/
 int __rcc_wemit(FILE *f,wchar_t *dst,size_t cap,size_t i,wchar_t c){
@@ -1979,7 +2211,8 @@ int __rcc_wemit(FILE *f,wchar_t *dst,size_t cap,size_t i,wchar_t c){
 /*@*/
 int __rcc_wformat(FILE *f,wchar_t *dst,size_t cap,const wchar_t *fmt,va_list ap){
     size_t n=0,i,used;
-    int len,width,prec,left,modifier,idx;
+    int len,width,prec,left,modifier,idx,multibyte;
+    mbstate_t state=0;
     char spec[80],buf[512],*s,*dynamic;
     const wchar_t *start,*ws;
     va_list begin;wchar_t c,one[2];
@@ -2004,7 +2237,7 @@ int __rcc_wformat(FILE *f,wchar_t *dst,size_t cap,const wchar_t *fmt,va_list ap)
         else if(*fmt=='w'){fmt++;modifier=__rcc_wwidth(&fmt);}
         else if(*fmt&&wcschr(L"ljztL",*fmt)){modifier=1;if(*fmt=='l'&&fmt[1]=='l')fmt++;fmt++;}
         if(!*fmt||modifier==-3)return -1;
-        c=*fmt++;ws=0;s=buf;dynamic=0;
+        c=*fmt++;ws=0;s=buf;dynamic=0;multibyte=0;
         if(c=='n'){
             if(modifier==1)**(long **)ap=n;
             else if(modifier==-2)**(signed char **)ap=n;
@@ -2014,12 +2247,26 @@ int __rcc_wformat(FILE *f,wchar_t *dst,size_t cap,const wchar_t *fmt,va_list ap)
         }
         if(c=='s'||c=='c'){
             if(c=='s'){
-                if(modifier==1)ws=*(const wchar_t **)ap;
-                else s=*(char **)ap;
                 len=0;
-                while((prec<0||len<prec)&&(ws?ws[len]:s[len]))len++;
+                if(modifier==1){
+                    ws=*(const wchar_t **)ap;
+                    while((prec<0||len<prec)&&ws[len])len++;
+                }else{
+                    s=*(char **)ap;
+                    multibyte=1;i=0;
+                    while((prec<0||len<prec)&&s[i]){
+                        used=__rcc_decode(0,s+i,4,&state,__rcc_utf8);
+                        if(used>4)return -1;
+                        i+=used;len++;
+                    }
+                }
             }else{
-                one[0]=*(int *)ap;one[1]=0;ws=one;len=1;
+                if(modifier==1)one[0]=*(int *)ap;
+                else{
+                    one[0]=btowc(*(unsigned char *)ap);
+                    if(one[0]==-1){__rcc_errno=84;return -1;}
+                }
+                one[1]=0;ws=one;len=1;
             }
             ap-=8;
         }else{
@@ -2035,7 +2282,11 @@ int __rcc_wformat(FILE *f,wchar_t *dst,size_t cap,const wchar_t *fmt,va_list ap)
         }
         if(!left)while(width>len){if(!__rcc_wemit(f,dst,cap,n++,' '))return -1;width--;}
         for(idx=0;idx<len;idx++){
-            c=ws?ws[idx]:(unsigned char)s[idx];
+            if(multibyte){
+                used=__rcc_decode(&c,s,4,&state,__rcc_utf8);
+                if(used>4)return -1;
+                s+=used;
+            }else c=ws?ws[idx]:(unsigned char)s[idx];
             if(!__rcc_wemit(f,dst,cap,n++,c)){free(dynamic);return -1;}
         }
         free(dynamic);
@@ -2057,10 +2308,12 @@ int vwprintf(const wchar_t *fmt,va_list ap){return __rcc_wformat(&__out,0,0,fmt,
 int vswprintf(wchar_t *dst,size_t cap,const wchar_t *fmt,va_list ap){return __rcc_wformat(0,dst,cap,fmt,ap);}
 /*@*/
 int __rcc_wscan(FILE *f,const wchar_t *s,const wchar_t *fmt,va_list ap){
-    int n;char *format;
+    int n;char *format;size_t i;
     if(f&&fwide(f,1)<0)return -1;
-    format=__rcc_narrow(fmt,0);if(!format)return -1;
-    n=__scan(f,0,format,ap,s);free(format);return n;
+    format=malloc(wcslen(fmt)+1);if(!format)return -1;
+    for(i=0;fmt[i];i++)format[i]=(unsigned)fmt[i]<128?fmt[i]:iswspace(fmt[i])?32:127;
+    format[i]=0;
+    n=__scan(f,0,format,ap,s,fmt);free(format);return n;
 }
 /*@*/
 int fwscanf(FILE *f,const wchar_t *fmt,...){return __rcc_wscan(f,0,fmt,__rcc_va());}
@@ -2100,7 +2353,7 @@ int __rcc_wwidth(const wchar_t **p){
 }
 /*@*/
 long wcstol(const wchar_t *s,wchar_t **end,int base){
-    char *text=__rcc_narrow(s,1),*at;
+    char *text=__rcc_numeric_prefix(s),*at;
     long result;
     if(!text){if(end)*end=(wchar_t *)s;return 0;}
     result=strtol(text,&at,base);
@@ -2109,7 +2362,7 @@ long wcstol(const wchar_t *s,wchar_t **end,int base){
 }
 /*@*/
 long long wcstoll(const wchar_t *s,wchar_t **end,int base){
-    char *text=__rcc_narrow(s,1),*at;
+    char *text=__rcc_numeric_prefix(s),*at;
     long long result;
     if(!text){if(end)*end=(wchar_t *)s;return 0;}
     result=strtoll(text,&at,base);
@@ -2118,7 +2371,7 @@ long long wcstoll(const wchar_t *s,wchar_t **end,int base){
 }
 /*@*/
 unsigned long wcstoul(const wchar_t *s,wchar_t **end,int base){
-    char *text=__rcc_narrow(s,1),*at;
+    char *text=__rcc_numeric_prefix(s),*at;
     unsigned long result;
     if(!text){if(end)*end=(wchar_t *)s;return 0;}
     result=strtoul(text,&at,base);
@@ -2127,7 +2380,7 @@ unsigned long wcstoul(const wchar_t *s,wchar_t **end,int base){
 }
 /*@*/
 unsigned long long wcstoull(const wchar_t *s,wchar_t **end,int base){
-    char *text=__rcc_narrow(s,1),*at;
+    char *text=__rcc_numeric_prefix(s),*at;
     unsigned long long result;
     if(!text){if(end)*end=(wchar_t *)s;return 0;}
     result=strtoull(text,&at,base);
@@ -2136,7 +2389,7 @@ unsigned long long wcstoull(const wchar_t *s,wchar_t **end,int base){
 }
 /*@*/
 long wcstoimax(const wchar_t *s,wchar_t **end,int base){
-    char *text=__rcc_narrow(s,1),*at;
+    char *text=__rcc_numeric_prefix(s),*at;
     long result;
     if(!text){if(end)*end=(wchar_t *)s;return 0;}
     result=strtoimax(text,&at,base);
@@ -2145,7 +2398,7 @@ long wcstoimax(const wchar_t *s,wchar_t **end,int base){
 }
 /*@*/
 unsigned long wcstoumax(const wchar_t *s,wchar_t **end,int base){
-    char *text=__rcc_narrow(s,1),*at;
+    char *text=__rcc_numeric_prefix(s),*at;
     unsigned long result;
     if(!text){if(end)*end=(wchar_t *)s;return 0;}
     result=strtoumax(text,&at,base);
@@ -2154,7 +2407,7 @@ unsigned long wcstoumax(const wchar_t *s,wchar_t **end,int base){
 }
 /*@*/
 double wcstod(const wchar_t *s,wchar_t **end){
-    char *text=__rcc_narrow(s,1),*at;
+    char *text=__rcc_numeric_prefix(s),*at;
     double result;
     if(!text){if(end)*end=(wchar_t *)s;return 0;}
     result=strtod(text,&at);
@@ -2163,7 +2416,7 @@ double wcstod(const wchar_t *s,wchar_t **end){
 }
 /*@*/
 float wcstof(const wchar_t *s,wchar_t **end){
-    char *text=__rcc_narrow(s,1),*at;
+    char *text=__rcc_numeric_prefix(s),*at;
     float result;
     if(!text){if(end)*end=(wchar_t *)s;return 0;}
     result=strtof(text,&at);
@@ -2172,7 +2425,7 @@ float wcstof(const wchar_t *s,wchar_t **end){
 }
 /*@*/
 long double wcstold(const wchar_t *s,wchar_t **end){
-    char *text=__rcc_narrow(s,1),*at;
+    char *text=__rcc_numeric_prefix(s),*at;
     long double result;
     if(!text){if(end)*end=(wchar_t *)s;return 0;}
     result=strtold(text,&at);

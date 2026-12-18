@@ -20,4 +20,5 @@ done <<'FILES'
 0736451de439ae7baf1425136617da495e09ee5afbe6e394374db7009ea08950 UnicodeData.txt
 FILES
 ./scripts/unicode-data target/ucd | cmp - src/compiler/pp/unicode/Properties.txt
+./scripts/unicode-data target/ucd wide | cmp - src/compiler/pp/unicode/Classes.txt
 RUSTCC_NFC_CORPUS="$PWD/target/ucd/NormalizationTest.txt" cargo test --locked --offline --lib nfc_vectors -- --nocapture

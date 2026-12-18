@@ -1,11 +1,39 @@
 #!/usr/bin/env bash
-# Extract source data used by the identifier scanner. Builds are offline.
+# Extract source data used by identifiers and wide character functions. Builds are offline.
 set -euo pipefail
 export LC_ALL=C
 cd "$1"
 version=$(sed -n '1s/^# DerivedCoreProperties-\(.*\)\.txt$/\1/p' DerivedCoreProperties.txt)
 [[ -n $version ]] && grep -Fqx "# DerivedNormalizationProps-$version.txt" DerivedNormalizationProps.txt || exit 1
 printf '# Unicode Character Database %s, Unicode, Inc. See LICENSE in this directory.\n' "$version"
+if [[ ${2:-} == wide ]]; then
+    printf '# Ranges, print categories and simple case mappings for the UTF-8 locale.\n'
+    awk '/^[0-9A-F]/ && $3~/^(Alphabetic|Lowercase|Uppercase)$/ {print $1,$3}' DerivedCoreProperties.txt
+    awk -F';' '
+        function number(s, i,n) {
+            n=0
+            for(i=1;i<=length(s);i++)n=16*n+index("0123456789ABCDEF",substr(s,i,1))-1
+            return n
+        }
+        function flush() {
+            if(kind!="") printf "%s %s\n", (first==last ? first : first ".." last),kind
+        }
+        /, First>;/ {start=$1;next}
+        {
+            a=start ? start : $1
+            start=""
+            nextkind=($3~/^[LMNPS]/ || $3=="Co") ? "Graphic" : ($3~/^(Zs|Zl|Zp|Cc)$/ ? $3 : "")
+            if(kind!=nextkind || number(a)!=previous+1){
+                flush(); first=a; kind=nextkind
+            }
+            last=$1;previous=number(last)
+            if($13!="") print $1,"ToUpper",$13
+            if($14!="") print $1,"ToLower",$14
+        }
+        END { flush() }
+    ' UnicodeData.txt
+    exit
+fi
 printf '# start..end  XID_Start | XID_Continue | NFC_N | NFC_M | CCC value | Pair first second\n'
 awk '/^[0-9A-F]/ && $3~/^XID_(Start|Continue)$/ {print $1,$3}' DerivedCoreProperties.txt
 awk '/^[0-9A-F]/ && $3=="NFC_QC;" && ($4=="N" || $4=="M") {print $1,"NFC_"$4}' DerivedNormalizationProps.txt

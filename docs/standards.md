@@ -318,5 +318,21 @@
 | postfix local addresses | 6.5.3.5 | run | PASS |
 | wide integer operand narrowing | 6.3.1.3, 6.5.7 | run | PASS |
 | NaN payload conversion | 7.12.11, 7.24.1 | run | PASS |
+| UTF-8 locale and bounds | 7.11.1, 7.24.7 | run | PASS |
+| multibyte split and resume | 7.31.6.3 | run | PASS |
+| multibyte sequence constraints | 7.31.6.3 | run | PASS |
+| UTF-8 code unit sequence | 7.30.1.1, 7.30.1.2 | run | PASS |
+| UTF-16 surrogate pair | 7.30.1.3, 7.30.1.4 | run | PASS |
+| Unicode encoding errors | 7.30.1 | run | PASS |
+| multibyte string boundaries | 7.31.6.4 | run | PASS |
+| wide stream encoding and position | 7.31.3 | run | PASS |
+| wide printf precision | 7.23.6.1, 7.31.2.1 | run | PASS |
+| wide scanf conversion counts | 7.23.6.2, 7.31.2.2 | run | PASS |
+| wide calendar format | 7.31.5 | run | PASS |
+| wide classification by locale | 7.32.2.1 | run | PASS |
+| wide descriptors and case mapping | 7.32.2.2, 7.32.3 | run | PASS |
+| wide file scan and pushback | 7.31.2.2, 7.31.3 | run | PASS |
+| incomplete UTF-8 at end of file | 7.31.3.1 | run | PASS |
+| wide numeric whitespace | 7.31.2.2, 7.31.4.1 | run | PASS |
 
-316 / 316 matched expectations.
+332 / 332 matched expectations.

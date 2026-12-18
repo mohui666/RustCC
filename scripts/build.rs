@@ -27,6 +27,7 @@ fn main() {
     }
     let dest = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
     unicode_tables(&dest);
+    wide_tables(&dest);
     std::fs::write(dest.join("powers.bin"), decimal_powers()).unwrap();
     std::fs::write(dest.join("invpi.bin"), two_over_pi()).unwrap();
     let mut cases = String::new();
@@ -428,6 +429,78 @@ fn unicode_tables(dest: &std::path::Path) {
         "static PROPS:&[u32]=&{ranges:?};\nstatic PAIRS:&[(u32,u32,u32)]=&{pairs:?};\nstatic COMPOSE:&[u16]=&{compose:?};\n"
     );
     std::fs::write(dest.join("unicode.rs"), source).unwrap();
+}
+
+// Pack each run of equivalent C.UTF-8 characters as a 21-bit starting
+// scalar and an 11-bit record index. Store case deltas instead of absolute
+// mappings so whole alphabets share a single record.
+fn wide_tables(dest: &std::path::Path) {
+    const ALPHA: u32 = 1 << 1;
+    const BLANK: u32 = 1 << 2;
+    const CONTROL: u32 = 1 << 3;
+    const GRAPH: u32 = 1 << 5;
+    const LOWER: u32 = 1 << 6;
+    const PRINT: u32 = 1 << 7;
+    const PUNCT: u32 = 1 << 8;
+    const SPACE: u32 = 1 << 9;
+    const UPPER: u32 = 1 << 10;
+    let mut traits = vec![[0u32; 3]; 0x110000];
+    let hex = |s: &str| u32::from_str_radix(s, 16).unwrap();
+    let input = include_str!("../src/compiler/pp/unicode/Classes.txt");
+    for row in input.lines().filter(|s| !s.starts_with('#')) {
+        let mut f = row.split_ascii_whitespace();
+        let range = f.next().unwrap();
+        let (a, b) = range.split_once("..").unwrap_or((range, range));
+        let (a, b) = (hex(a), hex(b));
+        let mask = match f.next().unwrap() {
+            "Alphabetic" => ALPHA,
+            "Lowercase" => ALPHA | LOWER,
+            "Uppercase" => ALPHA | UPPER,
+            "Graphic" => PRINT | GRAPH,
+            "Cc" => CONTROL,
+            "Zs" => SPACE | BLANK | PRINT,
+            "Zl" | "Zp" => SPACE | CONTROL,
+            op @ ("ToLower" | "ToUpper") => {
+                let index = if op == "ToLower" { 1 } else { 2 };
+                traits[a as usize][index] = hex(f.next().unwrap()).wrapping_sub(a);
+                continue;
+            }
+            _ => panic!("invalid character property"),
+        };
+        for t in &mut traits[a as usize..=b as usize] {
+            t[0] |= mask;
+        }
+    }
+    traits[0x85][0] |= SPACE;
+    // Basic characters use the narrow classification functions directly.
+    traits[..128].fill([0; 3]);
+    let mut records = std::collections::BTreeMap::new();
+    let mut words = vec![0u32];
+    let mut prev = None;
+    for (cp, mut row) in traits.into_iter().enumerate() {
+        if row[0] & ALPHA != 0 {
+            row[0] |= 1;
+        } else if row[0] & GRAPH != 0 {
+            row[0] |= PUNCT;
+        }
+        if prev == Some(row) {
+            continue;
+        }
+        prev = Some(row);
+        let next = records.len();
+        let id = *records.entry(row).or_insert(next);
+        assert!(id < 2048);
+        words.push(((cp as u32) << 11) | id as u32);
+    }
+    let base = words.len();
+    words[0] = base as u32;
+    words.resize(base + records.len() * 3, 0);
+    for (row, id) in records {
+        let offset = base + 3 * id;
+        words[offset..offset + 3].copy_from_slice(&row);
+    }
+    let bytes: Vec<_> = words.into_iter().flat_map(u32::to_le_bytes).collect();
+    std::fs::write(dest.join("wide.bin"), bytes).unwrap();
 }
 
 // Machin's identity: pi/2 = 8 atan(1/5) - 2 atan(1/239).

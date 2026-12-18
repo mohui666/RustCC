@@ -45,15 +45,7 @@ fn compare_vm_and_machine_code() -> Result {
             );
             #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
             {
-                use std::os::unix::fs::PermissionsExt;
-                let path =
-                    std::env::temp_dir().join(format!("rustcc-{}-native", std::process::id()));
-                fs::File::create_new(&path)?;
-                fs::write(&path, &elf)?;
-                fs::set_permissions(&path, fs::Permissions::from_mode(0o700))?;
-                let result = Command::new(&path).env_clear().output();
-                fs::remove_file(&path)?;
-                let actual = result?;
+                let actual = run_native("native", &elf, &[])?;
                 assert_eq!(actual.status.code(), Some(status));
                 assert_eq!(actual.stdout, output);
             }
@@ -561,4 +553,51 @@ fn isolated_standard_headers() {
         }
     }
     assert!(errors.is_empty(), "{}", errors.join("\n"));
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn run_native(name: &str, elf: &[u8], args: &[&str]) -> Result<std::process::Output> {
+    use std::os::unix::fs::PermissionsExt;
+    let path = std::env::temp_dir().join(format!("rustcc-{}-{name}", std::process::id()));
+    fs::File::create_new(&path)?;
+    let output = (|| {
+        fs::write(&path, elf)?;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o700))?;
+        Command::new(&path).args(args).env_clear().output()
+    })();
+    fs::remove_file(&path)?;
+    Ok(output?)
+}
+
+#[test]
+fn unicode_scalar_conversions() -> Result {
+    fn expected(step: usize) -> String {
+        let mut count = 0u32;
+        let mut digest = 2166136261u32;
+        for scalar in (0..0x110000).step_by(step).filter_map(char::from_u32) {
+            for b in scalar.encode_utf8(&mut [0; 4]).bytes() {
+                digest = (digest ^ u32::from(b)).wrapping_mul(16777619);
+            }
+            count += 1;
+        }
+        format!("{count} {digest}\n")
+    }
+    let src = include_str!("utf8.c");
+    let mut program = analyze(src).map_err(|e| e.render("utf8.c", src))?;
+    for level in [0, 2] {
+        if level == 2 {
+            program.optimize_size_and_calls();
+        }
+        let (status, output) = program.run().map_err(|e| e.render("utf8.c", src))?;
+        assert_eq!(status, 0);
+        assert_eq!(output, expected(997).as_bytes());
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        {
+            let elf = program.executable(Target::Linux).map_err(|e| e.message)?;
+            let actual = run_native("utf8", &elf, &["all"])?;
+            assert_eq!(actual.status.code(), Some(0));
+            assert_eq!(actual.stdout, expected(1).as_bytes());
+        }
+    }
+    Ok(())
 }

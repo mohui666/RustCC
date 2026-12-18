@@ -1,0 +1,6398 @@
+# Unicode Character Database 18.0.0, Unicode, Inc. See LICENSE in this directory.
+# Ranges, print categories and simple case mappings for the UTF-8 locale.
+0041..005A Alphabetic
+0061..007A Alphabetic
+00AA Alphabetic
+00B5 Alphabetic
+00BA Alphabetic
+00C0..00D6 Alphabetic
+00D8..00F6 Alphabetic
+00F8..01BA Alphabetic
+01BB Alphabetic
+01BC..01BF Alphabetic
+01C0..01C3 Alphabetic
+01C4..0293 Alphabetic
+0294..0295 Alphabetic
+0296..02AF Alphabetic
+02B0..02C1 Alphabetic
+02C6..02D1 Alphabetic
+02E0..02E4 Alphabetic
+02EC Alphabetic
+02EE Alphabetic
+0345 Alphabetic
+0363..036F Alphabetic
+0370..0373 Alphabetic
+0374 Alphabetic
+0376..0377 Alphabetic
+037A Alphabetic
+037B..037D Alphabetic
+037F Alphabetic
+0386 Alphabetic
+0388..038A Alphabetic
+038C Alphabetic
+038E..03A1 Alphabetic
+03A3..03F5 Alphabetic
+03F7..0481 Alphabetic
+048A..052F Alphabetic
+0531..0556 Alphabetic
+0558..0559 Alphabetic
+0560..0588 Alphabetic
+058B..058C Alphabetic
+05B0..05BD Alphabetic
+05BF Alphabetic
+05C1..05C2 Alphabetic
+05C4..05C5 Alphabetic
+05C7..05C9 Alphabetic
+05D0..05EA Alphabetic
+05EF..05F2 Alphabetic
+0610..061A Alphabetic
+0620..063F Alphabetic
+0640 Alphabetic
+0641..064A Alphabetic
+064B..0657 Alphabetic
+0659..065F Alphabetic
+066E..066F Alphabetic
+0670 Alphabetic
+0671..06D3 Alphabetic
+06D5 Alphabetic
+06D6..06DC Alphabetic
+06E1..06E4 Alphabetic
+06E5..06E6 Alphabetic
+06E7..06E8 Alphabetic
+06ED Alphabetic
+06EE..06EF Alphabetic
+06FA..06FC Alphabetic
+06FF Alphabetic
+0710 Alphabetic
+0711 Alphabetic
+0712..072F Alphabetic
+0730..073F Alphabetic
+074D..07A5 Alphabetic
+07A6..07B0 Alphabetic
+07B1 Alphabetic
+07CA..07EA Alphabetic
+07F4..07F5 Alphabetic
+07FA Alphabetic
+0800..0815 Alphabetic
+0816..0817 Alphabetic
+081A Alphabetic
+081B..0823 Alphabetic
+0824 Alphabetic
+0825..0827 Alphabetic
+0828 Alphabetic
+0829..082C Alphabetic
+0840..0858 Alphabetic
+0860..086A Alphabetic
+0870..0887 Alphabetic
+0889..088F Alphabetic
+0897 Alphabetic
+08A0..08C8 Alphabetic
+08C9 Alphabetic
+08D4..08DF Alphabetic
+08E3..08E9 Alphabetic
+08F0..0902 Alphabetic
+0903 Alphabetic
+0904..0939 Alphabetic
+093A Alphabetic
+093B Alphabetic
+093D Alphabetic
+093E..0940 Alphabetic
+0941..0948 Alphabetic
+0949..094C Alphabetic
+094E..094F Alphabetic
+0950 Alphabetic
+0955..0957 Alphabetic
+0958..0961 Alphabetic
+0962..0963 Alphabetic
+0971 Alphabetic
+0972..0980 Alphabetic
+0981 Alphabetic
+0982..0983 Alphabetic
+0985..098C Alphabetic
+098F..0990 Alphabetic
+0993..09A8 Alphabetic
+09AA..09B0 Alphabetic
+09B2 Alphabetic
+09B6..09B9 Alphabetic
+09BD Alphabetic
+09BE..09C0 Alphabetic
+09C1..09C4 Alphabetic
+09C7..09C8 Alphabetic
+09CB..09CC Alphabetic
+09CE Alphabetic
+09D7 Alphabetic
+09DC..09DD Alphabetic
+09DF..09E1 Alphabetic
+09E2..09E3 Alphabetic
+09F0..09F1 Alphabetic
+09FC Alphabetic
+0A01..0A02 Alphabetic
+0A03 Alphabetic
+0A05..0A0A Alphabetic
+0A0F..0A10 Alphabetic
+0A13..0A28 Alphabetic
+0A2A..0A30 Alphabetic
+0A32..0A33 Alphabetic
+0A35..0A36 Alphabetic
+0A38..0A39 Alphabetic
+0A3E..0A40 Alphabetic
+0A41..0A42 Alphabetic
+0A47..0A48 Alphabetic
+0A4B..0A4C Alphabetic
+0A51 Alphabetic
+0A59..0A5C Alphabetic
+0A5E Alphabetic
+0A70..0A71 Alphabetic
+0A72..0A74 Alphabetic
+0A75 Alphabetic
+0A81..0A82 Alphabetic
+0A83 Alphabetic
+0A85..0A8D Alphabetic
+0A8F..0A91 Alphabetic
+0A93..0AA8 Alphabetic
+0AAA..0AB0 Alphabetic
+0AB2..0AB3 Alphabetic
+0AB5..0AB9 Alphabetic
+0ABD Alphabetic
+0ABE..0AC0 Alphabetic
+0AC1..0AC5 Alphabetic
+0AC7..0AC8 Alphabetic
+0AC9 Alphabetic
+0ACB..0ACC Alphabetic
+0AD0 Alphabetic
+0AE0..0AE1 Alphabetic
+0AE2..0AE3 Alphabetic
+0AF9 Alphabetic
+0AFA..0AFC Alphabetic
+0B01 Alphabetic
+0B02..0B03 Alphabetic
+0B05..0B0C Alphabetic
+0B0F..0B10 Alphabetic
+0B13..0B28 Alphabetic
+0B2A..0B30 Alphabetic
+0B32..0B33 Alphabetic
+0B35..0B39 Alphabetic
+0B3D Alphabetic
+0B3E Alphabetic
+0B3F Alphabetic
+0B40 Alphabetic
+0B41..0B44 Alphabetic
+0B47..0B48 Alphabetic
+0B4B..0B4C Alphabetic
+0B56 Alphabetic
+0B57 Alphabetic
+0B5C..0B5D Alphabetic
+0B5F..0B61 Alphabetic
+0B62..0B63 Alphabetic
+0B71 Alphabetic
+0B82 Alphabetic
+0B83 Alphabetic
+0B85..0B8A Alphabetic
+0B8E..0B90 Alphabetic
+0B92..0B95 Alphabetic
+0B99..0B9A Alphabetic
+0B9C Alphabetic
+0B9E..0B9F Alphabetic
+0BA3..0BA4 Alphabetic
+0BA8..0BAA Alphabetic
+0BAE..0BB9 Alphabetic
+0BBE..0BBF Alphabetic
+0BC0 Alphabetic
+0BC1..0BC2 Alphabetic
+0BC6..0BC8 Alphabetic
+0BCA..0BCC Alphabetic
+0BD0 Alphabetic
+0BD7 Alphabetic
+0C00 Alphabetic
+0C01..0C03 Alphabetic
+0C04 Alphabetic
+0C05..0C0C Alphabetic
+0C0E..0C10 Alphabetic
+0C12..0C28 Alphabetic
+0C2A..0C39 Alphabetic
+0C3D Alphabetic
+0C3E..0C40 Alphabetic
+0C41..0C44 Alphabetic
+0C46..0C48 Alphabetic
+0C4A..0C4C Alphabetic
+0C55..0C56 Alphabetic
+0C58..0C5A Alphabetic
+0C5C..0C5D Alphabetic
+0C60..0C61 Alphabetic
+0C62..0C63 Alphabetic
+0C80 Alphabetic
+0C81 Alphabetic
+0C82..0C83 Alphabetic
+0C85..0C8C Alphabetic
+0C8E..0C90 Alphabetic
+0C92..0CA8 Alphabetic
+0CAA..0CB3 Alphabetic
+0CB5..0CB9 Alphabetic
+0CBD Alphabetic
+0CBE Alphabetic
+0CBF Alphabetic
+0CC0..0CC4 Alphabetic
+0CC6 Alphabetic
+0CC7..0CC8 Alphabetic
+0CCA..0CCB Alphabetic
+0CCC Alphabetic
+0CD5..0CD6 Alphabetic
+0CDC..0CDE Alphabetic
+0CE0..0CE1 Alphabetic
+0CE2..0CE3 Alphabetic
+0CF1..0CF2 Alphabetic
+0CF3 Alphabetic
+0D00..0D01 Alphabetic
+0D02..0D03 Alphabetic
+0D04..0D0C Alphabetic
+0D0E..0D10 Alphabetic
+0D12..0D3A Alphabetic
+0D3D Alphabetic
+0D3E..0D40 Alphabetic
+0D41..0D44 Alphabetic
+0D46..0D48 Alphabetic
+0D4A..0D4C Alphabetic
+0D4E Alphabetic
+0D54..0D56 Alphabetic
+0D57 Alphabetic
+0D5F..0D61 Alphabetic
+0D62..0D63 Alphabetic
+0D7A..0D7F Alphabetic
+0D81 Alphabetic
+0D82..0D83 Alphabetic
+0D85..0D96 Alphabetic
+0D9A..0DB1 Alphabetic
+0DB3..0DBB Alphabetic
+0DBD Alphabetic
+0DC0..0DC6 Alphabetic
+0DCF..0DD1 Alphabetic
+0DD2..0DD4 Alphabetic
+0DD6 Alphabetic
+0DD8..0DDF Alphabetic
+0DF2..0DF3 Alphabetic
+0E01..0E30 Alphabetic
+0E31 Alphabetic
+0E32..0E33 Alphabetic
+0E34..0E3A Alphabetic
+0E40..0E45 Alphabetic
+0E46 Alphabetic
+0E4D Alphabetic
+0E81..0E82 Alphabetic
+0E84 Alphabetic
+0E86..0E8A Alphabetic
+0E8C..0EA3 Alphabetic
+0EA5 Alphabetic
+0EA7..0EB0 Alphabetic
+0EB1 Alphabetic
+0EB2..0EB3 Alphabetic
+0EB4..0EB9 Alphabetic
+0EBB..0EBC Alphabetic
+0EBD Alphabetic
+0EC0..0EC4 Alphabetic
+0EC6 Alphabetic
+0ECD Alphabetic
+0EDC..0EDF Alphabetic
+0F00 Alphabetic
+0F40..0F47 Alphabetic
+0F49..0F6C Alphabetic
+0F71..0F7E Alphabetic
+0F7F Alphabetic
+0F80..0F83 Alphabetic
+0F88..0F8C Alphabetic
+0F8D..0F97 Alphabetic
+0F99..0FBC Alphabetic
+1000..102A Alphabetic
+102B..102C Alphabetic
+102D..1030 Alphabetic
+1031 Alphabetic
+1032..1036 Alphabetic
+1038 Alphabetic
+103B..103C Alphabetic
+103D..103E Alphabetic
+103F Alphabetic
+1050..1055 Alphabetic
+1056..1057 Alphabetic
+1058..1059 Alphabetic
+105A..105D Alphabetic
+105E..1060 Alphabetic
+1061 Alphabetic
+1062..1064 Alphabetic
+1065..1066 Alphabetic
+1067..106D Alphabetic
+106E..1070 Alphabetic
+1071..1074 Alphabetic
+1075..1081 Alphabetic
+1082 Alphabetic
+1083..1084 Alphabetic
+1085..1086 Alphabetic
+1087..108C Alphabetic
+108D Alphabetic
+108E Alphabetic
+108F Alphabetic
+109A..109C Alphabetic
+109D Alphabetic
+10A0..10C5 Alphabetic
+10C7 Alphabetic
+10CD Alphabetic
+10D0..10FA Alphabetic
+10FC Alphabetic
+10FD..10FF Alphabetic
+1100..1248 Alphabetic
+124A..124D Alphabetic
+1250..1256 Alphabetic
+1258 Alphabetic
+125A..125D Alphabetic
+1260..1288 Alphabetic
+128A..128D Alphabetic
+1290..12B0 Alphabetic
+12B2..12B5 Alphabetic
+12B8..12BE Alphabetic
+12C0 Alphabetic
+12C2..12C5 Alphabetic
+12C8..12D6 Alphabetic
+12D8..1310 Alphabetic
+1312..1315 Alphabetic
+1318..135A Alphabetic
+1380..138F Alphabetic
+13A0..13F5 Alphabetic
+13F8..13FD Alphabetic
+1401..166C Alphabetic
+166F..167F Alphabetic
+1681..169A Alphabetic
+16A0..16EA Alphabetic
+16EE..16F0 Alphabetic
+16F1..16F8 Alphabetic
+1700..1711 Alphabetic
+1712..1713 Alphabetic
+171F..1731 Alphabetic
+1732..1733 Alphabetic
+1740..1751 Alphabetic
+1752..1753 Alphabetic
+1760..176C Alphabetic
+176E..1770 Alphabetic
+1772..1773 Alphabetic
+1780..17B3 Alphabetic
+17B6 Alphabetic
+17B7..17BD Alphabetic
+17BE..17C5 Alphabetic
+17C6 Alphabetic
+17C7..17C8 Alphabetic
+17D7 Alphabetic
+17DC Alphabetic
+1820..1842 Alphabetic
+1843 Alphabetic
+1844..1878 Alphabetic
+1880..1884 Alphabetic
+1885..1886 Alphabetic
+1887..18A8 Alphabetic
+18A9 Alphabetic
+18AA Alphabetic
+18B0..18F5 Alphabetic
+1900..191E Alphabetic
+1920..1922 Alphabetic
+1923..1926 Alphabetic
+1927..1928 Alphabetic
+1929..192B Alphabetic
+1930..1931 Alphabetic
+1932 Alphabetic
+1933..1938 Alphabetic
+1950..196D Alphabetic
+1970..1974 Alphabetic
+1980..19AB Alphabetic
+19B0..19C9 Alphabetic
+1A00..1A16 Alphabetic
+1A17..1A18 Alphabetic
+1A19..1A1A Alphabetic
+1A1B Alphabetic
+1A20..1A54 Alphabetic
+1A55 Alphabetic
+1A56 Alphabetic
+1A57 Alphabetic
+1A58..1A5E Alphabetic
+1A61 Alphabetic
+1A62 Alphabetic
+1A63..1A64 Alphabetic
+1A65..1A6C Alphabetic
+1A6D..1A72 Alphabetic
+1A73..1A74 Alphabetic
+1AA7 Alphabetic
+1ABF..1AC0 Alphabetic
+1ACC..1ACE Alphabetic
+1B00..1B03 Alphabetic
+1B04 Alphabetic
+1B05..1B33 Alphabetic
+1B35 Alphabetic
+1B36..1B3A Alphabetic
+1B3B Alphabetic
+1B3C Alphabetic
+1B3D..1B41 Alphabetic
+1B42 Alphabetic
+1B43 Alphabetic
+1B45..1B4C Alphabetic
+1B80..1B81 Alphabetic
+1B82 Alphabetic
+1B83..1BA0 Alphabetic
+1BA1 Alphabetic
+1BA2..1BA5 Alphabetic
+1BA6..1BA7 Alphabetic
+1BA8..1BA9 Alphabetic
+1BAC..1BAD Alphabetic
+1BAE..1BAF Alphabetic
+1BBA..1BE5 Alphabetic
+1BE7 Alphabetic
+1BE8..1BE9 Alphabetic
+1BEA..1BEC Alphabetic
+1BED Alphabetic
+1BEE Alphabetic
+1BEF..1BF1 Alphabetic
+1C00..1C23 Alphabetic
+1C24..1C2B Alphabetic
+1C2C..1C33 Alphabetic
+1C34..1C35 Alphabetic
+1C36 Alphabetic
+1C4D..1C4F Alphabetic
+1C5A..1C77 Alphabetic
+1C78..1C7D Alphabetic
+1C80..1C8A Alphabetic
+1C90..1CBA Alphabetic
+1CBD..1CBF Alphabetic
+1CE9..1CEC Alphabetic
+1CEE..1CF3 Alphabetic
+1CF5..1CF6 Alphabetic
+1CFA Alphabetic
+1D00..1D2B Alphabetic
+1D2C..1D6A Alphabetic
+1D6B..1D77 Alphabetic
+1D78 Alphabetic
+1D79..1D9A Alphabetic
+1D9B..1DBF Alphabetic
+1DD3..1DF4 Alphabetic
+1E00..1F15 Alphabetic
+1F18..1F1D Alphabetic
+1F20..1F45 Alphabetic
+1F48..1F4D Alphabetic
+1F50..1F57 Alphabetic
+1F59 Alphabetic
+1F5B Alphabetic
+1F5D Alphabetic
+1F5F..1F7D Alphabetic
+1F80..1FB4 Alphabetic
+1FB6..1FBC Alphabetic
+1FBE Alphabetic
+1FC2..1FC4 Alphabetic
+1FC6..1FCC Alphabetic
+1FD0..1FD3 Alphabetic
+1FD6..1FDB Alphabetic
+1FE0..1FEC Alphabetic
+1FF2..1FF4 Alphabetic
+1FF6..1FFC Alphabetic
+2071 Alphabetic
+207F Alphabetic
+208F..209F Alphabetic
+2102 Alphabetic
+2107 Alphabetic
+210A..2113 Alphabetic
+2115 Alphabetic
+2119..211D Alphabetic
+2124 Alphabetic
+2126 Alphabetic
+2128 Alphabetic
+212A..212D Alphabetic
+212F..2134 Alphabetic
+2135..2138 Alphabetic
+2139 Alphabetic
+213C..213F Alphabetic
+2145..2149 Alphabetic
+214E Alphabetic
+2160..2182 Alphabetic
+2183..2184 Alphabetic
+2185..2188 Alphabetic
+24B6..24E9 Alphabetic
+2C00..2C7B Alphabetic
+2C7C..2C7D Alphabetic
+2C7E..2CE4 Alphabetic
+2CEB..2CEE Alphabetic
+2CF2..2CF3 Alphabetic
+2D00..2D25 Alphabetic
+2D27 Alphabetic
+2D2D Alphabetic
+2D30..2D67 Alphabetic
+2D6F Alphabetic
+2D80..2D96 Alphabetic
+2DA0..2DA6 Alphabetic
+2DA8..2DAE Alphabetic
+2DB0..2DB6 Alphabetic
+2DB8..2DBE Alphabetic
+2DC0..2DC6 Alphabetic
+2DC8..2DCE Alphabetic
+2DD0..2DD6 Alphabetic
+2DD8..2DDE Alphabetic
+2DE0..2DFF Alphabetic
+2E2F Alphabetic
+3005 Alphabetic
+3006 Alphabetic
+3007 Alphabetic
+3021..3029 Alphabetic
+3031..3035 Alphabetic
+3038..303A Alphabetic
+303B Alphabetic
+303C Alphabetic
+3041..3096 Alphabetic
+309D..309E Alphabetic
+309F Alphabetic
+30A1..30FA Alphabetic
+30FC..30FE Alphabetic
+30FF Alphabetic
+3105..312F Alphabetic
+3131..318E Alphabetic
+31A0..31BF Alphabetic
+31F0..31FF Alphabetic
+3400..4DBF Alphabetic
+4E00..A014 Alphabetic
+A015 Alphabetic
+A016..A48C Alphabetic
+A4D0..A4F7 Alphabetic
+A4F8..A4FD Alphabetic
+A500..A60B Alphabetic
+A60C Alphabetic
+A610..A61F Alphabetic
+A62A..A62B Alphabetic
+A640..A66D Alphabetic
+A66E Alphabetic
+A674..A67B Alphabetic
+A67F Alphabetic
+A680..A69B Alphabetic
+A69C..A69D Alphabetic
+A69E..A69F Alphabetic
+A6A0..A6E5 Alphabetic
+A6E6..A6EF Alphabetic
+A717..A71F Alphabetic
+A722..A76F Alphabetic
+A770 Alphabetic
+A771..A787 Alphabetic
+A788 Alphabetic
+A78B..A78E Alphabetic
+A78F Alphabetic
+A790..A7DD Alphabetic
+A7E2 Alphabetic
+A7F1..A7F4 Alphabetic
+A7F5..A7F6 Alphabetic
+A7F7 Alphabetic
+A7F8..A7F9 Alphabetic
+A7FA Alphabetic
+A7FB..A801 Alphabetic
+A802 Alphabetic
+A803..A805 Alphabetic
+A807..A80A Alphabetic
+A80B Alphabetic
+A80C..A822 Alphabetic
+A823..A824 Alphabetic
+A825..A826 Alphabetic
+A827 Alphabetic
+A840..A873 Alphabetic
+A880..A881 Alphabetic
+A882..A8B3 Alphabetic
+A8B4..A8C3 Alphabetic
+A8C5 Alphabetic
+A8F2..A8F7 Alphabetic
+A8FB Alphabetic
+A8FD..A8FE Alphabetic
+A8FF Alphabetic
+A90A..A925 Alphabetic
+A926..A92A Alphabetic
+A930..A946 Alphabetic
+A947..A951 Alphabetic
+A952 Alphabetic
+A960..A97C Alphabetic
+A980..A982 Alphabetic
+A983 Alphabetic
+A984..A9B2 Alphabetic
+A9B4..A9B5 Alphabetic
+A9B6..A9B9 Alphabetic
+A9BA..A9BB Alphabetic
+A9BC..A9BD Alphabetic
+A9BE..A9BF Alphabetic
+A9CF Alphabetic
+A9E0..A9E4 Alphabetic
+A9E5 Alphabetic
+A9E6 Alphabetic
+A9E7..A9EF Alphabetic
+A9FA..A9FE Alphabetic
+AA00..AA28 Alphabetic
+AA29..AA2E Alphabetic
+AA2F..AA30 Alphabetic
+AA31..AA32 Alphabetic
+AA33..AA34 Alphabetic
+AA35..AA36 Alphabetic
+AA40..AA42 Alphabetic
+AA43 Alphabetic
+AA44..AA4B Alphabetic
+AA4C Alphabetic
+AA4D Alphabetic
+AA60..AA6F Alphabetic
+AA70 Alphabetic
+AA71..AA76 Alphabetic
+AA7A Alphabetic
+AA7B Alphabetic
+AA7C Alphabetic
+AA7D Alphabetic
+AA7E..AAAF Alphabetic
+AAB0 Alphabetic
+AAB1 Alphabetic
+AAB2..AAB4 Alphabetic
+AAB5..AAB6 Alphabetic
+AAB7..AAB8 Alphabetic
+AAB9..AABD Alphabetic
+AABE Alphabetic
+AAC0 Alphabetic
+AAC2 Alphabetic
+AADB..AADC Alphabetic
+AADD Alphabetic
+AAE0..AAEA Alphabetic
+AAEB Alphabetic
+AAEC..AAED Alphabetic
+AAEE..AAEF Alphabetic
+AAF2 Alphabetic
+AAF3..AAF4 Alphabetic
+AAF5 Alphabetic
+AB01..AB06 Alphabetic
+AB09..AB0E Alphabetic
+AB11..AB16 Alphabetic
+AB20..AB26 Alphabetic
+AB28..AB2E Alphabetic
+AB30..AB5A Alphabetic
+AB5C..AB5F Alphabetic
+AB60..AB68 Alphabetic
+AB69 Alphabetic
+AB6C..AB6D Alphabetic
+AB70..ABBF Alphabetic
+ABC0..ABE2 Alphabetic
+ABE3..ABE4 Alphabetic
+ABE5 Alphabetic
+ABE6..ABE7 Alphabetic
+ABE8 Alphabetic
+ABE9..ABEA Alphabetic
+AC00..D7A3 Alphabetic
+D7B0..D7C6 Alphabetic
+D7CB..D7FB Alphabetic
+F900..FA6D Alphabetic
+FA70..FAD9 Alphabetic
+FB00..FB06 Alphabetic
+FB13..FB17 Alphabetic
+FB1D Alphabetic
+FB1E Alphabetic
+FB1F..FB28 Alphabetic
+FB2A..FB36 Alphabetic
+FB38..FB3C Alphabetic
+FB3E Alphabetic
+FB40..FB41 Alphabetic
+FB43..FB44 Alphabetic
+FB46..FBB1 Alphabetic
+FBD3..FD3D Alphabetic
+FD50..FD8F Alphabetic
+FD92..FDC7 Alphabetic
+FDF0..FDFB Alphabetic
+FE70..FE74 Alphabetic
+FE76..FEFC Alphabetic
+FF21..FF3A Alphabetic
+FF41..FF5A Alphabetic
+FF66..FF6F Alphabetic
+FF70 Alphabetic
+FF71..FF9D Alphabetic
+FF9E..FF9F Alphabetic
+FFA0..FFBE Alphabetic
+FFC2..FFC7 Alphabetic
+FFCA..FFCF Alphabetic
+FFD2..FFD7 Alphabetic
+FFDA..FFDC Alphabetic
+10000..1000B Alphabetic
+1000D..10026 Alphabetic
+10028..1003A Alphabetic
+1003C..1003D Alphabetic
+1003F..1004D Alphabetic
+10050..1005D Alphabetic
+10080..100FA Alphabetic
+10140..10174 Alphabetic
+10280..1029C Alphabetic
+102A0..102D0 Alphabetic
+10300..1031F Alphabetic
+1032D..10340 Alphabetic
+10341 Alphabetic
+10342..10349 Alphabetic
+1034A Alphabetic
+10350..10375 Alphabetic
+10376..1037A Alphabetic
+10380..1039D Alphabetic
+103A0..103C3 Alphabetic
+103C8..103CF Alphabetic
+103D1..103D5 Alphabetic
+10400..1044F Alphabetic
+10450..1049D Alphabetic
+104B0..104D3 Alphabetic
+104D8..104FB Alphabetic
+10500..10527 Alphabetic
+10530..10563 Alphabetic
+10570..1057A Alphabetic
+1057C..1058A Alphabetic
+1058C..10592 Alphabetic
+10594..10595 Alphabetic
+10597..105A1 Alphabetic
+105A3..105B1 Alphabetic
+105B3..105B9 Alphabetic
+105BB..105BC Alphabetic
+105C0..105F3 Alphabetic
+10600..10736 Alphabetic
+10740..10755 Alphabetic
+10760..10767 Alphabetic
+10780..10785 Alphabetic
+10787..107B0 Alphabetic
+107B2..107BF Alphabetic
+10800..10805 Alphabetic
+10808 Alphabetic
+1080A..10835 Alphabetic
+10837..10838 Alphabetic
+1083C Alphabetic
+1083F..10855 Alphabetic
+10860..10876 Alphabetic
+10880..1089E Alphabetic
+108E0..108F2 Alphabetic
+108F4..108F5 Alphabetic
+10900..10915 Alphabetic
+10920..10939 Alphabetic
+10940..10959 Alphabetic
+10980..109B7 Alphabetic
+109BE..109BF Alphabetic
+10A00 Alphabetic
+10A01..10A03 Alphabetic
+10A05..10A06 Alphabetic
+10A0C..10A0F Alphabetic
+10A10..10A13 Alphabetic
+10A15..10A17 Alphabetic
+10A19..10A35 Alphabetic
+10A60..10A7C Alphabetic
+10A80..10A9C Alphabetic
+10AC0..10AC7 Alphabetic
+10AC9..10AE4 Alphabetic
+10B00..10B35 Alphabetic
+10B40..10B55 Alphabetic
+10B60..10B72 Alphabetic
+10B80..10B91 Alphabetic
+10C00..10C48 Alphabetic
+10C80..10CB2 Alphabetic
+10CC0..10CF2 Alphabetic
+10D00..10D23 Alphabetic
+10D24..10D27 Alphabetic
+10D4A..10D4D Alphabetic
+10D4E Alphabetic
+10D4F Alphabetic
+10D50..10D65 Alphabetic
+10D69 Alphabetic
+10D6F Alphabetic
+10D70..10D85 Alphabetic
+10E80..10EA9 Alphabetic
+10EAB..10EAC Alphabetic
+10EB0..10EB1 Alphabetic
+10EC2..10EC4 Alphabetic
+10EC5 Alphabetic
+10EC6..10EC7 Alphabetic
+10ECB..10ECD Alphabetic
+10ED9..10EEE Alphabetic
+10EF3 Alphabetic
+10EF5 Alphabetic
+10EF7..10EF8 Alphabetic
+10EFA..10EFC Alphabetic
+10F00..10F1C Alphabetic
+10F27 Alphabetic
+10F30..10F45 Alphabetic
+10F70..10F81 Alphabetic
+10FB0..10FC4 Alphabetic
+10FE0..10FF6 Alphabetic
+11000 Alphabetic
+11001 Alphabetic
+11002 Alphabetic
+11003..11037 Alphabetic
+11038..11045 Alphabetic
+11071..11072 Alphabetic
+11073..11074 Alphabetic
+11075 Alphabetic
+11080..11081 Alphabetic
+11082 Alphabetic
+11083..110AF Alphabetic
+110B0..110B2 Alphabetic
+110B3..110B6 Alphabetic
+110B7..110B8 Alphabetic
+110C2 Alphabetic
+110D0..110E8 Alphabetic
+11100..11102 Alphabetic
+11103..11126 Alphabetic
+11127..1112B Alphabetic
+1112C Alphabetic
+1112D..11132 Alphabetic
+11144 Alphabetic
+11145..11146 Alphabetic
+11147 Alphabetic
+11150..11172 Alphabetic
+11176 Alphabetic
+11180..11181 Alphabetic
+11182 Alphabetic
+11183..111B2 Alphabetic
+111B3..111B5 Alphabetic
+111B6..111BE Alphabetic
+111BF Alphabetic
+111C1..111C4 Alphabetic
+111CE Alphabetic
+111CF Alphabetic
+111DA Alphabetic
+111DC Alphabetic
+11200..11211 Alphabetic
+11213..1122B Alphabetic
+1122C..1122E Alphabetic
+1122F..11231 Alphabetic
+11232..11233 Alphabetic
+11234 Alphabetic
+11237 Alphabetic
+1123E Alphabetic
+1123F..11240 Alphabetic
+11241 Alphabetic
+11280..11286 Alphabetic
+11288 Alphabetic
+1128A..1128D Alphabetic
+1128F..1129D Alphabetic
+1129F..112A8 Alphabetic
+112B0..112DE Alphabetic
+112DF Alphabetic
+112E0..112E2 Alphabetic
+112E3..112E8 Alphabetic
+11300..11301 Alphabetic
+11302..11303 Alphabetic
+11305..1130C Alphabetic
+1130F..11310 Alphabetic
+11313..11328 Alphabetic
+1132A..11330 Alphabetic
+11332..11333 Alphabetic
+11335..11339 Alphabetic
+1133D Alphabetic
+1133E..1133F Alphabetic
+11340 Alphabetic
+11341..11344 Alphabetic
+11347..11348 Alphabetic
+1134B..1134C Alphabetic
+11350 Alphabetic
+11357 Alphabetic
+1135D..11361 Alphabetic
+11362..11363 Alphabetic
+11380..11389 Alphabetic
+1138B Alphabetic
+1138E Alphabetic
+11390..113B5 Alphabetic
+113B7 Alphabetic
+113B8..113BA Alphabetic
+113BB..113C0 Alphabetic
+113C2 Alphabetic
+113C5 Alphabetic
+113C7..113CA Alphabetic
+113CC..113CD Alphabetic
+113D1 Alphabetic
+113D3 Alphabetic
+11400..11434 Alphabetic
+11435..11437 Alphabetic
+11438..1143F Alphabetic
+11440..11441 Alphabetic
+11443..11444 Alphabetic
+11445 Alphabetic
+11447..1144A Alphabetic
+1145F..11461 Alphabetic
+11480..114AF Alphabetic
+114B0..114B2 Alphabetic
+114B3..114B8 Alphabetic
+114B9 Alphabetic
+114BA Alphabetic
+114BB..114BE Alphabetic
+114BF..114C0 Alphabetic
+114C1 Alphabetic
+114C4..114C5 Alphabetic
+114C7 Alphabetic
+11580..115AE Alphabetic
+115AF..115B1 Alphabetic
+115B2..115B5 Alphabetic
+115B8..115BB Alphabetic
+115BC..115BD Alphabetic
+115BE Alphabetic
+115D8..115DB Alphabetic
+115DC..115DD Alphabetic
+11600..1162F Alphabetic
+11630..11632 Alphabetic
+11633..1163A Alphabetic
+1163B..1163C Alphabetic
+1163D Alphabetic
+1163E Alphabetic
+11640 Alphabetic
+11644 Alphabetic
+11680..116AA Alphabetic
+116AB Alphabetic
+116AC Alphabetic
+116AD Alphabetic
+116AE..116AF Alphabetic
+116B0..116B5 Alphabetic
+116B8 Alphabetic
+11700..1171A Alphabetic
+1171D Alphabetic
+1171E Alphabetic
+1171F Alphabetic
+11720..11721 Alphabetic
+11722..11725 Alphabetic
+11726 Alphabetic
+11727..1172A Alphabetic
+11740..11746 Alphabetic
+11800..1182B Alphabetic
+1182C..1182E Alphabetic
+1182F..11837 Alphabetic
+11838 Alphabetic
+118A0..118DF Alphabetic
+118FF..11906 Alphabetic
+11909 Alphabetic
+1190C..11913 Alphabetic
+11915..11916 Alphabetic
+11918..1192F Alphabetic
+11930..11935 Alphabetic
+11937..11938 Alphabetic
+1193B..1193C Alphabetic
+1193F Alphabetic
+11940 Alphabetic
+11941 Alphabetic
+11942 Alphabetic
+119A0..119A7 Alphabetic
+119AA..119D0 Alphabetic
+119D1..119D3 Alphabetic
+119D4..119D7 Alphabetic
+119DA..119DB Alphabetic
+119DC..119DF Alphabetic
+119E1 Alphabetic
+119E3 Alphabetic
+119E4 Alphabetic
+11A00 Alphabetic
+11A01..11A0A Alphabetic
+11A0B..11A32 Alphabetic
+11A35..11A38 Alphabetic
+11A39 Alphabetic
+11A3A Alphabetic
+11A3B..11A3E Alphabetic
+11A50 Alphabetic
+11A51..11A56 Alphabetic
+11A57..11A58 Alphabetic
+11A59..11A5B Alphabetic
+11A5C..11A89 Alphabetic
+11A8A..11A96 Alphabetic
+11A97 Alphabetic
+11A9D Alphabetic
+11AB0..11AF8 Alphabetic
+11B0A Alphabetic
+11B60 Alphabetic
+11B61 Alphabetic
+11B62..11B64 Alphabetic
+11B65 Alphabetic
+11B66 Alphabetic
+11B67 Alphabetic
+11BC0..11BE0 Alphabetic
+11C00..11C08 Alphabetic
+11C0A..11C2E Alphabetic
+11C2F Alphabetic
+11C30..11C36 Alphabetic
+11C38..11C3D Alphabetic
+11C3E Alphabetic
+11C40 Alphabetic
+11C72..11C8F Alphabetic
+11C92..11CA7 Alphabetic
+11CA9 Alphabetic
+11CAA..11CB0 Alphabetic
+11CB1 Alphabetic
+11CB2..11CB3 Alphabetic
+11CB4 Alphabetic
+11CB5..11CB6 Alphabetic
+11D00..11D06 Alphabetic
+11D08..11D09 Alphabetic
+11D0B..11D30 Alphabetic
+11D31..11D36 Alphabetic
+11D3A Alphabetic
+11D3C..11D3D Alphabetic
+11D3F..11D41 Alphabetic
+11D43 Alphabetic
+11D46 Alphabetic
+11D47 Alphabetic
+11D60..11D65 Alphabetic
+11D67..11D68 Alphabetic
+11D6A..11D89 Alphabetic
+11D8A..11D8E Alphabetic
+11D90..11D91 Alphabetic
+11D93..11D94 Alphabetic
+11D95 Alphabetic
+11D96 Alphabetic
+11D98 Alphabetic
+11DB0..11DD8 Alphabetic
+11DD9 Alphabetic
+11DDA..11DDB Alphabetic
+11DF0 Alphabetic
+11DF1 Alphabetic
+11EE0..11EF2 Alphabetic
+11EF3..11EF4 Alphabetic
+11EF5..11EF6 Alphabetic
+11F00..11F01 Alphabetic
+11F02 Alphabetic
+11F03 Alphabetic
+11F04..11F10 Alphabetic
+11F12..11F33 Alphabetic
+11F34..11F35 Alphabetic
+11F36..11F3A Alphabetic
+11F3E..11F3F Alphabetic
+11F40 Alphabetic
+11FB0 Alphabetic
+12000..12399 Alphabetic
+12400..1246F Alphabetic
+12475..1247F Alphabetic
+12480..12543 Alphabetic
+12550..12686 Alphabetic
+12F90..12FF0 Alphabetic
+13000..1342F Alphabetic
+13441..13446 Alphabetic
+13460..143FA Alphabetic
+14400..14646 Alphabetic
+16100..1611D Alphabetic
+1611E..16129 Alphabetic
+1612A..1612C Alphabetic
+1612D..1612E Alphabetic
+16800..16A38 Alphabetic
+16A40..16A5E Alphabetic
+16A70..16ABE Alphabetic
+16AD0..16AED Alphabetic
+16B00..16B2F Alphabetic
+16B40..16B43 Alphabetic
+16B63..16B77 Alphabetic
+16B7D..16B8F Alphabetic
+16D40..16D42 Alphabetic
+16D43..16D6A Alphabetic
+16D6B..16D6C Alphabetic
+16E40..16E7F Alphabetic
+16EA0..16EB8 Alphabetic
+16EBB..16ED3 Alphabetic
+16F00..16F4A Alphabetic
+16F4F Alphabetic
+16F50 Alphabetic
+16F51..16F87 Alphabetic
+16F8F..16F92 Alphabetic
+16F93..16F9F Alphabetic
+16FE0..16FE1 Alphabetic
+16FE3 Alphabetic
+16FF0..16FF1 Alphabetic
+16FF2..16FF3 Alphabetic
+16FF4..16FF6 Alphabetic
+17000..18CDA Alphabetic
+18CFF..18D20 Alphabetic
+18D80..18DF2 Alphabetic
+18E00..19191 Alphabetic
+191A0..191D2 Alphabetic
+1AFF0..1AFF3 Alphabetic
+1AFF5..1AFFB Alphabetic
+1AFFD..1AFFE Alphabetic
+1B000..1B128 Alphabetic
+1B132 Alphabetic
+1B150..1B152 Alphabetic
+1B155 Alphabetic
+1B164..1B168 Alphabetic
+1B170..1B2FB Alphabetic
+1BC00..1BC6A Alphabetic
+1BC70..1BC7C Alphabetic
+1BC80..1BC88 Alphabetic
+1BC90..1BC99 Alphabetic
+1BC9E Alphabetic
+1D400..1D454 Alphabetic
+1D456..1D49C Alphabetic
+1D49E..1D49F Alphabetic
+1D4A2 Alphabetic
+1D4A5..1D4A6 Alphabetic
+1D4A9..1D4AC Alphabetic
+1D4AE..1D4B9 Alphabetic
+1D4BB Alphabetic
+1D4BD..1D4C3 Alphabetic
+1D4C5..1D505 Alphabetic
+1D507..1D50A Alphabetic
+1D50D..1D514 Alphabetic
+1D516..1D51C Alphabetic
+1D51E..1D539 Alphabetic
+1D53B..1D53E Alphabetic
+1D540..1D544 Alphabetic
+1D546 Alphabetic
+1D54A..1D550 Alphabetic
+1D552..1D6A6 Alphabetic
+1D6A8..1D6C0 Alphabetic
+1D6C2..1D6DA Alphabetic
+1D6DC..1D6FA Alphabetic
+1D6FC..1D714 Alphabetic
+1D716..1D734 Alphabetic
+1D736..1D74E Alphabetic
+1D750..1D76E Alphabetic
+1D770..1D788 Alphabetic
+1D78A..1D7A8 Alphabetic
+1D7AA..1D7C2 Alphabetic
+1D7C4..1D7CB Alphabetic
+1DF00..1DF09 Alphabetic
+1DF0A Alphabetic
+1DF0B..1DF7F Alphabetic
+1DF80..1DF81 Alphabetic
+1DF90..1DF96 Alphabetic
+1DFCD..1DFFF Alphabetic
+1E000..1E006 Alphabetic
+1E008..1E018 Alphabetic
+1E01B..1E021 Alphabetic
+1E023..1E024 Alphabetic
+1E026..1E02A Alphabetic
+1E030..1E06D Alphabetic
+1E08F Alphabetic
+1E100..1E12C Alphabetic
+1E137..1E13D Alphabetic
+1E14E Alphabetic
+1E290..1E2AD Alphabetic
+1E2C0..1E2EB Alphabetic
+1E4D0..1E4EA Alphabetic
+1E4EB Alphabetic
+1E5D0..1E5ED Alphabetic
+1E5F0 Alphabetic
+1E6C0..1E6DE Alphabetic
+1E6E0..1E6E2 Alphabetic
+1E6E3 Alphabetic
+1E6E4..1E6E5 Alphabetic
+1E6E6 Alphabetic
+1E6E7..1E6ED Alphabetic
+1E6EE..1E6EF Alphabetic
+1E6F0..1E6F4 Alphabetic
+1E6F5 Alphabetic
+1E6FE Alphabetic
+1E6FF Alphabetic
+1E7E0..1E7E6 Alphabetic
+1E7E8..1E7EB Alphabetic
+1E7ED..1E7EE Alphabetic
+1E7F0..1E7FE Alphabetic
+1E800..1E8C4 Alphabetic
+1E900..1E943 Alphabetic
+1E947 Alphabetic
+1E94B Alphabetic
+1EE00..1EE03 Alphabetic
+1EE05..1EE1F Alphabetic
+1EE21..1EE22 Alphabetic
+1EE24 Alphabetic
+1EE27 Alphabetic
+1EE29..1EE32 Alphabetic
+1EE34..1EE37 Alphabetic
+1EE39 Alphabetic
+1EE3B Alphabetic
+1EE42 Alphabetic
+1EE47 Alphabetic
+1EE49 Alphabetic
+1EE4B Alphabetic
+1EE4D..1EE4F Alphabetic
+1EE51..1EE52 Alphabetic
+1EE54 Alphabetic
+1EE57 Alphabetic
+1EE59 Alphabetic
+1EE5B Alphabetic
+1EE5D Alphabetic
+1EE5F Alphabetic
+1EE61..1EE62 Alphabetic
+1EE64 Alphabetic
+1EE67..1EE6A Alphabetic
+1EE6C..1EE72 Alphabetic
+1EE74..1EE77 Alphabetic
+1EE79..1EE7C Alphabetic
+1EE7E Alphabetic
+1EE80..1EE89 Alphabetic
+1EE8B..1EE9B Alphabetic
+1EEA1..1EEA3 Alphabetic
+1EEA5..1EEA9 Alphabetic
+1EEAB..1EEBB Alphabetic
+1F130..1F149 Alphabetic
+1F150..1F169 Alphabetic
+1F170..1F189 Alphabetic
+20000..2A6DF Alphabetic
+2A700..2B81E Alphabetic
+2B820..2CEAD Alphabetic
+2CEB0..2EBE0 Alphabetic
+2EBF0..2EE5D Alphabetic
+2F800..2FA1D Alphabetic
+30000..3134A Alphabetic
+31350..33479 Alphabetic
+3D000..3FC3F Alphabetic
+0061..007A Lowercase
+00AA Lowercase
+00B5 Lowercase
+00BA Lowercase
+00DF..00F6 Lowercase
+00F8..00FF Lowercase
+0101 Lowercase
+0103 Lowercase
+0105 Lowercase
+0107 Lowercase
+0109 Lowercase
+010B Lowercase
+010D Lowercase
+010F Lowercase
+0111 Lowercase
+0113 Lowercase
+0115 Lowercase
+0117 Lowercase
+0119 Lowercase
+011B Lowercase
+011D Lowercase
+011F Lowercase
+0121 Lowercase
+0123 Lowercase
+0125 Lowercase
+0127 Lowercase
+0129 Lowercase
+012B Lowercase
+012D Lowercase
+012F Lowercase
+0131 Lowercase
+0133 Lowercase
+0135 Lowercase
+0137..0138 Lowercase
+013A Lowercase
+013C Lowercase
+013E Lowercase
+0140 Lowercase
+0142 Lowercase
+0144 Lowercase
+0146 Lowercase
+0148..0149 Lowercase
+014B Lowercase
+014D Lowercase
+014F Lowercase
+0151 Lowercase
+0153 Lowercase
+0155 Lowercase
+0157 Lowercase
+0159 Lowercase
+015B Lowercase
+015D Lowercase
+015F Lowercase
+0161 Lowercase
+0163 Lowercase
+0165 Lowercase
+0167 Lowercase
+0169 Lowercase
+016B Lowercase
+016D Lowercase
+016F Lowercase
+0171 Lowercase
+0173 Lowercase
+0175 Lowercase
+0177 Lowercase
+017A Lowercase
+017C Lowercase
+017E..0180 Lowercase
+0183 Lowercase
+0185 Lowercase
+0188 Lowercase
+018C..018D Lowercase
+0192 Lowercase
+0195 Lowercase
+0199..019B Lowercase
+019E Lowercase
+01A1 Lowercase
+01A3 Lowercase
+01A5 Lowercase
+01A8 Lowercase
+01AA..01AB Lowercase
+01AD Lowercase
+01B0 Lowercase
+01B4 Lowercase
+01B6 Lowercase
+01B9..01BA Lowercase
+01BD..01BF Lowercase
+01C6 Lowercase
+01C9 Lowercase
+01CC Lowercase
+01CE Lowercase
+01D0 Lowercase
+01D2 Lowercase
+01D4 Lowercase
+01D6 Lowercase
+01D8 Lowercase
+01DA Lowercase
+01DC..01DD Lowercase
+01DF Lowercase
+01E1 Lowercase
+01E3 Lowercase
+01E5 Lowercase
+01E7 Lowercase
+01E9 Lowercase
+01EB Lowercase
+01ED Lowercase
+01EF..01F0 Lowercase
+01F3 Lowercase
+01F5 Lowercase
+01F9 Lowercase
+01FB Lowercase
+01FD Lowercase
+01FF Lowercase
+0201 Lowercase
+0203 Lowercase
+0205 Lowercase
+0207 Lowercase
+0209 Lowercase
+020B Lowercase
+020D Lowercase
+020F Lowercase
+0211 Lowercase
+0213 Lowercase
+0215 Lowercase
+0217 Lowercase
+0219 Lowercase
+021B Lowercase
+021D Lowercase
+021F Lowercase
+0221 Lowercase
+0223 Lowercase
+0225 Lowercase
+0227 Lowercase
+0229 Lowercase
+022B Lowercase
+022D Lowercase
+022F Lowercase
+0231 Lowercase
+0233..0239 Lowercase
+023C Lowercase
+023F..0240 Lowercase
+0242 Lowercase
+0247 Lowercase
+0249 Lowercase
+024B Lowercase
+024D Lowercase
+024F..0293 Lowercase
+0296..02AF Lowercase
+02B0..02B8 Lowercase
+02C0..02C1 Lowercase
+02E0..02E4 Lowercase
+0345 Lowercase
+0371 Lowercase
+0373 Lowercase
+0377 Lowercase
+037A Lowercase
+037B..037D Lowercase
+0390 Lowercase
+03AC..03CE Lowercase
+03D0..03D1 Lowercase
+03D5..03D7 Lowercase
+03D9 Lowercase
+03DB Lowercase
+03DD Lowercase
+03DF Lowercase
+03E1 Lowercase
+03E3 Lowercase
+03E5 Lowercase
+03E7 Lowercase
+03E9 Lowercase
+03EB Lowercase
+03ED Lowercase
+03EF..03F3 Lowercase
+03F5 Lowercase
+03F8 Lowercase
+03FB..03FC Lowercase
+0430..045F Lowercase
+0461 Lowercase
+0463 Lowercase
+0465 Lowercase
+0467 Lowercase
+0469 Lowercase
+046B Lowercase
+046D Lowercase
+046F Lowercase
+0471 Lowercase
+0473 Lowercase
+0475 Lowercase
+0477 Lowercase
+0479 Lowercase
+047B Lowercase
+047D Lowercase
+047F Lowercase
+0481 Lowercase
+048B Lowercase
+048D Lowercase
+048F Lowercase
+0491 Lowercase
+0493 Lowercase
+0495 Lowercase
+0497 Lowercase
+0499 Lowercase
+049B Lowercase
+049D Lowercase
+049F Lowercase
+04A1 Lowercase
+04A3 Lowercase
+04A5 Lowercase
+04A7 Lowercase
+04A9 Lowercase
+04AB Lowercase
+04AD Lowercase
+04AF Lowercase
+04B1 Lowercase
+04B3 Lowercase
+04B5 Lowercase
+04B7 Lowercase
+04B9 Lowercase
+04BB Lowercase
+04BD Lowercase
+04BF Lowercase
+04C2 Lowercase
+04C4 Lowercase
+04C6 Lowercase
+04C8 Lowercase
+04CA Lowercase
+04CC Lowercase
+04CE..04CF Lowercase
+04D1 Lowercase
+04D3 Lowercase
+04D5 Lowercase
+04D7 Lowercase
+04D9 Lowercase
+04DB Lowercase
+04DD Lowercase
+04DF Lowercase
+04E1 Lowercase
+04E3 Lowercase
+04E5 Lowercase
+04E7 Lowercase
+04E9 Lowercase
+04EB Lowercase
+04ED Lowercase
+04EF Lowercase
+04F1 Lowercase
+04F3 Lowercase
+04F5 Lowercase
+04F7 Lowercase
+04F9 Lowercase
+04FB Lowercase
+04FD Lowercase
+04FF Lowercase
+0501 Lowercase
+0503 Lowercase
+0505 Lowercase
+0507 Lowercase
+0509 Lowercase
+050B Lowercase
+050D Lowercase
+050F Lowercase
+0511 Lowercase
+0513 Lowercase
+0515 Lowercase
+0517 Lowercase
+0519 Lowercase
+051B Lowercase
+051D Lowercase
+051F Lowercase
+0521 Lowercase
+0523 Lowercase
+0525 Lowercase
+0527 Lowercase
+0529 Lowercase
+052B Lowercase
+052D Lowercase
+052F Lowercase
+0558 Lowercase
+0560..0588 Lowercase
+058B..058C Lowercase
+10D0..10FA Lowercase
+10FC Lowercase
+10FD..10FF Lowercase
+13F8..13FD Lowercase
+1C80..1C88 Lowercase
+1C8A Lowercase
+1D00..1D2B Lowercase
+1D2C..1D6A Lowercase
+1D6B..1D77 Lowercase
+1D78 Lowercase
+1D79..1D9A Lowercase
+1D9B..1DBF Lowercase
+1E01 Lowercase
+1E03 Lowercase
+1E05 Lowercase
+1E07 Lowercase
+1E09 Lowercase
+1E0B Lowercase
+1E0D Lowercase
+1E0F Lowercase
+1E11 Lowercase
+1E13 Lowercase
+1E15 Lowercase
+1E17 Lowercase
+1E19 Lowercase
+1E1B Lowercase
+1E1D Lowercase
+1E1F Lowercase
+1E21 Lowercase
+1E23 Lowercase
+1E25 Lowercase
+1E27 Lowercase
+1E29 Lowercase
+1E2B Lowercase
+1E2D Lowercase
+1E2F Lowercase
+1E31 Lowercase
+1E33 Lowercase
+1E35 Lowercase
+1E37 Lowercase
+1E39 Lowercase
+1E3B Lowercase
+1E3D Lowercase
+1E3F Lowercase
+1E41 Lowercase
+1E43 Lowercase
+1E45 Lowercase
+1E47 Lowercase
+1E49 Lowercase
+1E4B Lowercase
+1E4D Lowercase
+1E4F Lowercase
+1E51 Lowercase
+1E53 Lowercase
+1E55 Lowercase
+1E57 Lowercase
+1E59 Lowercase
+1E5B Lowercase
+1E5D Lowercase
+1E5F Lowercase
+1E61 Lowercase
+1E63 Lowercase
+1E65 Lowercase
+1E67 Lowercase
+1E69 Lowercase
+1E6B Lowercase
+1E6D Lowercase
+1E6F Lowercase
+1E71 Lowercase
+1E73 Lowercase
+1E75 Lowercase
+1E77 Lowercase
+1E79 Lowercase
+1E7B Lowercase
+1E7D Lowercase
+1E7F Lowercase
+1E81 Lowercase
+1E83 Lowercase
+1E85 Lowercase
+1E87 Lowercase
+1E89 Lowercase
+1E8B Lowercase
+1E8D Lowercase
+1E8F Lowercase
+1E91 Lowercase
+1E93 Lowercase
+1E95..1E9D Lowercase
+1E9F Lowercase
+1EA1 Lowercase
+1EA3 Lowercase
+1EA5 Lowercase
+1EA7 Lowercase
+1EA9 Lowercase
+1EAB Lowercase
+1EAD Lowercase
+1EAF Lowercase
+1EB1 Lowercase
+1EB3 Lowercase
+1EB5 Lowercase
+1EB7 Lowercase
+1EB9 Lowercase
+1EBB Lowercase
+1EBD Lowercase
+1EBF Lowercase
+1EC1 Lowercase
+1EC3 Lowercase
+1EC5 Lowercase
+1EC7 Lowercase
+1EC9 Lowercase
+1ECB Lowercase
+1ECD Lowercase
+1ECF Lowercase
+1ED1 Lowercase
+1ED3 Lowercase
+1ED5 Lowercase
+1ED7 Lowercase
+1ED9 Lowercase
+1EDB Lowercase
+1EDD Lowercase
+1EDF Lowercase
+1EE1 Lowercase
+1EE3 Lowercase
+1EE5 Lowercase
+1EE7 Lowercase
+1EE9 Lowercase
+1EEB Lowercase
+1EED Lowercase
+1EEF Lowercase
+1EF1 Lowercase
+1EF3 Lowercase
+1EF5 Lowercase
+1EF7 Lowercase
+1EF9 Lowercase
+1EFB Lowercase
+1EFD Lowercase
+1EFF..1F07 Lowercase
+1F10..1F15 Lowercase
+1F20..1F27 Lowercase
+1F30..1F37 Lowercase
+1F40..1F45 Lowercase
+1F50..1F57 Lowercase
+1F60..1F67 Lowercase
+1F70..1F7D Lowercase
+1F80..1F87 Lowercase
+1F90..1F97 Lowercase
+1FA0..1FA7 Lowercase
+1FB0..1FB4 Lowercase
+1FB6..1FB7 Lowercase
+1FBE Lowercase
+1FC2..1FC4 Lowercase
+1FC6..1FC7 Lowercase
+1FD0..1FD3 Lowercase
+1FD6..1FD7 Lowercase
+1FE0..1FE7 Lowercase
+1FF2..1FF4 Lowercase
+1FF6..1FF7 Lowercase
+2071 Lowercase
+207F Lowercase
+2090..209F Lowercase
+210A Lowercase
+210E..210F Lowercase
+2113 Lowercase
+212F Lowercase
+2134 Lowercase
+2139 Lowercase
+213C..213D Lowercase
+2146..2149 Lowercase
+214E Lowercase
+2170..217F Lowercase
+2184 Lowercase
+24D0..24E9 Lowercase
+2C30..2C5F Lowercase
+2C61 Lowercase
+2C65..2C66 Lowercase
+2C68 Lowercase
+2C6A Lowercase
+2C6C Lowercase
+2C71 Lowercase
+2C73..2C74 Lowercase
+2C76..2C7B Lowercase
+2C7C..2C7D Lowercase
+2C81 Lowercase
+2C83 Lowercase
+2C85 Lowercase
+2C87 Lowercase
+2C89 Lowercase
+2C8B Lowercase
+2C8D Lowercase
+2C8F Lowercase
+2C91 Lowercase
+2C93 Lowercase
+2C95 Lowercase
+2C97 Lowercase
+2C99 Lowercase
+2C9B Lowercase
+2C9D Lowercase
+2C9F Lowercase
+2CA1 Lowercase
+2CA3 Lowercase
+2CA5 Lowercase
+2CA7 Lowercase
+2CA9 Lowercase
+2CAB Lowercase
+2CAD Lowercase
+2CAF Lowercase
+2CB1 Lowercase
+2CB3 Lowercase
+2CB5 Lowercase
+2CB7 Lowercase
+2CB9 Lowercase
+2CBB Lowercase
+2CBD Lowercase
+2CBF Lowercase
+2CC1 Lowercase
+2CC3 Lowercase
+2CC5 Lowercase
+2CC7 Lowercase
+2CC9 Lowercase
+2CCB Lowercase
+2CCD Lowercase
+2CCF Lowercase
+2CD1 Lowercase
+2CD3 Lowercase
+2CD5 Lowercase
+2CD7 Lowercase
+2CD9 Lowercase
+2CDB Lowercase
+2CDD Lowercase
+2CDF Lowercase
+2CE1 Lowercase
+2CE3..2CE4 Lowercase
+2CEC Lowercase
+2CEE Lowercase
+2CF3 Lowercase
+2D00..2D25 Lowercase
+2D27 Lowercase
+2D2D Lowercase
+A641 Lowercase
+A643 Lowercase
+A645 Lowercase
+A647 Lowercase
+A649 Lowercase
+A64B Lowercase
+A64D Lowercase
+A64F Lowercase
+A651 Lowercase
+A653 Lowercase
+A655 Lowercase
+A657 Lowercase
+A659 Lowercase
+A65B Lowercase
+A65D Lowercase
+A65F Lowercase
+A661 Lowercase
+A663 Lowercase
+A665 Lowercase
+A667 Lowercase
+A669 Lowercase
+A66B Lowercase
+A66D Lowercase
+A681 Lowercase
+A683 Lowercase
+A685 Lowercase
+A687 Lowercase
+A689 Lowercase
+A68B Lowercase
+A68D Lowercase
+A68F Lowercase
+A691 Lowercase
+A693 Lowercase
+A695 Lowercase
+A697 Lowercase
+A699 Lowercase
+A69B Lowercase
+A69C..A69D Lowercase
+A723 Lowercase
+A725 Lowercase
+A727 Lowercase
+A729 Lowercase
+A72B Lowercase
+A72D Lowercase
+A72F..A731 Lowercase
+A733 Lowercase
+A735 Lowercase
+A737 Lowercase
+A739 Lowercase
+A73B Lowercase
+A73D Lowercase
+A73F Lowercase
+A741 Lowercase
+A743 Lowercase
+A745 Lowercase
+A747 Lowercase
+A749 Lowercase
+A74B Lowercase
+A74D Lowercase
+A74F Lowercase
+A751 Lowercase
+A753 Lowercase
+A755 Lowercase
+A757 Lowercase
+A759 Lowercase
+A75B Lowercase
+A75D Lowercase
+A75F Lowercase
+A761 Lowercase
+A763 Lowercase
+A765 Lowercase
+A767 Lowercase
+A769 Lowercase
+A76B Lowercase
+A76D Lowercase
+A76F Lowercase
+A770 Lowercase
+A771..A778 Lowercase
+A77A Lowercase
+A77C Lowercase
+A77F Lowercase
+A781 Lowercase
+A783 Lowercase
+A785 Lowercase
+A787 Lowercase
+A78C Lowercase
+A78E Lowercase
+A791 Lowercase
+A793..A795 Lowercase
+A797 Lowercase
+A799 Lowercase
+A79B Lowercase
+A79D Lowercase
+A79F Lowercase
+A7A1 Lowercase
+A7A3 Lowercase
+A7A5 Lowercase
+A7A7 Lowercase
+A7A9 Lowercase
+A7AF Lowercase
+A7B5 Lowercase
+A7B7 Lowercase
+A7B9 Lowercase
+A7BB Lowercase
+A7BD Lowercase
+A7BF Lowercase
+A7C1 Lowercase
+A7C3 Lowercase
+A7C8 Lowercase
+A7CA Lowercase
+A7CD Lowercase
+A7CF Lowercase
+A7D1 Lowercase
+A7D3 Lowercase
+A7D5 Lowercase
+A7D7 Lowercase
+A7D9 Lowercase
+A7DB Lowercase
+A7F1..A7F4 Lowercase
+A7F6 Lowercase
+A7F8..A7F9 Lowercase
+A7FA Lowercase
+AB30..AB5A Lowercase
+AB5C..AB5F Lowercase
+AB60..AB68 Lowercase
+AB69 Lowercase
+AB70..ABBF Lowercase
+FB00..FB06 Lowercase
+FB13..FB17 Lowercase
+FF41..FF5A Lowercase
+10428..1044F Lowercase
+104D8..104FB Lowercase
+10597..105A1 Lowercase
+105A3..105B1 Lowercase
+105B3..105B9 Lowercase
+105BB..105BC Lowercase
+10780 Lowercase
+10783..10785 Lowercase
+10787..107B0 Lowercase
+107B2..107BF Lowercase
+10CC0..10CF2 Lowercase
+10D70..10D85 Lowercase
+118C0..118DF Lowercase
+16E60..16E7F Lowercase
+16EBB..16ED3 Lowercase
+1D41A..1D433 Lowercase
+1D44E..1D454 Lowercase
+1D456..1D467 Lowercase
+1D482..1D49B Lowercase
+1D4B6..1D4B9 Lowercase
+1D4BB Lowercase
+1D4BD..1D4C3 Lowercase
+1D4C5..1D4CF Lowercase
+1D4EA..1D503 Lowercase
+1D51E..1D537 Lowercase
+1D552..1D56B Lowercase
+1D586..1D59F Lowercase
+1D5BA..1D5D3 Lowercase
+1D5EE..1D607 Lowercase
+1D622..1D63B Lowercase
+1D656..1D66F Lowercase
+1D68A..1D6A6 Lowercase
+1D6C2..1D6DA Lowercase
+1D6DC..1D6E1 Lowercase
+1D6FC..1D714 Lowercase
+1D716..1D71B Lowercase
+1D736..1D74E Lowercase
+1D750..1D755 Lowercase
+1D770..1D788 Lowercase
+1D78A..1D78F Lowercase
+1D7AA..1D7C2 Lowercase
+1D7C4..1D7C9 Lowercase
+1D7CB Lowercase
+1DF00..1DF09 Lowercase
+1DF0B..1DF3F Lowercase
+1DF41..1DF47 Lowercase
+1DF49 Lowercase
+1DF4B..1DF4C Lowercase
+1DF4E..1DF50 Lowercase
+1DF52..1DF67 Lowercase
+1DF69 Lowercase
+1DF6B Lowercase
+1DF6D Lowercase
+1DF6F..1DF71 Lowercase
+1DF73 Lowercase
+1DF75 Lowercase
+1DF77 Lowercase
+1DF79 Lowercase
+1DF7B Lowercase
+1DF7D Lowercase
+1DF7F Lowercase
+1DF90..1DF96 Lowercase
+1DFCD..1DFFF Lowercase
+1E030..1E06D Lowercase
+1E922..1E943 Lowercase
+0041..005A Uppercase
+00C0..00D6 Uppercase
+00D8..00DE Uppercase
+0100 Uppercase
+0102 Uppercase
+0104 Uppercase
+0106 Uppercase
+0108 Uppercase
+010A Uppercase
+010C Uppercase
+010E Uppercase
+0110 Uppercase
+0112 Uppercase
+0114 Uppercase
+0116 Uppercase
+0118 Uppercase
+011A Uppercase
+011C Uppercase
+011E Uppercase
+0120 Uppercase
+0122 Uppercase
+0124 Uppercase
+0126 Uppercase
+0128 Uppercase
+012A Uppercase
+012C Uppercase
+012E Uppercase
+0130 Uppercase
+0132 Uppercase
+0134 Uppercase
+0136 Uppercase
+0139 Uppercase
+013B Uppercase
+013D Uppercase
+013F Uppercase
+0141 Uppercase
+0143 Uppercase
+0145 Uppercase
+0147 Uppercase
+014A Uppercase
+014C Uppercase
+014E Uppercase
+0150 Uppercase
+0152 Uppercase
+0154 Uppercase
+0156 Uppercase
+0158 Uppercase
+015A Uppercase
+015C Uppercase
+015E Uppercase
+0160 Uppercase
+0162 Uppercase
+0164 Uppercase
+0166 Uppercase
+0168 Uppercase
+016A Uppercase
+016C Uppercase
+016E Uppercase
+0170 Uppercase
+0172 Uppercase
+0174 Uppercase
+0176 Uppercase
+0178..0179 Uppercase
+017B Uppercase
+017D Uppercase
+0181..0182 Uppercase
+0184 Uppercase
+0186..0187 Uppercase
+0189..018B Uppercase
+018E..0191 Uppercase
+0193..0194 Uppercase
+0196..0198 Uppercase
+019C..019D Uppercase
+019F..01A0 Uppercase
+01A2 Uppercase
+01A4 Uppercase
+01A6..01A7 Uppercase
+01A9 Uppercase
+01AC Uppercase
+01AE..01AF Uppercase
+01B1..01B3 Uppercase
+01B5 Uppercase
+01B7..01B8 Uppercase
+01BC Uppercase
+01C4 Uppercase
+01C7 Uppercase
+01CA Uppercase
+01CD Uppercase
+01CF Uppercase
+01D1 Uppercase
+01D3 Uppercase
+01D5 Uppercase
+01D7 Uppercase
+01D9 Uppercase
+01DB Uppercase
+01DE Uppercase
+01E0 Uppercase
+01E2 Uppercase
+01E4 Uppercase
+01E6 Uppercase
+01E8 Uppercase
+01EA Uppercase
+01EC Uppercase
+01EE Uppercase
+01F1 Uppercase
+01F4 Uppercase
+01F6..01F8 Uppercase
+01FA Uppercase
+01FC Uppercase
+01FE Uppercase
+0200 Uppercase
+0202 Uppercase
+0204 Uppercase
+0206 Uppercase
+0208 Uppercase
+020A Uppercase
+020C Uppercase
+020E Uppercase
+0210 Uppercase
+0212 Uppercase
+0214 Uppercase
+0216 Uppercase
+0218 Uppercase
+021A Uppercase
+021C Uppercase
+021E Uppercase
+0220 Uppercase
+0222 Uppercase
+0224 Uppercase
+0226 Uppercase
+0228 Uppercase
+022A Uppercase
+022C Uppercase
+022E Uppercase
+0230 Uppercase
+0232 Uppercase
+023A..023B Uppercase
+023D..023E Uppercase
+0241 Uppercase
+0243..0246 Uppercase
+0248 Uppercase
+024A Uppercase
+024C Uppercase
+024E Uppercase
+0370 Uppercase
+0372 Uppercase
+0376 Uppercase
+037F Uppercase
+0386 Uppercase
+0388..038A Uppercase
+038C Uppercase
+038E..038F Uppercase
+0391..03A1 Uppercase
+03A3..03AB Uppercase
+03CF Uppercase
+03D2..03D4 Uppercase
+03D8 Uppercase
+03DA Uppercase
+03DC Uppercase
+03DE Uppercase
+03E0 Uppercase
+03E2 Uppercase
+03E4 Uppercase
+03E6 Uppercase
+03E8 Uppercase
+03EA Uppercase
+03EC Uppercase
+03EE Uppercase
+03F4 Uppercase
+03F7 Uppercase
+03F9..03FA Uppercase
+03FD..042F Uppercase
+0460 Uppercase
+0462 Uppercase
+0464 Uppercase
+0466 Uppercase
+0468 Uppercase
+046A Uppercase
+046C Uppercase
+046E Uppercase
+0470 Uppercase
+0472 Uppercase
+0474 Uppercase
+0476 Uppercase
+0478 Uppercase
+047A Uppercase
+047C Uppercase
+047E Uppercase
+0480 Uppercase
+048A Uppercase
+048C Uppercase
+048E Uppercase
+0490 Uppercase
+0492 Uppercase
+0494 Uppercase
+0496 Uppercase
+0498 Uppercase
+049A Uppercase
+049C Uppercase
+049E Uppercase
+04A0 Uppercase
+04A2 Uppercase
+04A4 Uppercase
+04A6 Uppercase
+04A8 Uppercase
+04AA Uppercase
+04AC Uppercase
+04AE Uppercase
+04B0 Uppercase
+04B2 Uppercase
+04B4 Uppercase
+04B6 Uppercase
+04B8 Uppercase
+04BA Uppercase
+04BC Uppercase
+04BE Uppercase
+04C0..04C1 Uppercase
+04C3 Uppercase
+04C5 Uppercase
+04C7 Uppercase
+04C9 Uppercase
+04CB Uppercase
+04CD Uppercase
+04D0 Uppercase
+04D2 Uppercase
+04D4 Uppercase
+04D6 Uppercase
+04D8 Uppercase
+04DA Uppercase
+04DC Uppercase
+04DE Uppercase
+04E0 Uppercase
+04E2 Uppercase
+04E4 Uppercase
+04E6 Uppercase
+04E8 Uppercase
+04EA Uppercase
+04EC Uppercase
+04EE Uppercase
+04F0 Uppercase
+04F2 Uppercase
+04F4 Uppercase
+04F6 Uppercase
+04F8 Uppercase
+04FA Uppercase
+04FC Uppercase
+04FE Uppercase
+0500 Uppercase
+0502 Uppercase
+0504 Uppercase
+0506 Uppercase
+0508 Uppercase
+050A Uppercase
+050C Uppercase
+050E Uppercase
+0510 Uppercase
+0512 Uppercase
+0514 Uppercase
+0516 Uppercase
+0518 Uppercase
+051A Uppercase
+051C Uppercase
+051E Uppercase
+0520 Uppercase
+0522 Uppercase
+0524 Uppercase
+0526 Uppercase
+0528 Uppercase
+052A Uppercase
+052C Uppercase
+052E Uppercase
+0531..0556 Uppercase
+10A0..10C5 Uppercase
+10C7 Uppercase
+10CD Uppercase
+13A0..13F5 Uppercase
+1C89 Uppercase
+1C90..1CBA Uppercase
+1CBD..1CBF Uppercase
+1E00 Uppercase
+1E02 Uppercase
+1E04 Uppercase
+1E06 Uppercase
+1E08 Uppercase
+1E0A Uppercase
+1E0C Uppercase
+1E0E Uppercase
+1E10 Uppercase
+1E12 Uppercase
+1E14 Uppercase
+1E16 Uppercase
+1E18 Uppercase
+1E1A Uppercase
+1E1C Uppercase
+1E1E Uppercase
+1E20 Uppercase
+1E22 Uppercase
+1E24 Uppercase
+1E26 Uppercase
+1E28 Uppercase
+1E2A Uppercase
+1E2C Uppercase
+1E2E Uppercase
+1E30 Uppercase
+1E32 Uppercase
+1E34 Uppercase
+1E36 Uppercase
+1E38 Uppercase
+1E3A Uppercase
+1E3C Uppercase
+1E3E Uppercase
+1E40 Uppercase
+1E42 Uppercase
+1E44 Uppercase
+1E46 Uppercase
+1E48 Uppercase
+1E4A Uppercase
+1E4C Uppercase
+1E4E Uppercase
+1E50 Uppercase
+1E52 Uppercase
+1E54 Uppercase
+1E56 Uppercase
+1E58 Uppercase
+1E5A Uppercase
+1E5C Uppercase
+1E5E Uppercase
+1E60 Uppercase
+1E62 Uppercase
+1E64 Uppercase
+1E66 Uppercase
+1E68 Uppercase
+1E6A Uppercase
+1E6C Uppercase
+1E6E Uppercase
+1E70 Uppercase
+1E72 Uppercase
+1E74 Uppercase
+1E76 Uppercase
+1E78 Uppercase
+1E7A Uppercase
+1E7C Uppercase
+1E7E Uppercase
+1E80 Uppercase
+1E82 Uppercase
+1E84 Uppercase
+1E86 Uppercase
+1E88 Uppercase
+1E8A Uppercase
+1E8C Uppercase
+1E8E Uppercase
+1E90 Uppercase
+1E92 Uppercase
+1E94 Uppercase
+1E9E Uppercase
+1EA0 Uppercase
+1EA2 Uppercase
+1EA4 Uppercase
+1EA6 Uppercase
+1EA8 Uppercase
+1EAA Uppercase
+1EAC Uppercase
+1EAE Uppercase
+1EB0 Uppercase
+1EB2 Uppercase
+1EB4 Uppercase
+1EB6 Uppercase
+1EB8 Uppercase
+1EBA Uppercase
+1EBC Uppercase
+1EBE Uppercase
+1EC0 Uppercase
+1EC2 Uppercase
+1EC4 Uppercase
+1EC6 Uppercase
+1EC8 Uppercase
+1ECA Uppercase
+1ECC Uppercase
+1ECE Uppercase
+1ED0 Uppercase
+1ED2 Uppercase
+1ED4 Uppercase
+1ED6 Uppercase
+1ED8 Uppercase
+1EDA Uppercase
+1EDC Uppercase
+1EDE Uppercase
+1EE0 Uppercase
+1EE2 Uppercase
+1EE4 Uppercase
+1EE6 Uppercase
+1EE8 Uppercase
+1EEA Uppercase
+1EEC Uppercase
+1EEE Uppercase
+1EF0 Uppercase
+1EF2 Uppercase
+1EF4 Uppercase
+1EF6 Uppercase
+1EF8 Uppercase
+1EFA Uppercase
+1EFC Uppercase
+1EFE Uppercase
+1F08..1F0F Uppercase
+1F18..1F1D Uppercase
+1F28..1F2F Uppercase
+1F38..1F3F Uppercase
+1F48..1F4D Uppercase
+1F59 Uppercase
+1F5B Uppercase
+1F5D Uppercase
+1F5F Uppercase
+1F68..1F6F Uppercase
+1FB8..1FBB Uppercase
+1FC8..1FCB Uppercase
+1FD8..1FDB Uppercase
+1FE8..1FEC Uppercase
+1FF8..1FFB Uppercase
+2102 Uppercase
+2107 Uppercase
+210B..210D Uppercase
+2110..2112 Uppercase
+2115 Uppercase
+2119..211D Uppercase
+2124 Uppercase
+2126 Uppercase
+2128 Uppercase
+212A..212D Uppercase
+2130..2133 Uppercase
+213E..213F Uppercase
+2145 Uppercase
+2160..216F Uppercase
+2183 Uppercase
+24B6..24CF Uppercase
+2C00..2C2F Uppercase
+2C60 Uppercase
+2C62..2C64 Uppercase
+2C67 Uppercase
+2C69 Uppercase
+2C6B Uppercase
+2C6D..2C70 Uppercase
+2C72 Uppercase
+2C75 Uppercase
+2C7E..2C80 Uppercase
+2C82 Uppercase
+2C84 Uppercase
+2C86 Uppercase
+2C88 Uppercase
+2C8A Uppercase
+2C8C Uppercase
+2C8E Uppercase
+2C90 Uppercase
+2C92 Uppercase
+2C94 Uppercase
+2C96 Uppercase
+2C98 Uppercase
+2C9A Uppercase
+2C9C Uppercase
+2C9E Uppercase
+2CA0 Uppercase
+2CA2 Uppercase
+2CA4 Uppercase
+2CA6 Uppercase
+2CA8 Uppercase
+2CAA Uppercase
+2CAC Uppercase
+2CAE Uppercase
+2CB0 Uppercase
+2CB2 Uppercase
+2CB4 Uppercase
+2CB6 Uppercase
+2CB8 Uppercase
+2CBA Uppercase
+2CBC Uppercase
+2CBE Uppercase
+2CC0 Uppercase
+2CC2 Uppercase
+2CC4 Uppercase
+2CC6 Uppercase
+2CC8 Uppercase
+2CCA Uppercase
+2CCC Uppercase
+2CCE Uppercase
+2CD0 Uppercase
+2CD2 Uppercase
+2CD4 Uppercase
+2CD6 Uppercase
+2CD8 Uppercase
+2CDA Uppercase
+2CDC Uppercase
+2CDE Uppercase
+2CE0 Uppercase
+2CE2 Uppercase
+2CEB Uppercase
+2CED Uppercase
+2CF2 Uppercase
+A640 Uppercase
+A642 Uppercase
+A644 Uppercase
+A646 Uppercase
+A648 Uppercase
+A64A Uppercase
+A64C Uppercase
+A64E Uppercase
+A650 Uppercase
+A652 Uppercase
+A654 Uppercase
+A656 Uppercase
+A658 Uppercase
+A65A Uppercase
+A65C Uppercase
+A65E Uppercase
+A660 Uppercase
+A662 Uppercase
+A664 Uppercase
+A666 Uppercase
+A668 Uppercase
+A66A Uppercase
+A66C Uppercase
+A680 Uppercase
+A682 Uppercase
+A684 Uppercase
+A686 Uppercase
+A688 Uppercase
+A68A Uppercase
+A68C Uppercase
+A68E Uppercase
+A690 Uppercase
+A692 Uppercase
+A694 Uppercase
+A696 Uppercase
+A698 Uppercase
+A69A Uppercase
+A722 Uppercase
+A724 Uppercase
+A726 Uppercase
+A728 Uppercase
+A72A Uppercase
+A72C Uppercase
+A72E Uppercase
+A732 Uppercase
+A734 Uppercase
+A736 Uppercase
+A738 Uppercase
+A73A Uppercase
+A73C Uppercase
+A73E Uppercase
+A740 Uppercase
+A742 Uppercase
+A744 Uppercase
+A746 Uppercase
+A748 Uppercase
+A74A Uppercase
+A74C Uppercase
+A74E Uppercase
+A750 Uppercase
+A752 Uppercase
+A754 Uppercase
+A756 Uppercase
+A758 Uppercase
+A75A Uppercase
+A75C Uppercase
+A75E Uppercase
+A760 Uppercase
+A762 Uppercase
+A764 Uppercase
+A766 Uppercase
+A768 Uppercase
+A76A Uppercase
+A76C Uppercase
+A76E Uppercase
+A779 Uppercase
+A77B Uppercase
+A77D..A77E Uppercase
+A780 Uppercase
+A782 Uppercase
+A784 Uppercase
+A786 Uppercase
+A78B Uppercase
+A78D Uppercase
+A790 Uppercase
+A792 Uppercase
+A796 Uppercase
+A798 Uppercase
+A79A Uppercase
+A79C Uppercase
+A79E Uppercase
+A7A0 Uppercase
+A7A2 Uppercase
+A7A4 Uppercase
+A7A6 Uppercase
+A7A8 Uppercase
+A7AA..A7AE Uppercase
+A7B0..A7B4 Uppercase
+A7B6 Uppercase
+A7B8 Uppercase
+A7BA Uppercase
+A7BC Uppercase
+A7BE Uppercase
+A7C0 Uppercase
+A7C2 Uppercase
+A7C4..A7C7 Uppercase
+A7C9 Uppercase
+A7CB..A7CC Uppercase
+A7CE Uppercase
+A7D0 Uppercase
+A7D2 Uppercase
+A7D4 Uppercase
+A7D6 Uppercase
+A7D8 Uppercase
+A7DA Uppercase
+A7DC..A7DD Uppercase
+A7E2 Uppercase
+A7F5 Uppercase
+AB6C..AB6D Uppercase
+FF21..FF3A Uppercase
+10400..10427 Uppercase
+104B0..104D3 Uppercase
+10570..1057A Uppercase
+1057C..1058A Uppercase
+1058C..10592 Uppercase
+10594..10595 Uppercase
+10C80..10CB2 Uppercase
+10D50..10D65 Uppercase
+118A0..118BF Uppercase
+16E40..16E5F Uppercase
+16EA0..16EB8 Uppercase
+1D400..1D419 Uppercase
+1D434..1D44D Uppercase
+1D468..1D481 Uppercase
+1D49C Uppercase
+1D49E..1D49F Uppercase
+1D4A2 Uppercase
+1D4A5..1D4A6 Uppercase
+1D4A9..1D4AC Uppercase
+1D4AE..1D4B5 Uppercase
+1D4D0..1D4E9 Uppercase
+1D504..1D505 Uppercase
+1D507..1D50A Uppercase
+1D50D..1D514 Uppercase
+1D516..1D51C Uppercase
+1D538..1D539 Uppercase
+1D53B..1D53E Uppercase
+1D540..1D544 Uppercase
+1D546 Uppercase
+1D54A..1D550 Uppercase
+1D56C..1D585 Uppercase
+1D5A0..1D5B9 Uppercase
+1D5D4..1D5ED Uppercase
+1D608..1D621 Uppercase
+1D63C..1D655 Uppercase
+1D670..1D689 Uppercase
+1D6A8..1D6C0 Uppercase
+1D6E2..1D6FA Uppercase
+1D71C..1D734 Uppercase
+1D756..1D76E Uppercase
+1D790..1D7A8 Uppercase
+1D7CA Uppercase
+1DF40 Uppercase
+1DF48 Uppercase
+1DF4A Uppercase
+1DF4D Uppercase
+1DF51 Uppercase
+1DF68 Uppercase
+1DF6A Uppercase
+1DF6C Uppercase
+1DF6E Uppercase
+1DF72 Uppercase
+1DF74 Uppercase
+1DF76 Uppercase
+1DF78 Uppercase
+1DF7A Uppercase
+1DF7C Uppercase
+1DF7E Uppercase
+1E900..1E921 Uppercase
+1F130..1F149 Uppercase
+1F150..1F169 Uppercase
+1F170..1F189 Uppercase
+0000..001F Cc
+0020 Zs
+0041 ToLower 0061
+0042 ToLower 0062
+0043 ToLower 0063
+0044 ToLower 0064
+0045 ToLower 0065
+0046 ToLower 0066
+0047 ToLower 0067
+0048 ToLower 0068
+0049 ToLower 0069
+004A ToLower 006A
+004B ToLower 006B
+004C ToLower 006C
+004D ToLower 006D
+004E ToLower 006E
+004F ToLower 006F
+0050 ToLower 0070
+0051 ToLower 0071
+0052 ToLower 0072
+0053 ToLower 0073
+0054 ToLower 0074
+0055 ToLower 0075
+0056 ToLower 0076
+0057 ToLower 0077
+0058 ToLower 0078
+0059 ToLower 0079
+005A ToLower 007A
+0061 ToUpper 0041
+0062 ToUpper 0042
+0063 ToUpper 0043
+0064 ToUpper 0044
+0065 ToUpper 0045
+0066 ToUpper 0046
+0067 ToUpper 0047
+0068 ToUpper 0048
+0069 ToUpper 0049
+006A ToUpper 004A
+006B ToUpper 004B
+006C ToUpper 004C
+006D ToUpper 004D
+006E ToUpper 004E
+006F ToUpper 004F
+0070 ToUpper 0050
+0071 ToUpper 0051
+0072 ToUpper 0052
+0073 ToUpper 0053
+0074 ToUpper 0054
+0075 ToUpper 0055
+0076 ToUpper 0056
+0077 ToUpper 0057
+0078 ToUpper 0058
+0079 ToUpper 0059
+007A ToUpper 005A
+0021..007E Graphic
+007F..009F Cc
+00A0 Zs
+00A1..00AC Graphic
+00B5 ToUpper 039C
+00C0 ToLower 00E0
+00C1 ToLower 00E1
+00C2 ToLower 00E2
+00C3 ToLower 00E3
+00C4 ToLower 00E4
+00C5 ToLower 00E5
+00C6 ToLower 00E6
+00C7 ToLower 00E7
+00C8 ToLower 00E8
+00C9 ToLower 00E9
+00CA ToLower 00EA
+00CB ToLower 00EB
+00CC ToLower 00EC
+00CD ToLower 00ED
+00CE ToLower 00EE
+00CF ToLower 00EF
+00D0 ToLower 00F0
+00D1 ToLower 00F1
+00D2 ToLower 00F2
+00D3 ToLower 00F3
+00D4 ToLower 00F4
+00D5 ToLower 00F5
+00D6 ToLower 00F6
+00D8 ToLower 00F8
+00D9 ToLower 00F9
+00DA ToLower 00FA
+00DB ToLower 00FB
+00DC ToLower 00FC
+00DD ToLower 00FD
+00DE ToLower 00FE
+00E0 ToUpper 00C0
+00E1 ToUpper 00C1
+00E2 ToUpper 00C2
+00E3 ToUpper 00C3
+00E4 ToUpper 00C4
+00E5 ToUpper 00C5
+00E6 ToUpper 00C6
+00E7 ToUpper 00C7
+00E8 ToUpper 00C8
+00E9 ToUpper 00C9
+00EA ToUpper 00CA
+00EB ToUpper 00CB
+00EC ToUpper 00CC
+00ED ToUpper 00CD
+00EE ToUpper 00CE
+00EF ToUpper 00CF
+00F0 ToUpper 00D0
+00F1 ToUpper 00D1
+00F2 ToUpper 00D2
+00F3 ToUpper 00D3
+00F4 ToUpper 00D4
+00F5 ToUpper 00D5
+00F6 ToUpper 00D6
+00F8 ToUpper 00D8
+00F9 ToUpper 00D9
+00FA ToUpper 00DA
+00FB ToUpper 00DB
+00FC ToUpper 00DC
+00FD ToUpper 00DD
+00FE ToUpper 00DE
+00FF ToUpper 0178
+0100 ToLower 0101
+0101 ToUpper 0100
+0102 ToLower 0103
+0103 ToUpper 0102
+0104 ToLower 0105
+0105 ToUpper 0104
+0106 ToLower 0107
+0107 ToUpper 0106
+0108 ToLower 0109
+0109 ToUpper 0108
+010A ToLower 010B
+010B ToUpper 010A
+010C ToLower 010D
+010D ToUpper 010C
+010E ToLower 010F
+010F ToUpper 010E
+0110 ToLower 0111
+0111 ToUpper 0110
+0112 ToLower 0113
+0113 ToUpper 0112
+0114 ToLower 0115
+0115 ToUpper 0114
+0116 ToLower 0117
+0117 ToUpper 0116
+0118 ToLower 0119
+0119 ToUpper 0118
+011A ToLower 011B
+011B ToUpper 011A
+011C ToLower 011D
+011D ToUpper 011C
+011E ToLower 011F
+011F ToUpper 011E
+0120 ToLower 0121
+0121 ToUpper 0120
+0122 ToLower 0123
+0123 ToUpper 0122
+0124 ToLower 0125
+0125 ToUpper 0124
+0126 ToLower 0127
+0127 ToUpper 0126
+0128 ToLower 0129
+0129 ToUpper 0128
+012A ToLower 012B
+012B ToUpper 012A
+012C ToLower 012D
+012D ToUpper 012C
+012E ToLower 012F
+012F ToUpper 012E
+0130 ToLower 0069
+0131 ToUpper 0049
+0132 ToLower 0133
+0133 ToUpper 0132
+0134 ToLower 0135
+0135 ToUpper 0134
+0136 ToLower 0137
+0137 ToUpper 0136
+0139 ToLower 013A
+013A ToUpper 0139
+013B ToLower 013C
+013C ToUpper 013B
+013D ToLower 013E
+013E ToUpper 013D
+013F ToLower 0140
+0140 ToUpper 013F
+0141 ToLower 0142
+0142 ToUpper 0141
+0143 ToLower 0144
+0144 ToUpper 0143
+0145 ToLower 0146
+0146 ToUpper 0145
+0147 ToLower 0148
+0148 ToUpper 0147
+014A ToLower 014B
+014B ToUpper 014A
+014C ToLower 014D
+014D ToUpper 014C
+014E ToLower 014F
+014F ToUpper 014E
+0150 ToLower 0151
+0151 ToUpper 0150
+0152 ToLower 0153
+0153 ToUpper 0152
+0154 ToLower 0155
+0155 ToUpper 0154
+0156 ToLower 0157
+0157 ToUpper 0156
+0158 ToLower 0159
+0159 ToUpper 0158
+015A ToLower 015B
+015B ToUpper 015A
+015C ToLower 015D
+015D ToUpper 015C
+015E ToLower 015F
+015F ToUpper 015E
+0160 ToLower 0161
+0161 ToUpper 0160
+0162 ToLower 0163
+0163 ToUpper 0162
+0164 ToLower 0165
+0165 ToUpper 0164
+0166 ToLower 0167
+0167 ToUpper 0166
+0168 ToLower 0169
+0169 ToUpper 0168
+016A ToLower 016B
+016B ToUpper 016A
+016C ToLower 016D
+016D ToUpper 016C
+016E ToLower 016F
+016F ToUpper 016E
+0170 ToLower 0171
+0171 ToUpper 0170
+0172 ToLower 0173
+0173 ToUpper 0172
+0174 ToLower 0175
+0175 ToUpper 0174
+0176 ToLower 0177
+0177 ToUpper 0176
+0178 ToLower 00FF
+0179 ToLower 017A
+017A ToUpper 0179
+017B ToLower 017C
+017C ToUpper 017B
+017D ToLower 017E
+017E ToUpper 017D
+017F ToUpper 0053
+0180 ToUpper 0243
+0181 ToLower 0253
+0182 ToLower 0183
+0183 ToUpper 0182
+0184 ToLower 0185
+0185 ToUpper 0184
+0186 ToLower 0254
+0187 ToLower 0188
+0188 ToUpper 0187
+0189 ToLower 0256
+018A ToLower 0257
+018B ToLower 018C
+018C ToUpper 018B
+018E ToLower 01DD
+018F ToLower 0259
+0190 ToLower 025B
+0191 ToLower 0192
+0192 ToUpper 0191
+0193 ToLower 0260
+0194 ToLower 0263
+0195 ToUpper 01F6
+0196 ToLower 0269
+0197 ToLower 0268
+0198 ToLower 0199
+0199 ToUpper 0198
+019A ToUpper 023D
+019B ToUpper A7DC
+019C ToLower 026F
+019D ToLower 0272
+019E ToUpper 0220
+019F ToLower 0275
+01A0 ToLower 01A1
+01A1 ToUpper 01A0
+01A2 ToLower 01A3
+01A3 ToUpper 01A2
+01A4 ToLower 01A5
+01A5 ToUpper 01A4
+01A6 ToLower 0280
+01A7 ToLower 01A8
+01A8 ToUpper 01A7
+01A9 ToLower 0283
+01AC ToLower 01AD
+01AD ToUpper 01AC
+01AE ToLower 0288
+01AF ToLower 01B0
+01B0 ToUpper 01AF
+01B1 ToLower 028A
+01B2 ToLower 028B
+01B3 ToLower 01B4
+01B4 ToUpper 01B3
+01B5 ToLower 01B6
+01B6 ToUpper 01B5
+01B7 ToLower 0292
+01B8 ToLower 01B9
+01B9 ToUpper 01B8
+01BC ToLower 01BD
+01BD ToUpper 01BC
+01BF ToUpper 01F7
+01C4 ToLower 01C6
+01C5 ToUpper 01C4
+01C5 ToLower 01C6
+01C6 ToUpper 01C4
+01C7 ToLower 01C9
+01C8 ToUpper 01C7
+01C8 ToLower 01C9
+01C9 ToUpper 01C7
+01CA ToLower 01CC
+01CB ToUpper 01CA
+01CB ToLower 01CC
+01CC ToUpper 01CA
+01CD ToLower 01CE
+01CE ToUpper 01CD
+01CF ToLower 01D0
+01D0 ToUpper 01CF
+01D1 ToLower 01D2
+01D2 ToUpper 01D1
+01D3 ToLower 01D4
+01D4 ToUpper 01D3
+01D5 ToLower 01D6
+01D6 ToUpper 01D5
+01D7 ToLower 01D8
+01D8 ToUpper 01D7
+01D9 ToLower 01DA
+01DA ToUpper 01D9
+01DB ToLower 01DC
+01DC ToUpper 01DB
+01DD ToUpper 018E
+01DE ToLower 01DF
+01DF ToUpper 01DE
+01E0 ToLower 01E1
+01E1 ToUpper 01E0
+01E2 ToLower 01E3
+01E3 ToUpper 01E2
+01E4 ToLower 01E5
+01E5 ToUpper 01E4
+01E6 ToLower 01E7
+01E7 ToUpper 01E6
+01E8 ToLower 01E9
+01E9 ToUpper 01E8
+01EA ToLower 01EB
+01EB ToUpper 01EA
+01EC ToLower 01ED
+01ED ToUpper 01EC
+01EE ToLower 01EF
+01EF ToUpper 01EE
+01F1 ToLower 01F3
+01F2 ToUpper 01F1
+01F2 ToLower 01F3
+01F3 ToUpper 01F1
+01F4 ToLower 01F5
+01F5 ToUpper 01F4
+01F6 ToLower 0195
+01F7 ToLower 01BF
+01F8 ToLower 01F9
+01F9 ToUpper 01F8
+01FA ToLower 01FB
+01FB ToUpper 01FA
+01FC ToLower 01FD
+01FD ToUpper 01FC
+01FE ToLower 01FF
+01FF ToUpper 01FE
+0200 ToLower 0201
+0201 ToUpper 0200
+0202 ToLower 0203
+0203 ToUpper 0202
+0204 ToLower 0205
+0205 ToUpper 0204
+0206 ToLower 0207
+0207 ToUpper 0206
+0208 ToLower 0209
+0209 ToUpper 0208
+020A ToLower 020B
+020B ToUpper 020A
+020C ToLower 020D
+020D ToUpper 020C
+020E ToLower 020F
+020F ToUpper 020E
+0210 ToLower 0211
+0211 ToUpper 0210
+0212 ToLower 0213
+0213 ToUpper 0212
+0214 ToLower 0215
+0215 ToUpper 0214
+0216 ToLower 0217
+0217 ToUpper 0216
+0218 ToLower 0219
+0219 ToUpper 0218
+021A ToLower 021B
+021B ToUpper 021A
+021C ToLower 021D
+021D ToUpper 021C
+021E ToLower 021F
+021F ToUpper 021E
+0220 ToLower 019E
+0222 ToLower 0223
+0223 ToUpper 0222
+0224 ToLower 0225
+0225 ToUpper 0224
+0226 ToLower 0227
+0227 ToUpper 0226
+0228 ToLower 0229
+0229 ToUpper 0228
+022A ToLower 022B
+022B ToUpper 022A
+022C ToLower 022D
+022D ToUpper 022C
+022E ToLower 022F
+022F ToUpper 022E
+0230 ToLower 0231
+0231 ToUpper 0230
+0232 ToLower 0233
+0233 ToUpper 0232
+023A ToLower 2C65
+023B ToLower 023C
+023C ToUpper 023B
+023D ToLower 019A
+023E ToLower 2C66
+023F ToUpper 2C7E
+0240 ToUpper 2C7F
+0241 ToLower 0242
+0242 ToUpper 0241
+0243 ToLower 0180
+0244 ToLower 0289
+0245 ToLower 028C
+0246 ToLower 0247
+0247 ToUpper 0246
+0248 ToLower 0249
+0249 ToUpper 0248
+024A ToLower 024B
+024B ToUpper 024A
+024C ToLower 024D
+024D ToUpper 024C
+024E ToLower 024F
+024F ToUpper 024E
+0250 ToUpper 2C6F
+0251 ToUpper 2C6D
+0252 ToUpper 2C70
+0253 ToUpper 0181
+0254 ToUpper 0186
+0256 ToUpper 0189
+0257 ToUpper 018A
+0259 ToUpper 018F
+025B ToUpper 0190
+025C ToUpper A7AB
+0260 ToUpper 0193
+0261 ToUpper A7AC
+0263 ToUpper 0194
+0264 ToUpper A7CB
+0265 ToUpper A78D
+0266 ToUpper A7AA
+0268 ToUpper 0197
+0269 ToUpper 0196
+026A ToUpper A7AE
+026B ToUpper 2C62
+026C ToUpper A7AD
+026F ToUpper 019C
+0271 ToUpper 2C6E
+0272 ToUpper 019D
+0275 ToUpper 019F
+0277 ToUpper A7DD
+027C ToUpper A7E2
+027D ToUpper 2C64
+0280 ToUpper 01A6
+0282 ToUpper A7C5
+0283 ToUpper 01A9
+0287 ToUpper A7B1
+0288 ToUpper 01AE
+0289 ToUpper 0244
+028A ToUpper 01B1
+028B ToUpper 01B2
+028C ToUpper 0245
+0292 ToUpper 01B7
+029D ToUpper A7B2
+029E ToUpper A7B0
+0345 ToUpper 0399
+0370 ToLower 0371
+0371 ToUpper 0370
+0372 ToLower 0373
+0373 ToUpper 0372
+0376 ToLower 0377
+0377 ToUpper 0376
+00AE..0377 Graphic
+037B ToUpper 03FD
+037C ToUpper 03FE
+037D ToUpper 03FF
+037F ToLower 03F3
+037A..037F Graphic
+0386 ToLower 03AC
+0388 ToLower 03AD
+0389 ToLower 03AE
+038A ToLower 03AF
+0384..038A Graphic
+038C ToLower 03CC
+038C Graphic
+038E ToLower 03CD
+038F ToLower 03CE
+0391 ToLower 03B1
+0392 ToLower 03B2
+0393 ToLower 03B3
+0394 ToLower 03B4
+0395 ToLower 03B5
+0396 ToLower 03B6
+0397 ToLower 03B7
+0398 ToLower 03B8
+0399 ToLower 03B9
+039A ToLower 03BA
+039B ToLower 03BB
+039C ToLower 03BC
+039D ToLower 03BD
+039E ToLower 03BE
+039F ToLower 03BF
+03A0 ToLower 03C0
+03A1 ToLower 03C1
+038E..03A1 Graphic
+03A3 ToLower 03C3
+03A4 ToLower 03C4
+03A5 ToLower 03C5
+03A6 ToLower 03C6
+03A7 ToLower 03C7
+03A8 ToLower 03C8
+03A9 ToLower 03C9
+03AA ToLower 03CA
+03AB ToLower 03CB
+03AC ToUpper 0386
+03AD ToUpper 0388
+03AE ToUpper 0389
+03AF ToUpper 038A
+03B1 ToUpper 0391
+03B2 ToUpper 0392
+03B3 ToUpper 0393
+03B4 ToUpper 0394
+03B5 ToUpper 0395
+03B6 ToUpper 0396
+03B7 ToUpper 0397
+03B8 ToUpper 0398
+03B9 ToUpper 0399
+03BA ToUpper 039A
+03BB ToUpper 039B
+03BC ToUpper 039C
+03BD ToUpper 039D
+03BE ToUpper 039E
+03BF ToUpper 039F
+03C0 ToUpper 03A0
+03C1 ToUpper 03A1
+03C2 ToUpper 03A3
+03C3 ToUpper 03A3
+03C4 ToUpper 03A4
+03C5 ToUpper 03A5
+03C6 ToUpper 03A6
+03C7 ToUpper 03A7
+03C8 ToUpper 03A8
+03C9 ToUpper 03A9
+03CA ToUpper 03AA
+03CB ToUpper 03AB
+03CC ToUpper 038C
+03CD ToUpper 038E
+03CE ToUpper 038F
+03CF ToLower 03D7
+03D0 ToUpper 0392
+03D1 ToUpper 0398
+03D5 ToUpper 03A6
+03D6 ToUpper 03A0
+03D7 ToUpper 03CF
+03D8 ToLower 03D9
+03D9 ToUpper 03D8
+03DA ToLower 03DB
+03DB ToUpper 03DA
+03DC ToLower 03DD
+03DD ToUpper 03DC
+03DE ToLower 03DF
+03DF ToUpper 03DE
+03E0 ToLower 03E1
+03E1 ToUpper 03E0
+03E2 ToLower 03E3
+03E3 ToUpper 03E2
+03E4 ToLower 03E5
+03E5 ToUpper 03E4
+03E6 ToLower 03E7
+03E7 ToUpper 03E6
+03E8 ToLower 03E9
+03E9 ToUpper 03E8
+03EA ToLower 03EB
+03EB ToUpper 03EA
+03EC ToLower 03ED
+03ED ToUpper 03EC
+03EE ToLower 03EF
+03EF ToUpper 03EE
+03F0 ToUpper 039A
+03F1 ToUpper 03A1
+03F2 ToUpper 03F9
+03F3 ToUpper 037F
+03F4 ToLower 03B8
+03F5 ToUpper 0395
+03F7 ToLower 03F8
+03F8 ToUpper 03F7
+03F9 ToLower 03F2
+03FA ToLower 03FB
+03FB ToUpper 03FA
+03FD ToLower 037B
+03FE ToLower 037C
+03FF ToLower 037D
+0400 ToLower 0450
+0401 ToLower 0451
+0402 ToLower 0452
+0403 ToLower 0453
+0404 ToLower 0454
+0405 ToLower 0455
+0406 ToLower 0456
+0407 ToLower 0457
+0408 ToLower 0458
+0409 ToLower 0459
+040A ToLower 045A
+040B ToLower 045B
+040C ToLower 045C
+040D ToLower 045D
+040E ToLower 045E
+040F ToLower 045F
+0410 ToLower 0430
+0411 ToLower 0431
+0412 ToLower 0432
+0413 ToLower 0433
+0414 ToLower 0434
+0415 ToLower 0435
+0416 ToLower 0436
+0417 ToLower 0437
+0418 ToLower 0438
+0419 ToLower 0439
+041A ToLower 043A
+041B ToLower 043B
+041C ToLower 043C
+041D ToLower 043D
+041E ToLower 043E
+041F ToLower 043F
+0420 ToLower 0440
+0421 ToLower 0441
+0422 ToLower 0442
+0423 ToLower 0443
+0424 ToLower 0444
+0425 ToLower 0445
+0426 ToLower 0446
+0427 ToLower 0447
+0428 ToLower 0448
+0429 ToLower 0449
+042A ToLower 044A
+042B ToLower 044B
+042C ToLower 044C
+042D ToLower 044D
+042E ToLower 044E
+042F ToLower 044F
+0430 ToUpper 0410
+0431 ToUpper 0411
+0432 ToUpper 0412
+0433 ToUpper 0413
+0434 ToUpper 0414
+0435 ToUpper 0415
+0436 ToUpper 0416
+0437 ToUpper 0417
+0438 ToUpper 0418
+0439 ToUpper 0419
+043A ToUpper 041A
+043B ToUpper 041B
+043C ToUpper 041C
+043D ToUpper 041D
+043E ToUpper 041E
+043F ToUpper 041F
+0440 ToUpper 0420
+0441 ToUpper 0421
+0442 ToUpper 0422
+0443 ToUpper 0423
+0444 ToUpper 0424
+0445 ToUpper 0425
+0446 ToUpper 0426
+0447 ToUpper 0427
+0448 ToUpper 0428
+0449 ToUpper 0429
+044A ToUpper 042A
+044B ToUpper 042B
+044C ToUpper 042C
+044D ToUpper 042D
+044E ToUpper 042E
+044F ToUpper 042F
+0450 ToUpper 0400
+0451 ToUpper 0401
+0452 ToUpper 0402
+0453 ToUpper 0403
+0454 ToUpper 0404
+0455 ToUpper 0405
+0456 ToUpper 0406
+0457 ToUpper 0407
+0458 ToUpper 0408
+0459 ToUpper 0409
+045A ToUpper 040A
+045B ToUpper 040B
+045C ToUpper 040C
+045D ToUpper 040D
+045E ToUpper 040E
+045F ToUpper 040F
+0460 ToLower 0461
+0461 ToUpper 0460
+0462 ToLower 0463
+0463 ToUpper 0462
+0464 ToLower 0465
+0465 ToUpper 0464
+0466 ToLower 0467
+0467 ToUpper 0466
+0468 ToLower 0469
+0469 ToUpper 0468
+046A ToLower 046B
+046B ToUpper 046A
+046C ToLower 046D
+046D ToUpper 046C
+046E ToLower 046F
+046F ToUpper 046E
+0470 ToLower 0471
+0471 ToUpper 0470
+0472 ToLower 0473
+0473 ToUpper 0472
+0474 ToLower 0475
+0475 ToUpper 0474
+0476 ToLower 0477
+0477 ToUpper 0476
+0478 ToLower 0479
+0479 ToUpper 0478
+047A ToLower 047B
+047B ToUpper 047A
+047C ToLower 047D
+047D ToUpper 047C
+047E ToLower 047F
+047F ToUpper 047E
+0480 ToLower 0481
+0481 ToUpper 0480
+048A ToLower 048B
+048B ToUpper 048A
+048C ToLower 048D
+048D ToUpper 048C
+048E ToLower 048F
+048F ToUpper 048E
+0490 ToLower 0491
+0491 ToUpper 0490
+0492 ToLower 0493
+0493 ToUpper 0492
+0494 ToLower 0495
+0495 ToUpper 0494
+0496 ToLower 0497
+0497 ToUpper 0496
+0498 ToLower 0499
+0499 ToUpper 0498
+049A ToLower 049B
+049B ToUpper 049A
+049C ToLower 049D
+049D ToUpper 049C
+049E ToLower 049F
+049F ToUpper 049E
+04A0 ToLower 04A1
+04A1 ToUpper 04A0
+04A2 ToLower 04A3
+04A3 ToUpper 04A2
+04A4 ToLower 04A5
+04A5 ToUpper 04A4
+04A6 ToLower 04A7
+04A7 ToUpper 04A6
+04A8 ToLower 04A9
+04A9 ToUpper 04A8
+04AA ToLower 04AB
+04AB ToUpper 04AA
+04AC ToLower 04AD
+04AD ToUpper 04AC
+04AE ToLower 04AF
+04AF ToUpper 04AE
+04B0 ToLower 04B1
+04B1 ToUpper 04B0
+04B2 ToLower 04B3
+04B3 ToUpper 04B2
+04B4 ToLower 04B5
+04B5 ToUpper 04B4
+04B6 ToLower 04B7
+04B7 ToUpper 04B6
+04B8 ToLower 04B9
+04B9 ToUpper 04B8
+04BA ToLower 04BB
+04BB ToUpper 04BA
+04BC ToLower 04BD
+04BD ToUpper 04BC
+04BE ToLower 04BF
+04BF ToUpper 04BE
+04C0 ToLower 04CF
+04C1 ToLower 04C2
+04C2 ToUpper 04C1
+04C3 ToLower 04C4
+04C4 ToUpper 04C3
+04C5 ToLower 04C6
+04C6 ToUpper 04C5
+04C7 ToLower 04C8
+04C8 ToUpper 04C7
+04C9 ToLower 04CA
+04CA ToUpper 04C9
+04CB ToLower 04CC
+04CC ToUpper 04CB
+04CD ToLower 04CE
+04CE ToUpper 04CD
+04CF ToUpper 04C0
+04D0 ToLower 04D1
+04D1 ToUpper 04D0
+04D2 ToLower 04D3
+04D3 ToUpper 04D2
+04D4 ToLower 04D5
+04D5 ToUpper 04D4
+04D6 ToLower 04D7
+04D7 ToUpper 04D6
+04D8 ToLower 04D9
+04D9 ToUpper 04D8
+04DA ToLower 04DB
+04DB ToUpper 04DA
+04DC ToLower 04DD
+04DD ToUpper 04DC
+04DE ToLower 04DF
+04DF ToUpper 04DE
+04E0 ToLower 04E1
+04E1 ToUpper 04E0
+04E2 ToLower 04E3
+04E3 ToUpper 04E2
+04E4 ToLower 04E5
+04E5 ToUpper 04E4
+04E6 ToLower 04E7
+04E7 ToUpper 04E6
+04E8 ToLower 04E9
+04E9 ToUpper 04E8
+04EA ToLower 04EB
+04EB ToUpper 04EA
+04EC ToLower 04ED
+04ED ToUpper 04EC
+04EE ToLower 04EF
+04EF ToUpper 04EE
+04F0 ToLower 04F1
+04F1 ToUpper 04F0
+04F2 ToLower 04F3
+04F3 ToUpper 04F2
+04F4 ToLower 04F5
+04F5 ToUpper 04F4
+04F6 ToLower 04F7
+04F7 ToUpper 04F6
+04F8 ToLower 04F9
+04F9 ToUpper 04F8
+04FA ToLower 04FB
+04FB ToUpper 04FA
+04FC ToLower 04FD
+04FD ToUpper 04FC
+04FE ToLower 04FF
+04FF ToUpper 04FE
+0500 ToLower 0501
+0501 ToUpper 0500
+0502 ToLower 0503
+0503 ToUpper 0502
+0504 ToLower 0505
+0505 ToUpper 0504
+0506 ToLower 0507
+0507 ToUpper 0506
+0508 ToLower 0509
+0509 ToUpper 0508
+050A ToLower 050B
+050B ToUpper 050A
+050C ToLower 050D
+050D ToUpper 050C
+050E ToLower 050F
+050F ToUpper 050E
+0510 ToLower 0511
+0511 ToUpper 0510
+0512 ToLower 0513
+0513 ToUpper 0512
+0514 ToLower 0515
+0515 ToUpper 0514
+0516 ToLower 0517
+0517 ToUpper 0516
+0518 ToLower 0519
+0519 ToUpper 0518
+051A ToLower 051B
+051B ToUpper 051A
+051C ToLower 051D
+051D ToUpper 051C
+051E ToLower 051F
+051F ToUpper 051E
+0520 ToLower 0521
+0521 ToUpper 0520
+0522 ToLower 0523
+0523 ToUpper 0522
+0524 ToLower 0525
+0525 ToUpper 0524
+0526 ToLower 0527
+0527 ToUpper 0526
+0528 ToLower 0529
+0529 ToUpper 0528
+052A ToLower 052B
+052B ToUpper 052A
+052C ToLower 052D
+052D ToUpper 052C
+052E ToLower 052F
+052F ToUpper 052E
+03A3..052F Graphic
+0531 ToLower 0561
+0532 ToLower 0562
+0533 ToLower 0563
+0534 ToLower 0564
+0535 ToLower 0565
+0536 ToLower 0566
+0537 ToLower 0567
+0538 ToLower 0568
+0539 ToLower 0569
+053A ToLower 056A
+053B ToLower 056B
+053C ToLower 056C
+053D ToLower 056D
+053E ToLower 056E
+053F ToLower 056F
+0540 ToLower 0570
+0541 ToLower 0571
+0542 ToLower 0572
+0543 ToLower 0573
+0544 ToLower 0574
+0545 ToLower 0575
+0546 ToLower 0576
+0547 ToLower 0577
+0548 ToLower 0578
+0549 ToLower 0579
+054A ToLower 057A
+054B ToLower 057B
+054C ToLower 057C
+054D ToLower 057D
+054E ToLower 057E
+054F ToLower 057F
+0550 ToLower 0580
+0551 ToLower 0581
+0552 ToLower 0582
+0553 ToLower 0583
+0554 ToLower 0584
+0555 ToLower 0585
+0556 ToLower 0586
+0531..0556 Graphic
+0561 ToUpper 0531
+0562 ToUpper 0532
+0563 ToUpper 0533
+0564 ToUpper 0534
+0565 ToUpper 0535
+0566 ToUpper 0536
+0567 ToUpper 0537
+0568 ToUpper 0538
+0569 ToUpper 0539
+056A ToUpper 053A
+056B ToUpper 053B
+056C ToUpper 053C
+056D ToUpper 053D
+056E ToUpper 053E
+056F ToUpper 053F
+0570 ToUpper 0540
+0571 ToUpper 0541
+0572 ToUpper 0542
+0573 ToUpper 0543
+0574 ToUpper 0544
+0575 ToUpper 0545
+0576 ToUpper 0546
+0577 ToUpper 0547
+0578 ToUpper 0548
+0579 ToUpper 0549
+057A ToUpper 054A
+057B ToUpper 054B
+057C ToUpper 054C
+057D ToUpper 054D
+057E ToUpper 054E
+057F ToUpper 054F
+0580 ToUpper 0550
+0581 ToUpper 0551
+0582 ToUpper 0552
+0583 ToUpper 0553
+0584 ToUpper 0554
+0585 ToUpper 0555
+0586 ToUpper 0556
+0558..058F Graphic
+0591..05C9 Graphic
+05D0..05EA Graphic
+05EF..05F4 Graphic
+0606..061B Graphic
+061D..06DC Graphic
+06DE..070D Graphic
+0710..074A Graphic
+074D..07B1 Graphic
+07C0..07FA Graphic
+07FD..082D Graphic
+0830..083E Graphic
+0840..085B Graphic
+085E Graphic
+0860..086A Graphic
+0870..088F Graphic
+0897..08E1 Graphic
+08E3..0983 Graphic
+0985..098C Graphic
+098F..0990 Graphic
+0993..09A8 Graphic
+09AA..09B0 Graphic
+09B2 Graphic
+09B6..09B9 Graphic
+09BC..09C4 Graphic
+09C7..09C8 Graphic
+09CB..09CE Graphic
+09D7 Graphic
+09DC..09DD Graphic
+09DF..09E3 Graphic
+09E6..09FE Graphic
+0A01..0A03 Graphic
+0A05..0A0A Graphic
+0A0F..0A10 Graphic
+0A13..0A28 Graphic
+0A2A..0A30 Graphic
+0A32..0A33 Graphic
+0A35..0A36 Graphic
+0A38..0A39 Graphic
+0A3C Graphic
+0A3E..0A42 Graphic
+0A47..0A48 Graphic
+0A4B..0A4D Graphic
+0A51 Graphic
+0A59..0A5C Graphic
+0A5E Graphic
+0A66..0A76 Graphic
+0A81..0A83 Graphic
+0A85..0A8D Graphic
+0A8F..0A91 Graphic
+0A93..0AA8 Graphic
+0AAA..0AB0 Graphic
+0AB2..0AB3 Graphic
+0AB5..0AB9 Graphic
+0ABC..0AC5 Graphic
+0AC7..0AC9 Graphic
+0ACB..0ACD Graphic
+0AD0 Graphic
+0AE0..0AE3 Graphic
+0AE6..0AF1 Graphic
+0AF9..0AFF Graphic
+0B01..0B03 Graphic
+0B05..0B0C Graphic
+0B0F..0B10 Graphic
+0B13..0B28 Graphic
+0B2A..0B30 Graphic
+0B32..0B33 Graphic
+0B35..0B39 Graphic
+0B3C..0B44 Graphic
+0B47..0B48 Graphic
+0B4B..0B4D Graphic
+0B53..0B57 Graphic
+0B5C..0B5D Graphic
+0B5F..0B63 Graphic
+0B66..0B77 Graphic
+0B82..0B83 Graphic
+0B85..0B8A Graphic
+0B8E..0B90 Graphic
+0B92..0B95 Graphic
+0B99..0B9A Graphic
+0B9C Graphic
+0B9E..0B9F Graphic
+0BA3..0BA4 Graphic
+0BA8..0BAA Graphic
+0BAE..0BB9 Graphic
+0BBE..0BC2 Graphic
+0BC6..0BC8 Graphic
+0BCA..0BCD Graphic
+0BD0 Graphic
+0BD7 Graphic
+0BE6..0BFA Graphic
+0C00..0C0C Graphic
+0C0E..0C10 Graphic
+0C12..0C28 Graphic
+0C2A..0C39 Graphic
+0C3C..0C44 Graphic
+0C46..0C48 Graphic
+0C4A..0C4D Graphic
+0C55..0C56 Graphic
+0C58..0C5A Graphic
+0C5C..0C5D Graphic
+0C60..0C63 Graphic
+0C66..0C6F Graphic
+0C77..0C8C Graphic
+0C8E..0C90 Graphic
+0C92..0CA8 Graphic
+0CAA..0CB3 Graphic
+0CB5..0CB9 Graphic
+0CBC..0CC4 Graphic
+0CC6..0CC8 Graphic
+0CCA..0CCD Graphic
+0CD5..0CD6 Graphic
+0CDC..0CDE Graphic
+0CE0..0CE3 Graphic
+0CE6..0CEF Graphic
+0CF1..0CF3 Graphic
+0D00..0D0C Graphic
+0D0E..0D10 Graphic
+0D12..0D44 Graphic
+0D46..0D48 Graphic
+0D4A..0D4F Graphic
+0D54..0D63 Graphic
+0D66..0D7F Graphic
+0D81..0D83 Graphic
+0D85..0D96 Graphic
+0D9A..0DB1 Graphic
+0DB3..0DBB Graphic
+0DBD Graphic
+0DC0..0DC6 Graphic
+0DCA Graphic
+0DCF..0DD4 Graphic
+0DD6 Graphic
+0DD8..0DDF Graphic
+0DE6..0DEF Graphic
+0DF2..0DF4 Graphic
+0E01..0E3A Graphic
+0E3F..0E5B Graphic
+0E81 Graphic
+0E84 Graphic
+0E86..0E8A Graphic
+0E8C..0EA3 Graphic
+0EA5 Graphic
+0EA7..0EBD Graphic
+0EC0..0EC4 Graphic
+0EC6 Graphic
+0EC8..0ECE Graphic
+0ED0..0ED9 Graphic
+0EDC..0EDF Graphic
+0F00..0F47 Graphic
+0F49..0F6C Graphic
+0F71..0F97 Graphic
+0F99..0FBC Graphic
+0FBE..0FCC Graphic
+0FCE..0FDA Graphic
+10A0 ToLower 2D00
+10A1 ToLower 2D01
+10A2 ToLower 2D02
+10A3 ToLower 2D03
+10A4 ToLower 2D04
+10A5 ToLower 2D05
+10A6 ToLower 2D06
+10A7 ToLower 2D07
+10A8 ToLower 2D08
+10A9 ToLower 2D09
+10AA ToLower 2D0A
+10AB ToLower 2D0B
+10AC ToLower 2D0C
+10AD ToLower 2D0D
+10AE ToLower 2D0E
+10AF ToLower 2D0F
+10B0 ToLower 2D10
+10B1 ToLower 2D11
+10B2 ToLower 2D12
+10B3 ToLower 2D13
+10B4 ToLower 2D14
+10B5 ToLower 2D15
+10B6 ToLower 2D16
+10B7 ToLower 2D17
+10B8 ToLower 2D18
+10B9 ToLower 2D19
+10BA ToLower 2D1A
+10BB ToLower 2D1B
+10BC ToLower 2D1C
+10BD ToLower 2D1D
+10BE ToLower 2D1E
+10BF ToLower 2D1F
+10C0 ToLower 2D20
+10C1 ToLower 2D21
+10C2 ToLower 2D22
+10C3 ToLower 2D23
+10C4 ToLower 2D24
+10C5 ToLower 2D25
+1000..10C5 Graphic
+10C7 ToLower 2D27
+10C7 Graphic
+10CD ToLower 2D2D
+10CD Graphic
+10D0 ToUpper 1C90
+10D1 ToUpper 1C91
+10D2 ToUpper 1C92
+10D3 ToUpper 1C93
+10D4 ToUpper 1C94
+10D5 ToUpper 1C95
+10D6 ToUpper 1C96
+10D7 ToUpper 1C97
+10D8 ToUpper 1C98
+10D9 ToUpper 1C99
+10DA ToUpper 1C9A
+10DB ToUpper 1C9B
+10DC ToUpper 1C9C
+10DD ToUpper 1C9D
+10DE ToUpper 1C9E
+10DF ToUpper 1C9F
+10E0 ToUpper 1CA0
+10E1 ToUpper 1CA1
+10E2 ToUpper 1CA2
+10E3 ToUpper 1CA3
+10E4 ToUpper 1CA4
+10E5 ToUpper 1CA5
+10E6 ToUpper 1CA6
+10E7 ToUpper 1CA7
+10E8 ToUpper 1CA8
+10E9 ToUpper 1CA9
+10EA ToUpper 1CAA
+10EB ToUpper 1CAB
+10EC ToUpper 1CAC
+10ED ToUpper 1CAD
+10EE ToUpper 1CAE
+10EF ToUpper 1CAF
+10F0 ToUpper 1CB0
+10F1 ToUpper 1CB1
+10F2 ToUpper 1CB2
+10F3 ToUpper 1CB3
+10F4 ToUpper 1CB4
+10F5 ToUpper 1CB5
+10F6 ToUpper 1CB6
+10F7 ToUpper 1CB7
+10F8 ToUpper 1CB8
+10F9 ToUpper 1CB9
+10FA ToUpper 1CBA
+10FD ToUpper 1CBD
+10FE ToUpper 1CBE
+10FF ToUpper 1CBF
+10D0..1248 Graphic
+124A..124D Graphic
+1250..1256 Graphic
+1258 Graphic
+125A..125D Graphic
+1260..1288 Graphic
+128A..128D Graphic
+1290..12B0 Graphic
+12B2..12B5 Graphic
+12B8..12BE Graphic
+12C0 Graphic
+12C2..12C5 Graphic
+12C8..12D6 Graphic
+12D8..1310 Graphic
+1312..1315 Graphic
+1318..135A Graphic
+135D..137C Graphic
+1380..1399 Graphic
+13A0 ToLower AB70
+13A1 ToLower AB71
+13A2 ToLower AB72
+13A3 ToLower AB73
+13A4 ToLower AB74
+13A5 ToLower AB75
+13A6 ToLower AB76
+13A7 ToLower AB77
+13A8 ToLower AB78
+13A9 ToLower AB79
+13AA ToLower AB7A
+13AB ToLower AB7B
+13AC ToLower AB7C
+13AD ToLower AB7D
+13AE ToLower AB7E
+13AF ToLower AB7F
+13B0 ToLower AB80
+13B1 ToLower AB81
+13B2 ToLower AB82
+13B3 ToLower AB83
+13B4 ToLower AB84
+13B5 ToLower AB85
+13B6 ToLower AB86
+13B7 ToLower AB87
+13B8 ToLower AB88
+13B9 ToLower AB89
+13BA ToLower AB8A
+13BB ToLower AB8B
+13BC ToLower AB8C
+13BD ToLower AB8D
+13BE ToLower AB8E
+13BF ToLower AB8F
+13C0 ToLower AB90
+13C1 ToLower AB91
+13C2 ToLower AB92
+13C3 ToLower AB93
+13C4 ToLower AB94
+13C5 ToLower AB95
+13C6 ToLower AB96
+13C7 ToLower AB97
+13C8 ToLower AB98
+13C9 ToLower AB99
+13CA ToLower AB9A
+13CB ToLower AB9B
+13CC ToLower AB9C
+13CD ToLower AB9D
+13CE ToLower AB9E
+13CF ToLower AB9F
+13D0 ToLower ABA0
+13D1 ToLower ABA1
+13D2 ToLower ABA2
+13D3 ToLower ABA3
+13D4 ToLower ABA4
+13D5 ToLower ABA5
+13D6 ToLower ABA6
+13D7 ToLower ABA7
+13D8 ToLower ABA8
+13D9 ToLower ABA9
+13DA ToLower ABAA
+13DB ToLower ABAB
+13DC ToLower ABAC
+13DD ToLower ABAD
+13DE ToLower ABAE
+13DF ToLower ABAF
+13E0 ToLower ABB0
+13E1 ToLower ABB1
+13E2 ToLower ABB2
+13E3 ToLower ABB3
+13E4 ToLower ABB4
+13E5 ToLower ABB5
+13E6 ToLower ABB6
+13E7 ToLower ABB7
+13E8 ToLower ABB8
+13E9 ToLower ABB9
+13EA ToLower ABBA
+13EB ToLower ABBB
+13EC ToLower ABBC
+13ED ToLower ABBD
+13EE ToLower ABBE
+13EF ToLower ABBF
+13F0 ToLower 13F8
+13F1 ToLower 13F9
+13F2 ToLower 13FA
+13F3 ToLower 13FB
+13F4 ToLower 13FC
+13F5 ToLower 13FD
+13A0..13F5 Graphic
+13F8 ToUpper 13F0
+13F9 ToUpper 13F1
+13FA ToUpper 13F2
+13FB ToUpper 13F3
+13FC ToUpper 13F4
+13FD ToUpper 13F5
+13F8..13FD Graphic
+1400..167F Graphic
+1680 Zs
+1681..169C Graphic
+16A0..16F8 Graphic
+1700..1715 Graphic
+171F..1736 Graphic
+1740..1753 Graphic
+1760..176C Graphic
+176E..1770 Graphic
+1772..1773 Graphic
+1780..17DD Graphic
+17E0..17E9 Graphic
+17F0..17F9 Graphic
+1800..180D Graphic
+180F..1819 Graphic
+1820..1878 Graphic
+1880..18AA Graphic
+18B0..18F5 Graphic
+1900..191E Graphic
+1920..192B Graphic
+1930..193B Graphic
+1940 Graphic
+1944..196D Graphic
+1970..1974 Graphic
+1980..19AB Graphic
+19B0..19C9 Graphic
+19D0..19DA Graphic
+19DE..1A1B Graphic
+1A1E..1A5E Graphic
+1A60..1A7C Graphic
+1A7F..1A89 Graphic
+1A90..1A99 Graphic
+1AA0..1AAD Graphic
+1AB0..1AF0 Graphic
+1B00..1B4C Graphic
+1B4E..1BF3 Graphic
+1BFC..1C37 Graphic
+1C3B..1C49 Graphic
+1C80 ToUpper 0412
+1C81 ToUpper 0414
+1C82 ToUpper 041E
+1C83 ToUpper 0421
+1C84 ToUpper 0422
+1C85 ToUpper 0422
+1C86 ToUpper 042A
+1C87 ToUpper 0462
+1C88 ToUpper A64A
+1C89 ToLower 1C8A
+1C8A ToUpper 1C89
+1C4D..1C8A Graphic
+1C90 ToLower 10D0
+1C91 ToLower 10D1
+1C92 ToLower 10D2
+1C93 ToLower 10D3
+1C94 ToLower 10D4
+1C95 ToLower 10D5
+1C96 ToLower 10D6
+1C97 ToLower 10D7
+1C98 ToLower 10D8
+1C99 ToLower 10D9
+1C9A ToLower 10DA
+1C9B ToLower 10DB
+1C9C ToLower 10DC
+1C9D ToLower 10DD
+1C9E ToLower 10DE
+1C9F ToLower 10DF
+1CA0 ToLower 10E0
+1CA1 ToLower 10E1
+1CA2 ToLower 10E2
+1CA3 ToLower 10E3
+1CA4 ToLower 10E4
+1CA5 ToLower 10E5
+1CA6 ToLower 10E6
+1CA7 ToLower 10E7
+1CA8 ToLower 10E8
+1CA9 ToLower 10E9
+1CAA ToLower 10EA
+1CAB ToLower 10EB
+1CAC ToLower 10EC
+1CAD ToLower 10ED
+1CAE ToLower 10EE
+1CAF ToLower 10EF
+1CB0 ToLower 10F0
+1CB1 ToLower 10F1
+1CB2 ToLower 10F2
+1CB3 ToLower 10F3
+1CB4 ToLower 10F4
+1CB5 ToLower 10F5
+1CB6 ToLower 10F6
+1CB7 ToLower 10F7
+1CB8 ToLower 10F8
+1CB9 ToLower 10F9
+1CBA ToLower 10FA
+1C90..1CBA Graphic
+1CBD ToLower 10FD
+1CBE ToLower 10FE
+1CBF ToLower 10FF
+1CBD..1CC7 Graphic
+1CD0..1CFA Graphic
+1D79 ToUpper A77D
+1D7D ToUpper 2C63
+1D8E ToUpper A7C6
+1E00 ToLower 1E01
+1E01 ToUpper 1E00
+1E02 ToLower 1E03
+1E03 ToUpper 1E02
+1E04 ToLower 1E05
+1E05 ToUpper 1E04
+1E06 ToLower 1E07
+1E07 ToUpper 1E06
+1E08 ToLower 1E09
+1E09 ToUpper 1E08
+1E0A ToLower 1E0B
+1E0B ToUpper 1E0A
+1E0C ToLower 1E0D
+1E0D ToUpper 1E0C
+1E0E ToLower 1E0F
+1E0F ToUpper 1E0E
+1E10 ToLower 1E11
+1E11 ToUpper 1E10
+1E12 ToLower 1E13
+1E13 ToUpper 1E12
+1E14 ToLower 1E15
+1E15 ToUpper 1E14
+1E16 ToLower 1E17
+1E17 ToUpper 1E16
+1E18 ToLower 1E19
+1E19 ToUpper 1E18
+1E1A ToLower 1E1B
+1E1B ToUpper 1E1A
+1E1C ToLower 1E1D
+1E1D ToUpper 1E1C
+1E1E ToLower 1E1F
+1E1F ToUpper 1E1E
+1E20 ToLower 1E21
+1E21 ToUpper 1E20
+1E22 ToLower 1E23
+1E23 ToUpper 1E22
+1E24 ToLower 1E25
+1E25 ToUpper 1E24
+1E26 ToLower 1E27
+1E27 ToUpper 1E26
+1E28 ToLower 1E29
+1E29 ToUpper 1E28
+1E2A ToLower 1E2B
+1E2B ToUpper 1E2A
+1E2C ToLower 1E2D
+1E2D ToUpper 1E2C
+1E2E ToLower 1E2F
+1E2F ToUpper 1E2E
+1E30 ToLower 1E31
+1E31 ToUpper 1E30
+1E32 ToLower 1E33
+1E33 ToUpper 1E32
+1E34 ToLower 1E35
+1E35 ToUpper 1E34
+1E36 ToLower 1E37
+1E37 ToUpper 1E36
+1E38 ToLower 1E39
+1E39 ToUpper 1E38
+1E3A ToLower 1E3B
+1E3B ToUpper 1E3A
+1E3C ToLower 1E3D
+1E3D ToUpper 1E3C
+1E3E ToLower 1E3F
+1E3F ToUpper 1E3E
+1E40 ToLower 1E41
+1E41 ToUpper 1E40
+1E42 ToLower 1E43
+1E43 ToUpper 1E42
+1E44 ToLower 1E45
+1E45 ToUpper 1E44
+1E46 ToLower 1E47
+1E47 ToUpper 1E46
+1E48 ToLower 1E49
+1E49 ToUpper 1E48
+1E4A ToLower 1E4B
+1E4B ToUpper 1E4A
+1E4C ToLower 1E4D
+1E4D ToUpper 1E4C
+1E4E ToLower 1E4F
+1E4F ToUpper 1E4E
+1E50 ToLower 1E51
+1E51 ToUpper 1E50
+1E52 ToLower 1E53
+1E53 ToUpper 1E52
+1E54 ToLower 1E55
+1E55 ToUpper 1E54
+1E56 ToLower 1E57
+1E57 ToUpper 1E56
+1E58 ToLower 1E59
+1E59 ToUpper 1E58
+1E5A ToLower 1E5B
+1E5B ToUpper 1E5A
+1E5C ToLower 1E5D
+1E5D ToUpper 1E5C
+1E5E ToLower 1E5F
+1E5F ToUpper 1E5E
+1E60 ToLower 1E61
+1E61 ToUpper 1E60
+1E62 ToLower 1E63
+1E63 ToUpper 1E62
+1E64 ToLower 1E65
+1E65 ToUpper 1E64
+1E66 ToLower 1E67
+1E67 ToUpper 1E66
+1E68 ToLower 1E69
+1E69 ToUpper 1E68
+1E6A ToLower 1E6B
+1E6B ToUpper 1E6A
+1E6C ToLower 1E6D
+1E6D ToUpper 1E6C
+1E6E ToLower 1E6F
+1E6F ToUpper 1E6E
+1E70 ToLower 1E71
+1E71 ToUpper 1E70
+1E72 ToLower 1E73
+1E73 ToUpper 1E72
+1E74 ToLower 1E75
+1E75 ToUpper 1E74
+1E76 ToLower 1E77
+1E77 ToUpper 1E76
+1E78 ToLower 1E79
+1E79 ToUpper 1E78
+1E7A ToLower 1E7B
+1E7B ToUpper 1E7A
+1E7C ToLower 1E7D
+1E7D ToUpper 1E7C
+1E7E ToLower 1E7F
+1E7F ToUpper 1E7E
+1E80 ToLower 1E81
+1E81 ToUpper 1E80
+1E82 ToLower 1E83
+1E83 ToUpper 1E82
+1E84 ToLower 1E85
+1E85 ToUpper 1E84
+1E86 ToLower 1E87
+1E87 ToUpper 1E86
+1E88 ToLower 1E89
+1E89 ToUpper 1E88
+1E8A ToLower 1E8B
+1E8B ToUpper 1E8A
+1E8C ToLower 1E8D
+1E8D ToUpper 1E8C
+1E8E ToLower 1E8F
+1E8F ToUpper 1E8E
+1E90 ToLower 1E91
+1E91 ToUpper 1E90
+1E92 ToLower 1E93
+1E93 ToUpper 1E92
+1E94 ToLower 1E95
+1E95 ToUpper 1E94
+1E9B ToUpper 1E60
+1E9E ToLower 00DF
+1EA0 ToLower 1EA1
+1EA1 ToUpper 1EA0
+1EA2 ToLower 1EA3
+1EA3 ToUpper 1EA2
+1EA4 ToLower 1EA5
+1EA5 ToUpper 1EA4
+1EA6 ToLower 1EA7
+1EA7 ToUpper 1EA6
+1EA8 ToLower 1EA9
+1EA9 ToUpper 1EA8
+1EAA ToLower 1EAB
+1EAB ToUpper 1EAA
+1EAC ToLower 1EAD
+1EAD ToUpper 1EAC
+1EAE ToLower 1EAF
+1EAF ToUpper 1EAE
+1EB0 ToLower 1EB1
+1EB1 ToUpper 1EB0
+1EB2 ToLower 1EB3
+1EB3 ToUpper 1EB2
+1EB4 ToLower 1EB5
+1EB5 ToUpper 1EB4
+1EB6 ToLower 1EB7
+1EB7 ToUpper 1EB6
+1EB8 ToLower 1EB9
+1EB9 ToUpper 1EB8
+1EBA ToLower 1EBB
+1EBB ToUpper 1EBA
+1EBC ToLower 1EBD
+1EBD ToUpper 1EBC
+1EBE ToLower 1EBF
+1EBF ToUpper 1EBE
+1EC0 ToLower 1EC1
+1EC1 ToUpper 1EC0
+1EC2 ToLower 1EC3
+1EC3 ToUpper 1EC2
+1EC4 ToLower 1EC5
+1EC5 ToUpper 1EC4
+1EC6 ToLower 1EC7
+1EC7 ToUpper 1EC6
+1EC8 ToLower 1EC9
+1EC9 ToUpper 1EC8
+1ECA ToLower 1ECB
+1ECB ToUpper 1ECA
+1ECC ToLower 1ECD
+1ECD ToUpper 1ECC
+1ECE ToLower 1ECF
+1ECF ToUpper 1ECE
+1ED0 ToLower 1ED1
+1ED1 ToUpper 1ED0
+1ED2 ToLower 1ED3
+1ED3 ToUpper 1ED2
+1ED4 ToLower 1ED5
+1ED5 ToUpper 1ED4
+1ED6 ToLower 1ED7
+1ED7 ToUpper 1ED6
+1ED8 ToLower 1ED9
+1ED9 ToUpper 1ED8
+1EDA ToLower 1EDB
+1EDB ToUpper 1EDA
+1EDC ToLower 1EDD
+1EDD ToUpper 1EDC
+1EDE ToLower 1EDF
+1EDF ToUpper 1EDE
+1EE0 ToLower 1EE1
+1EE1 ToUpper 1EE0
+1EE2 ToLower 1EE3
+1EE3 ToUpper 1EE2
+1EE4 ToLower 1EE5
+1EE5 ToUpper 1EE4
+1EE6 ToLower 1EE7
+1EE7 ToUpper 1EE6
+1EE8 ToLower 1EE9
+1EE9 ToUpper 1EE8
+1EEA ToLower 1EEB
+1EEB ToUpper 1EEA
+1EEC ToLower 1EED
+1EED ToUpper 1EEC
+1EEE ToLower 1EEF
+1EEF ToUpper 1EEE
+1EF0 ToLower 1EF1
+1EF1 ToUpper 1EF0
+1EF2 ToLower 1EF3
+1EF3 ToUpper 1EF2
+1EF4 ToLower 1EF5
+1EF5 ToUpper 1EF4
+1EF6 ToLower 1EF7
+1EF7 ToUpper 1EF6
+1EF8 ToLower 1EF9
+1EF9 ToUpper 1EF8
+1EFA ToLower 1EFB
+1EFB ToUpper 1EFA
+1EFC ToLower 1EFD
+1EFD ToUpper 1EFC
+1EFE ToLower 1EFF
+1EFF ToUpper 1EFE
+1F00 ToUpper 1F08
+1F01 ToUpper 1F09
+1F02 ToUpper 1F0A
+1F03 ToUpper 1F0B
+1F04 ToUpper 1F0C
+1F05 ToUpper 1F0D
+1F06 ToUpper 1F0E
+1F07 ToUpper 1F0F
+1F08 ToLower 1F00
+1F09 ToLower 1F01
+1F0A ToLower 1F02
+1F0B ToLower 1F03
+1F0C ToLower 1F04
+1F0D ToLower 1F05
+1F0E ToLower 1F06
+1F0F ToLower 1F07
+1F10 ToUpper 1F18
+1F11 ToUpper 1F19
+1F12 ToUpper 1F1A
+1F13 ToUpper 1F1B
+1F14 ToUpper 1F1C
+1F15 ToUpper 1F1D
+1D00..1F15 Graphic
+1F18 ToLower 1F10
+1F19 ToLower 1F11
+1F1A ToLower 1F12
+1F1B ToLower 1F13
+1F1C ToLower 1F14
+1F1D ToLower 1F15
+1F18..1F1D Graphic
+1F20 ToUpper 1F28
+1F21 ToUpper 1F29
+1F22 ToUpper 1F2A
+1F23 ToUpper 1F2B
+1F24 ToUpper 1F2C
+1F25 ToUpper 1F2D
+1F26 ToUpper 1F2E
+1F27 ToUpper 1F2F
+1F28 ToLower 1F20
+1F29 ToLower 1F21
+1F2A ToLower 1F22
+1F2B ToLower 1F23
+1F2C ToLower 1F24
+1F2D ToLower 1F25
+1F2E ToLower 1F26
+1F2F ToLower 1F27
+1F30 ToUpper 1F38
+1F31 ToUpper 1F39
+1F32 ToUpper 1F3A
+1F33 ToUpper 1F3B
+1F34 ToUpper 1F3C
+1F35 ToUpper 1F3D
+1F36 ToUpper 1F3E
+1F37 ToUpper 1F3F
+1F38 ToLower 1F30
+1F39 ToLower 1F31
+1F3A ToLower 1F32
+1F3B ToLower 1F33
+1F3C ToLower 1F34
+1F3D ToLower 1F35
+1F3E ToLower 1F36
+1F3F ToLower 1F37
+1F40 ToUpper 1F48
+1F41 ToUpper 1F49
+1F42 ToUpper 1F4A
+1F43 ToUpper 1F4B
+1F44 ToUpper 1F4C
+1F45 ToUpper 1F4D
+1F20..1F45 Graphic
+1F48 ToLower 1F40
+1F49 ToLower 1F41
+1F4A ToLower 1F42
+1F4B ToLower 1F43
+1F4C ToLower 1F44
+1F4D ToLower 1F45
+1F48..1F4D Graphic
+1F51 ToUpper 1F59
+1F53 ToUpper 1F5B
+1F55 ToUpper 1F5D
+1F57 ToUpper 1F5F
+1F50..1F57 Graphic
+1F59 ToLower 1F51
+1F59 Graphic
+1F5B ToLower 1F53
+1F5B Graphic
+1F5D ToLower 1F55
+1F5D Graphic
+1F5F ToLower 1F57
+1F60 ToUpper 1F68
+1F61 ToUpper 1F69
+1F62 ToUpper 1F6A
+1F63 ToUpper 1F6B
+1F64 ToUpper 1F6C
+1F65 ToUpper 1F6D
+1F66 ToUpper 1F6E
+1F67 ToUpper 1F6F
+1F68 ToLower 1F60
+1F69 ToLower 1F61
+1F6A ToLower 1F62
+1F6B ToLower 1F63
+1F6C ToLower 1F64
+1F6D ToLower 1F65
+1F6E ToLower 1F66
+1F6F ToLower 1F67
+1F70 ToUpper 1FBA
+1F71 ToUpper 1FBB
+1F72 ToUpper 1FC8
+1F73 ToUpper 1FC9
+1F74 ToUpper 1FCA
+1F75 ToUpper 1FCB
+1F76 ToUpper 1FDA
+1F77 ToUpper 1FDB
+1F78 ToUpper 1FF8
+1F79 ToUpper 1FF9
+1F7A ToUpper 1FEA
+1F7B ToUpper 1FEB
+1F7C ToUpper 1FFA
+1F7D ToUpper 1FFB
+1F5F..1F7D Graphic
+1F80 ToUpper 1F88
+1F81 ToUpper 1F89
+1F82 ToUpper 1F8A
+1F83 ToUpper 1F8B
+1F84 ToUpper 1F8C
+1F85 ToUpper 1F8D
+1F86 ToUpper 1F8E
+1F87 ToUpper 1F8F
+1F88 ToLower 1F80
+1F89 ToLower 1F81
+1F8A ToLower 1F82
+1F8B ToLower 1F83
+1F8C ToLower 1F84
+1F8D ToLower 1F85
+1F8E ToLower 1F86
+1F8F ToLower 1F87
+1F90 ToUpper 1F98
+1F91 ToUpper 1F99
+1F92 ToUpper 1F9A
+1F93 ToUpper 1F9B
+1F94 ToUpper 1F9C
+1F95 ToUpper 1F9D
+1F96 ToUpper 1F9E
+1F97 ToUpper 1F9F
+1F98 ToLower 1F90
+1F99 ToLower 1F91
+1F9A ToLower 1F92
+1F9B ToLower 1F93
+1F9C ToLower 1F94
+1F9D ToLower 1F95
+1F9E ToLower 1F96
+1F9F ToLower 1F97
+1FA0 ToUpper 1FA8
+1FA1 ToUpper 1FA9
+1FA2 ToUpper 1FAA
+1FA3 ToUpper 1FAB
+1FA4 ToUpper 1FAC
+1FA5 ToUpper 1FAD
+1FA6 ToUpper 1FAE
+1FA7 ToUpper 1FAF
+1FA8 ToLower 1FA0
+1FA9 ToLower 1FA1
+1FAA ToLower 1FA2
+1FAB ToLower 1FA3
+1FAC ToLower 1FA4
+1FAD ToLower 1FA5
+1FAE ToLower 1FA6
+1FAF ToLower 1FA7
+1FB0 ToUpper 1FB8
+1FB1 ToUpper 1FB9
+1FB3 ToUpper 1FBC
+1F80..1FB4 Graphic
+1FB8 ToLower 1FB0
+1FB9 ToLower 1FB1
+1FBA ToLower 1F70
+1FBB ToLower 1F71
+1FBC ToLower 1FB3
+1FBE ToUpper 0399
+1FC3 ToUpper 1FCC
+1FB6..1FC4 Graphic
+1FC8 ToLower 1F72
+1FC9 ToLower 1F73
+1FCA ToLower 1F74
+1FCB ToLower 1F75
+1FCC ToLower 1FC3
+1FD0 ToUpper 1FD8
+1FD1 ToUpper 1FD9
+1FC6..1FD3 Graphic
+1FD8 ToLower 1FD0
+1FD9 ToLower 1FD1
+1FDA ToLower 1F76
+1FDB ToLower 1F77
+1FD6..1FDB Graphic
+1FE0 ToUpper 1FE8
+1FE1 ToUpper 1FE9
+1FE5 ToUpper 1FEC
+1FE8 ToLower 1FE0
+1FE9 ToLower 1FE1
+1FEA ToLower 1F7A
+1FEB ToLower 1F7B
+1FEC ToLower 1FE5
+1FDD..1FEF Graphic
+1FF3 ToUpper 1FFC
+1FF2..1FF4 Graphic
+1FF8 ToLower 1F78
+1FF9 ToLower 1F79
+1FFA ToLower 1F7C
+1FFB ToLower 1F7D
+1FFC ToLower 1FF3
+1FF6..1FFE Graphic
+2000..200A Zs
+2010..2027 Graphic
+2028 Zl
+2029 Zp
+202F Zs
+2030..205E Graphic
+205F Zs
+2070..2071 Graphic
+2074..20C4 Graphic
+20D0..20F0 Graphic
+2126 ToLower 03C9
+212A ToLower 006B
+212B ToLower 00E5
+2132 ToLower 214E
+214E ToUpper 2132
+2160 ToLower 2170
+2161 ToLower 2171
+2162 ToLower 2172
+2163 ToLower 2173
+2164 ToLower 2174
+2165 ToLower 2175
+2166 ToLower 2176
+2167 ToLower 2177
+2168 ToLower 2178
+2169 ToLower 2179
+216A ToLower 217A
+216B ToLower 217B
+216C ToLower 217C
+216D ToLower 217D
+216E ToLower 217E
+216F ToLower 217F
+2170 ToUpper 2160
+2171 ToUpper 2161
+2172 ToUpper 2162
+2173 ToUpper 2163
+2174 ToUpper 2164
+2175 ToUpper 2165
+2176 ToUpper 2166
+2177 ToUpper 2167
+2178 ToUpper 2168
+2179 ToUpper 2169
+217A ToUpper 216A
+217B ToUpper 216B
+217C ToUpper 216C
+217D ToUpper 216D
+217E ToUpper 216E
+217F ToUpper 216F
+2183 ToLower 2184
+2184 ToUpper 2183
+2100..218B Graphic
+2190..2429 Graphic
+2440..244A Graphic
+24B6 ToLower 24D0
+24B7 ToLower 24D1
+24B8 ToLower 24D2
+24B9 ToLower 24D3
+24BA ToLower 24D4
+24BB ToLower 24D5
+24BC ToLower 24D6
+24BD ToLower 24D7
+24BE ToLower 24D8
+24BF ToLower 24D9
+24C0 ToLower 24DA
+24C1 ToLower 24DB
+24C2 ToLower 24DC
+24C3 ToLower 24DD
+24C4 ToLower 24DE
+24C5 ToLower 24DF
+24C6 ToLower 24E0
+24C7 ToLower 24E1
+24C8 ToLower 24E2
+24C9 ToLower 24E3
+24CA ToLower 24E4
+24CB ToLower 24E5
+24CC ToLower 24E6
+24CD ToLower 24E7
+24CE ToLower 24E8
+24CF ToLower 24E9
+24D0 ToUpper 24B6
+24D1 ToUpper 24B7
+24D2 ToUpper 24B8
+24D3 ToUpper 24B9
+24D4 ToUpper 24BA
+24D5 ToUpper 24BB
+24D6 ToUpper 24BC
+24D7 ToUpper 24BD
+24D8 ToUpper 24BE
+24D9 ToUpper 24BF
+24DA ToUpper 24C0
+24DB ToUpper 24C1
+24DC ToUpper 24C2
+24DD ToUpper 24C3
+24DE ToUpper 24C4
+24DF ToUpper 24C5
+24E0 ToUpper 24C6
+24E1 ToUpper 24C7
+24E2 ToUpper 24C8
+24E3 ToUpper 24C9
+24E4 ToUpper 24CA
+24E5 ToUpper 24CB
+24E6 ToUpper 24CC
+24E7 ToUpper 24CD
+24E8 ToUpper 24CE
+24E9 ToUpper 24CF
+2460..2B73 Graphic
+2C00 ToLower 2C30
+2C01 ToLower 2C31
+2C02 ToLower 2C32
+2C03 ToLower 2C33
+2C04 ToLower 2C34
+2C05 ToLower 2C35
+2C06 ToLower 2C36
+2C07 ToLower 2C37
+2C08 ToLower 2C38
+2C09 ToLower 2C39
+2C0A ToLower 2C3A
+2C0B ToLower 2C3B
+2C0C ToLower 2C3C
+2C0D ToLower 2C3D
+2C0E ToLower 2C3E
+2C0F ToLower 2C3F
+2C10 ToLower 2C40
+2C11 ToLower 2C41
+2C12 ToLower 2C42
+2C13 ToLower 2C43
+2C14 ToLower 2C44
+2C15 ToLower 2C45
+2C16 ToLower 2C46
+2C17 ToLower 2C47
+2C18 ToLower 2C48
+2C19 ToLower 2C49
+2C1A ToLower 2C4A
+2C1B ToLower 2C4B
+2C1C ToLower 2C4C
+2C1D ToLower 2C4D
+2C1E ToLower 2C4E
+2C1F ToLower 2C4F
+2C20 ToLower 2C50
+2C21 ToLower 2C51
+2C22 ToLower 2C52
+2C23 ToLower 2C53
+2C24 ToLower 2C54
+2C25 ToLower 2C55
+2C26 ToLower 2C56
+2C27 ToLower 2C57
+2C28 ToLower 2C58
+2C29 ToLower 2C59
+2C2A ToLower 2C5A
+2C2B ToLower 2C5B
+2C2C ToLower 2C5C
+2C2D ToLower 2C5D
+2C2E ToLower 2C5E
+2C2F ToLower 2C5F
+2C30 ToUpper 2C00
+2C31 ToUpper 2C01
+2C32 ToUpper 2C02
+2C33 ToUpper 2C03
+2C34 ToUpper 2C04
+2C35 ToUpper 2C05
+2C36 ToUpper 2C06
+2C37 ToUpper 2C07
+2C38 ToUpper 2C08
+2C39 ToUpper 2C09
+2C3A ToUpper 2C0A
+2C3B ToUpper 2C0B
+2C3C ToUpper 2C0C
+2C3D ToUpper 2C0D
+2C3E ToUpper 2C0E
+2C3F ToUpper 2C0F
+2C40 ToUpper 2C10
+2C41 ToUpper 2C11
+2C42 ToUpper 2C12
+2C43 ToUpper 2C13
+2C44 ToUpper 2C14
+2C45 ToUpper 2C15
+2C46 ToUpper 2C16
+2C47 ToUpper 2C17
+2C48 ToUpper 2C18
+2C49 ToUpper 2C19
+2C4A ToUpper 2C1A
+2C4B ToUpper 2C1B
+2C4C ToUpper 2C1C
+2C4D ToUpper 2C1D
+2C4E ToUpper 2C1E
+2C4F ToUpper 2C1F
+2C50 ToUpper 2C20
+2C51 ToUpper 2C21
+2C52 ToUpper 2C22
+2C53 ToUpper 2C23
+2C54 ToUpper 2C24
+2C55 ToUpper 2C25
+2C56 ToUpper 2C26
+2C57 ToUpper 2C27
+2C58 ToUpper 2C28
+2C59 ToUpper 2C29
+2C5A ToUpper 2C2A
+2C5B ToUpper 2C2B
+2C5C ToUpper 2C2C
+2C5D ToUpper 2C2D
+2C5E ToUpper 2C2E
+2C5F ToUpper 2C2F
+2C60 ToLower 2C61
+2C61 ToUpper 2C60
+2C62 ToLower 026B
+2C63 ToLower 1D7D
+2C64 ToLower 027D
+2C65 ToUpper 023A
+2C66 ToUpper 023E
+2C67 ToLower 2C68
+2C68 ToUpper 2C67
+2C69 ToLower 2C6A
+2C6A ToUpper 2C69
+2C6B ToLower 2C6C
+2C6C ToUpper 2C6B
+2C6D ToLower 0251
+2C6E ToLower 0271
+2C6F ToLower 0250
+2C70 ToLower 0252
+2C72 ToLower 2C73
+2C73 ToUpper 2C72
+2C75 ToLower 2C76
+2C76 ToUpper 2C75
+2C7E ToLower 023F
+2C7F ToLower 0240
+2C80 ToLower 2C81
+2C81 ToUpper 2C80
+2C82 ToLower 2C83
+2C83 ToUpper 2C82
+2C84 ToLower 2C85
+2C85 ToUpper 2C84
+2C86 ToLower 2C87
+2C87 ToUpper 2C86
+2C88 ToLower 2C89
+2C89 ToUpper 2C88
+2C8A ToLower 2C8B
+2C8B ToUpper 2C8A
+2C8C ToLower 2C8D
+2C8D ToUpper 2C8C
+2C8E ToLower 2C8F
+2C8F ToUpper 2C8E
+2C90 ToLower 2C91
+2C91 ToUpper 2C90
+2C92 ToLower 2C93
+2C93 ToUpper 2C92
+2C94 ToLower 2C95
+2C95 ToUpper 2C94
+2C96 ToLower 2C97
+2C97 ToUpper 2C96
+2C98 ToLower 2C99
+2C99 ToUpper 2C98
+2C9A ToLower 2C9B
+2C9B ToUpper 2C9A
+2C9C ToLower 2C9D
+2C9D ToUpper 2C9C
+2C9E ToLower 2C9F
+2C9F ToUpper 2C9E
+2CA0 ToLower 2CA1
+2CA1 ToUpper 2CA0
+2CA2 ToLower 2CA3
+2CA3 ToUpper 2CA2
+2CA4 ToLower 2CA5
+2CA5 ToUpper 2CA4
+2CA6 ToLower 2CA7
+2CA7 ToUpper 2CA6
+2CA8 ToLower 2CA9
+2CA9 ToUpper 2CA8
+2CAA ToLower 2CAB
+2CAB ToUpper 2CAA
+2CAC ToLower 2CAD
+2CAD ToUpper 2CAC
+2CAE ToLower 2CAF
+2CAF ToUpper 2CAE
+2CB0 ToLower 2CB1
+2CB1 ToUpper 2CB0
+2CB2 ToLower 2CB3
+2CB3 ToUpper 2CB2
+2CB4 ToLower 2CB5
+2CB5 ToUpper 2CB4
+2CB6 ToLower 2CB7
+2CB7 ToUpper 2CB6
+2CB8 ToLower 2CB9
+2CB9 ToUpper 2CB8
+2CBA ToLower 2CBB
+2CBB ToUpper 2CBA
+2CBC ToLower 2CBD
+2CBD ToUpper 2CBC
+2CBE ToLower 2CBF
+2CBF ToUpper 2CBE
+2CC0 ToLower 2CC1
+2CC1 ToUpper 2CC0
+2CC2 ToLower 2CC3
+2CC3 ToUpper 2CC2
+2CC4 ToLower 2CC5
+2CC5 ToUpper 2CC4
+2CC6 ToLower 2CC7
+2CC7 ToUpper 2CC6
+2CC8 ToLower 2CC9
+2CC9 ToUpper 2CC8
+2CCA ToLower 2CCB
+2CCB ToUpper 2CCA
+2CCC ToLower 2CCD
+2CCD ToUpper 2CCC
+2CCE ToLower 2CCF
+2CCF ToUpper 2CCE
+2CD0 ToLower 2CD1
+2CD1 ToUpper 2CD0
+2CD2 ToLower 2CD3
+2CD3 ToUpper 2CD2
+2CD4 ToLower 2CD5
+2CD5 ToUpper 2CD4
+2CD6 ToLower 2CD7
+2CD7 ToUpper 2CD6
+2CD8 ToLower 2CD9
+2CD9 ToUpper 2CD8
+2CDA ToLower 2CDB
+2CDB ToUpper 2CDA
+2CDC ToLower 2CDD
+2CDD ToUpper 2CDC
+2CDE ToLower 2CDF
+2CDF ToUpper 2CDE
+2CE0 ToLower 2CE1
+2CE1 ToUpper 2CE0
+2CE2 ToLower 2CE3
+2CE3 ToUpper 2CE2
+2CEB ToLower 2CEC
+2CEC ToUpper 2CEB
+2CED ToLower 2CEE
+2CEE ToUpper 2CED
+2CF2 ToLower 2CF3
+2CF3 ToUpper 2CF2
+2B76..2CF3 Graphic
+2D00 ToUpper 10A0
+2D01 ToUpper 10A1
+2D02 ToUpper 10A2
+2D03 ToUpper 10A3
+2D04 ToUpper 10A4
+2D05 ToUpper 10A5
+2D06 ToUpper 10A6
+2D07 ToUpper 10A7
+2D08 ToUpper 10A8
+2D09 ToUpper 10A9
+2D0A ToUpper 10AA
+2D0B ToUpper 10AB
+2D0C ToUpper 10AC
+2D0D ToUpper 10AD
+2D0E ToUpper 10AE
+2D0F ToUpper 10AF
+2D10 ToUpper 10B0
+2D11 ToUpper 10B1
+2D12 ToUpper 10B2
+2D13 ToUpper 10B3
+2D14 ToUpper 10B4
+2D15 ToUpper 10B5
+2D16 ToUpper 10B6
+2D17 ToUpper 10B7
+2D18 ToUpper 10B8
+2D19 ToUpper 10B9
+2D1A ToUpper 10BA
+2D1B ToUpper 10BB
+2D1C ToUpper 10BC
+2D1D ToUpper 10BD
+2D1E ToUpper 10BE
+2D1F ToUpper 10BF
+2D20 ToUpper 10C0
+2D21 ToUpper 10C1
+2D22 ToUpper 10C2
+2D23 ToUpper 10C3
+2D24 ToUpper 10C4
+2D25 ToUpper 10C5
+2CF9..2D25 Graphic
+2D27 ToUpper 10C7
+2D27 Graphic
+2D2D ToUpper 10CD
+2D2D Graphic
+2D30..2D67 Graphic
+2D6F..2D70 Graphic
+2D7F..2D96 Graphic
+2DA0..2DA6 Graphic
+2DA8..2DAE Graphic
+2DB0..2DB6 Graphic
+2DB8..2DBE Graphic
+2DC0..2DC6 Graphic
+2DC8..2DCE Graphic
+2DD0..2DD6 Graphic
+2DD8..2DDE Graphic
+2DE0..2E5D Graphic
+2E60..2E63 Graphic
+2E80..2E99 Graphic
+2E9B..2EF3 Graphic
+2F00..2FD5 Graphic
+2FF0..2FFF Graphic
+3000 Zs
+3001..303F Graphic
+3041..3096 Graphic
+3099..30FF Graphic
+3105..312F Graphic
+3131..318E Graphic
+3190..31E5 Graphic
+31EF..321E Graphic
+3220..A48C Graphic
+A490..A4C6 Graphic
+A4D0..A62B Graphic
+A640 ToLower A641
+A641 ToUpper A640
+A642 ToLower A643
+A643 ToUpper A642
+A644 ToLower A645
+A645 ToUpper A644
+A646 ToLower A647
+A647 ToUpper A646
+A648 ToLower A649
+A649 ToUpper A648
+A64A ToLower A64B
+A64B ToUpper A64A
+A64C ToLower A64D
+A64D ToUpper A64C
+A64E ToLower A64F
+A64F ToUpper A64E
+A650 ToLower A651
+A651 ToUpper A650
+A652 ToLower A653
+A653 ToUpper A652
+A654 ToLower A655
+A655 ToUpper A654
+A656 ToLower A657
+A657 ToUpper A656
+A658 ToLower A659
+A659 ToUpper A658
+A65A ToLower A65B
+A65B ToUpper A65A
+A65C ToLower A65D
+A65D ToUpper A65C
+A65E ToLower A65F
+A65F ToUpper A65E
+A660 ToLower A661
+A661 ToUpper A660
+A662 ToLower A663
+A663 ToUpper A662
+A664 ToLower A665
+A665 ToUpper A664
+A666 ToLower A667
+A667 ToUpper A666
+A668 ToLower A669
+A669 ToUpper A668
+A66A ToLower A66B
+A66B ToUpper A66A
+A66C ToLower A66D
+A66D ToUpper A66C
+A680 ToLower A681
+A681 ToUpper A680
+A682 ToLower A683
+A683 ToUpper A682
+A684 ToLower A685
+A685 ToUpper A684
+A686 ToLower A687
+A687 ToUpper A686
+A688 ToLower A689
+A689 ToUpper A688
+A68A ToLower A68B
+A68B ToUpper A68A
+A68C ToLower A68D
+A68D ToUpper A68C
+A68E ToLower A68F
+A68F ToUpper A68E
+A690 ToLower A691
+A691 ToUpper A690
+A692 ToLower A693
+A693 ToUpper A692
+A694 ToLower A695
+A695 ToUpper A694
+A696 ToLower A697
+A697 ToUpper A696
+A698 ToLower A699
+A699 ToUpper A698
+A69A ToLower A69B
+A69B ToUpper A69A
+A640..A6F7 Graphic
+A722 ToLower A723
+A723 ToUpper A722
+A724 ToLower A725
+A725 ToUpper A724
+A726 ToLower A727
+A727 ToUpper A726
+A728 ToLower A729
+A729 ToUpper A728
+A72A ToLower A72B
+A72B ToUpper A72A
+A72C ToLower A72D
+A72D ToUpper A72C
+A72E ToLower A72F
+A72F ToUpper A72E
+A732 ToLower A733
+A733 ToUpper A732
+A734 ToLower A735
+A735 ToUpper A734
+A736 ToLower A737
+A737 ToUpper A736
+A738 ToLower A739
+A739 ToUpper A738
+A73A ToLower A73B
+A73B ToUpper A73A
+A73C ToLower A73D
+A73D ToUpper A73C
+A73E ToLower A73F
+A73F ToUpper A73E
+A740 ToLower A741
+A741 ToUpper A740
+A742 ToLower A743
+A743 ToUpper A742
+A744 ToLower A745
+A745 ToUpper A744
+A746 ToLower A747
+A747 ToUpper A746
+A748 ToLower A749
+A749 ToUpper A748
+A74A ToLower A74B
+A74B ToUpper A74A
+A74C ToLower A74D
+A74D ToUpper A74C
+A74E ToLower A74F
+A74F ToUpper A74E
+A750 ToLower A751
+A751 ToUpper A750
+A752 ToLower A753
+A753 ToUpper A752
+A754 ToLower A755
+A755 ToUpper A754
+A756 ToLower A757
+A757 ToUpper A756
+A758 ToLower A759
+A759 ToUpper A758
+A75A ToLower A75B
+A75B ToUpper A75A
+A75C ToLower A75D
+A75D ToUpper A75C
+A75E ToLower A75F
+A75F ToUpper A75E
+A760 ToLower A761
+A761 ToUpper A760
+A762 ToLower A763
+A763 ToUpper A762
+A764 ToLower A765
+A765 ToUpper A764
+A766 ToLower A767
+A767 ToUpper A766
+A768 ToLower A769
+A769 ToUpper A768
+A76A ToLower A76B
+A76B ToUpper A76A
+A76C ToLower A76D
+A76D ToUpper A76C
+A76E ToLower A76F
+A76F ToUpper A76E
+A779 ToLower A77A
+A77A ToUpper A779
+A77B ToLower A77C
+A77C ToUpper A77B
+A77D ToLower 1D79
+A77E ToLower A77F
+A77F ToUpper A77E
+A780 ToLower A781
+A781 ToUpper A780
+A782 ToLower A783
+A783 ToUpper A782
+A784 ToLower A785
+A785 ToUpper A784
+A786 ToLower A787
+A787 ToUpper A786
+A78B ToLower A78C
+A78C ToUpper A78B
+A78D ToLower 0265
+A790 ToLower A791
+A791 ToUpper A790
+A792 ToLower A793
+A793 ToUpper A792
+A794 ToUpper A7C4
+A796 ToLower A797
+A797 ToUpper A796
+A798 ToLower A799
+A799 ToUpper A798
+A79A ToLower A79B
+A79B ToUpper A79A
+A79C ToLower A79D
+A79D ToUpper A79C
+A79E ToLower A79F
+A79F ToUpper A79E
+A7A0 ToLower A7A1
+A7A1 ToUpper A7A0
+A7A2 ToLower A7A3
+A7A3 ToUpper A7A2
+A7A4 ToLower A7A5
+A7A5 ToUpper A7A4
+A7A6 ToLower A7A7
+A7A7 ToUpper A7A6
+A7A8 ToLower A7A9
+A7A9 ToUpper A7A8
+A7AA ToLower 0266
+A7AB ToLower 025C
+A7AC ToLower 0261
+A7AD ToLower 026C
+A7AE ToLower 026A
+A7B0 ToLower 029E
+A7B1 ToLower 0287
+A7B2 ToLower 029D
+A7B3 ToLower AB53
+A7B4 ToLower A7B5
+A7B5 ToUpper A7B4
+A7B6 ToLower A7B7
+A7B7 ToUpper A7B6
+A7B8 ToLower A7B9
+A7B9 ToUpper A7B8
+A7BA ToLower A7BB
+A7BB ToUpper A7BA
+A7BC ToLower A7BD
+A7BD ToUpper A7BC
+A7BE ToLower A7BF
+A7BF ToUpper A7BE
+A7C0 ToLower A7C1
+A7C1 ToUpper A7C0
+A7C2 ToLower A7C3
+A7C3 ToUpper A7C2
+A7C4 ToLower A794
+A7C5 ToLower 0282
+A7C6 ToLower 1D8E
+A7C7 ToLower A7C8
+A7C8 ToUpper A7C7
+A7C9 ToLower A7CA
+A7CA ToUpper A7C9
+A7CB ToLower 0264
+A7CC ToLower A7CD
+A7CD ToUpper A7CC
+A7CE ToLower A7CF
+A7CF ToUpper A7CE
+A7D0 ToLower A7D1
+A7D1 ToUpper A7D0
+A7D2 ToLower A7D3
+A7D3 ToUpper A7D2
+A7D4 ToLower A7D5
+A7D5 ToUpper A7D4
+A7D6 ToLower A7D7
+A7D7 ToUpper A7D6
+A7D8 ToLower A7D9
+A7D9 ToUpper A7D8
+A7DA ToLower A7DB
+A7DB ToUpper A7DA
+A7DC ToLower 019B
+A7DD ToLower 0277
+A700..A7DD Graphic
+A7E2 ToLower 027C
+A7E2 Graphic
+A7F5 ToLower A7F6
+A7F6 ToUpper A7F5
+A7F1..A82C Graphic
+A830..A839 Graphic
+A840..A877 Graphic
+A880..A8C5 Graphic
+A8CE..A8D9 Graphic
+A8E0..A953 Graphic
+A95F..A97C Graphic
+A980..A9CD Graphic
+A9CF..A9D9 Graphic
+A9DE..A9FE Graphic
+AA00..AA36 Graphic
+AA40..AA4D Graphic
+AA50..AA59 Graphic
+AA5C..AAC2 Graphic
+AADB..AAF6 Graphic
+AB01..AB06 Graphic
+AB09..AB0E Graphic
+AB11..AB16 Graphic
+AB20..AB26 Graphic
+AB28..AB2E Graphic
+AB4B ToUpper AB6C
+AB4C ToUpper AB6D
+AB53 ToUpper A7B3
+AB6C ToLower AB4B
+AB6D ToLower AB4C
+AB30..AB6D Graphic
+AB70 ToUpper 13A0
+AB71 ToUpper 13A1
+AB72 ToUpper 13A2
+AB73 ToUpper 13A3
+AB74 ToUpper 13A4
+AB75 ToUpper 13A5
+AB76 ToUpper 13A6
+AB77 ToUpper 13A7
+AB78 ToUpper 13A8
+AB79 ToUpper 13A9
+AB7A ToUpper 13AA
+AB7B ToUpper 13AB
+AB7C ToUpper 13AC
+AB7D ToUpper 13AD
+AB7E ToUpper 13AE
+AB7F ToUpper 13AF
+AB80 ToUpper 13B0
+AB81 ToUpper 13B1
+AB82 ToUpper 13B2
+AB83 ToUpper 13B3
+AB84 ToUpper 13B4
+AB85 ToUpper 13B5
+AB86 ToUpper 13B6
+AB87 ToUpper 13B7
+AB88 ToUpper 13B8
+AB89 ToUpper 13B9
+AB8A ToUpper 13BA
+AB8B ToUpper 13BB
+AB8C ToUpper 13BC
+AB8D ToUpper 13BD
+AB8E ToUpper 13BE
+AB8F ToUpper 13BF
+AB90 ToUpper 13C0
+AB91 ToUpper 13C1
+AB92 ToUpper 13C2
+AB93 ToUpper 13C3
+AB94 ToUpper 13C4
+AB95 ToUpper 13C5
+AB96 ToUpper 13C6
+AB97 ToUpper 13C7
+AB98 ToUpper 13C8
+AB99 ToUpper 13C9
+AB9A ToUpper 13CA
+AB9B ToUpper 13CB
+AB9C ToUpper 13CC
+AB9D ToUpper 13CD
+AB9E ToUpper 13CE
+AB9F ToUpper 13CF
+ABA0 ToUpper 13D0
+ABA1 ToUpper 13D1
+ABA2 ToUpper 13D2
+ABA3 ToUpper 13D3
+ABA4 ToUpper 13D4
+ABA5 ToUpper 13D5
+ABA6 ToUpper 13D6
+ABA7 ToUpper 13D7
+ABA8 ToUpper 13D8
+ABA9 ToUpper 13D9
+ABAA ToUpper 13DA
+ABAB ToUpper 13DB
+ABAC ToUpper 13DC
+ABAD ToUpper 13DD
+ABAE ToUpper 13DE
+ABAF ToUpper 13DF
+ABB0 ToUpper 13E0
+ABB1 ToUpper 13E1
+ABB2 ToUpper 13E2
+ABB3 ToUpper 13E3
+ABB4 ToUpper 13E4
+ABB5 ToUpper 13E5
+ABB6 ToUpper 13E6
+ABB7 ToUpper 13E7
+ABB8 ToUpper 13E8
+ABB9 ToUpper 13E9
+ABBA ToUpper 13EA
+ABBB ToUpper 13EB
+ABBC ToUpper 13EC
+ABBD ToUpper 13ED
+ABBE ToUpper 13EE
+ABBF ToUpper 13EF
+AB70..ABED Graphic
+ABF0..ABF9 Graphic
+AC00..D7A3 Graphic
+D7B0..D7C6 Graphic
+D7CB..D7FB Graphic
+E000..FA6D Graphic
+FA70..FAD9 Graphic
+FB00..FB06 Graphic
+FB13..FB17 Graphic
+FB1D..FB36 Graphic
+FB38..FB3C Graphic
+FB3E Graphic
+FB40..FB41 Graphic
+FB43..FB44 Graphic
+FB46..FDCF Graphic
+FDF0..FE19 Graphic
+FE20..FE52 Graphic
+FE54..FE66 Graphic
+FE68..FE6B Graphic
+FE70..FE74 Graphic
+FE76..FEFC Graphic
+FF21 ToLower FF41
+FF22 ToLower FF42
+FF23 ToLower FF43
+FF24 ToLower FF44
+FF25 ToLower FF45
+FF26 ToLower FF46
+FF27 ToLower FF47
+FF28 ToLower FF48
+FF29 ToLower FF49
+FF2A ToLower FF4A
+FF2B ToLower FF4B
+FF2C ToLower FF4C
+FF2D ToLower FF4D
+FF2E ToLower FF4E
+FF2F ToLower FF4F
+FF30 ToLower FF50
+FF31 ToLower FF51
+FF32 ToLower FF52
+FF33 ToLower FF53
+FF34 ToLower FF54
+FF35 ToLower FF55
+FF36 ToLower FF56
+FF37 ToLower FF57
+FF38 ToLower FF58
+FF39 ToLower FF59
+FF3A ToLower FF5A
+FF41 ToUpper FF21
+FF42 ToUpper FF22
+FF43 ToUpper FF23
+FF44 ToUpper FF24
+FF45 ToUpper FF25
+FF46 ToUpper FF26
+FF47 ToUpper FF27
+FF48 ToUpper FF28
+FF49 ToUpper FF29
+FF4A ToUpper FF2A
+FF4B ToUpper FF2B
+FF4C ToUpper FF2C
+FF4D ToUpper FF2D
+FF4E ToUpper FF2E
+FF4F ToUpper FF2F
+FF50 ToUpper FF30
+FF51 ToUpper FF31
+FF52 ToUpper FF32
+FF53 ToUpper FF33
+FF54 ToUpper FF34
+FF55 ToUpper FF35
+FF56 ToUpper FF36
+FF57 ToUpper FF37
+FF58 ToUpper FF38
+FF59 ToUpper FF39
+FF5A ToUpper FF3A
+FF01..FFBE Graphic
+FFC2..FFC7 Graphic
+FFCA..FFCF Graphic
+FFD2..FFD7 Graphic
+FFDA..FFDC Graphic
+FFE0..FFE6 Graphic
+FFE8..FFEE Graphic
+FFFC..FFFD Graphic
+10000..1000B Graphic
+1000D..10026 Graphic
+10028..1003A Graphic
+1003C..1003D Graphic
+1003F..1004D Graphic
+10050..1005D Graphic
+10080..100FA Graphic
+10100..10102 Graphic
+10107..10133 Graphic
+10137..1018E Graphic
+10190..1019C Graphic
+101A0 Graphic
+101D0..101FD Graphic
+10280..1029C Graphic
+102A0..102D0 Graphic
+102E0..102FB Graphic
+10300..10323 Graphic
+1032D..1034A Graphic
+10350..1037A Graphic
+10380..1039D Graphic
+1039F..103C3 Graphic
+103C8..103D5 Graphic
+10400 ToLower 10428
+10401 ToLower 10429
+10402 ToLower 1042A
+10403 ToLower 1042B
+10404 ToLower 1042C
+10405 ToLower 1042D
+10406 ToLower 1042E
+10407 ToLower 1042F
+10408 ToLower 10430
+10409 ToLower 10431
+1040A ToLower 10432
+1040B ToLower 10433
+1040C ToLower 10434
+1040D ToLower 10435
+1040E ToLower 10436
+1040F ToLower 10437
+10410 ToLower 10438
+10411 ToLower 10439
+10412 ToLower 1043A
+10413 ToLower 1043B
+10414 ToLower 1043C
+10415 ToLower 1043D
+10416 ToLower 1043E
+10417 ToLower 1043F
+10418 ToLower 10440
+10419 ToLower 10441
+1041A ToLower 10442
+1041B ToLower 10443
+1041C ToLower 10444
+1041D ToLower 10445
+1041E ToLower 10446
+1041F ToLower 10447
+10420 ToLower 10448
+10421 ToLower 10449
+10422 ToLower 1044A
+10423 ToLower 1044B
+10424 ToLower 1044C
+10425 ToLower 1044D
+10426 ToLower 1044E
+10427 ToLower 1044F
+10428 ToUpper 10400
+10429 ToUpper 10401
+1042A ToUpper 10402
+1042B ToUpper 10403
+1042C ToUpper 10404
+1042D ToUpper 10405
+1042E ToUpper 10406
+1042F ToUpper 10407
+10430 ToUpper 10408
+10431 ToUpper 10409
+10432 ToUpper 1040A
+10433 ToUpper 1040B
+10434 ToUpper 1040C
+10435 ToUpper 1040D
+10436 ToUpper 1040E
+10437 ToUpper 1040F
+10438 ToUpper 10410
+10439 ToUpper 10411
+1043A ToUpper 10412
+1043B ToUpper 10413
+1043C ToUpper 10414
+1043D ToUpper 10415
+1043E ToUpper 10416
+1043F ToUpper 10417
+10440 ToUpper 10418
+10441 ToUpper 10419
+10442 ToUpper 1041A
+10443 ToUpper 1041B
+10444 ToUpper 1041C
+10445 ToUpper 1041D
+10446 ToUpper 1041E
+10447 ToUpper 1041F
+10448 ToUpper 10420
+10449 ToUpper 10421
+1044A ToUpper 10422
+1044B ToUpper 10423
+1044C ToUpper 10424
+1044D ToUpper 10425
+1044E ToUpper 10426
+1044F ToUpper 10427
+10400..1049D Graphic
+104A0..104A9 Graphic
+104B0 ToLower 104D8
+104B1 ToLower 104D9
+104B2 ToLower 104DA
+104B3 ToLower 104DB
+104B4 ToLower 104DC
+104B5 ToLower 104DD
+104B6 ToLower 104DE
+104B7 ToLower 104DF
+104B8 ToLower 104E0
+104B9 ToLower 104E1
+104BA ToLower 104E2
+104BB ToLower 104E3
+104BC ToLower 104E4
+104BD ToLower 104E5
+104BE ToLower 104E6
+104BF ToLower 104E7
+104C0 ToLower 104E8
+104C1 ToLower 104E9
+104C2 ToLower 104EA
+104C3 ToLower 104EB
+104C4 ToLower 104EC
+104C5 ToLower 104ED
+104C6 ToLower 104EE
+104C7 ToLower 104EF
+104C8 ToLower 104F0
+104C9 ToLower 104F1
+104CA ToLower 104F2
+104CB ToLower 104F3
+104CC ToLower 104F4
+104CD ToLower 104F5
+104CE ToLower 104F6
+104CF ToLower 104F7
+104D0 ToLower 104F8
+104D1 ToLower 104F9
+104D2 ToLower 104FA
+104D3 ToLower 104FB
+104B0..104D3 Graphic
+104D8 ToUpper 104B0
+104D9 ToUpper 104B1
+104DA ToUpper 104B2
+104DB ToUpper 104B3
+104DC ToUpper 104B4
+104DD ToUpper 104B5
+104DE ToUpper 104B6
+104DF ToUpper 104B7
+104E0 ToUpper 104B8
+104E1 ToUpper 104B9
+104E2 ToUpper 104BA
+104E3 ToUpper 104BB
+104E4 ToUpper 104BC
+104E5 ToUpper 104BD
+104E6 ToUpper 104BE
+104E7 ToUpper 104BF
+104E8 ToUpper 104C0
+104E9 ToUpper 104C1
+104EA ToUpper 104C2
+104EB ToUpper 104C3
+104EC ToUpper 104C4
+104ED ToUpper 104C5
+104EE ToUpper 104C6
+104EF ToUpper 104C7
+104F0 ToUpper 104C8
+104F1 ToUpper 104C9
+104F2 ToUpper 104CA
+104F3 ToUpper 104CB
+104F4 ToUpper 104CC
+104F5 ToUpper 104CD
+104F6 ToUpper 104CE
+104F7 ToUpper 104CF
+104F8 ToUpper 104D0
+104F9 ToUpper 104D1
+104FA ToUpper 104D2
+104FB ToUpper 104D3
+104D8..104FB Graphic
+10500..10527 Graphic
+10530..10563 Graphic
+10570 ToLower 10597
+10571 ToLower 10598
+10572 ToLower 10599
+10573 ToLower 1059A
+10574 ToLower 1059B
+10575 ToLower 1059C
+10576 ToLower 1059D
+10577 ToLower 1059E
+10578 ToLower 1059F
+10579 ToLower 105A0
+1057A ToLower 105A1
+1056F..1057A Graphic
+1057C ToLower 105A3
+1057D ToLower 105A4
+1057E ToLower 105A5
+1057F ToLower 105A6
+10580 ToLower 105A7
+10581 ToLower 105A8
+10582 ToLower 105A9
+10583 ToLower 105AA
+10584 ToLower 105AB
+10585 ToLower 105AC
+10586 ToLower 105AD
+10587 ToLower 105AE
+10588 ToLower 105AF
+10589 ToLower 105B0
+1058A ToLower 105B1
+1057C..1058A Graphic
+1058C ToLower 105B3
+1058D ToLower 105B4
+1058E ToLower 105B5
+1058F ToLower 105B6
+10590 ToLower 105B7
+10591 ToLower 105B8
+10592 ToLower 105B9
+1058C..10592 Graphic
+10594 ToLower 105BB
+10595 ToLower 105BC
+10594..10595 Graphic
+10597 ToUpper 10570
+10598 ToUpper 10571
+10599 ToUpper 10572
+1059A ToUpper 10573
+1059B ToUpper 10574
+1059C ToUpper 10575
+1059D ToUpper 10576
+1059E ToUpper 10577
+1059F ToUpper 10578
+105A0 ToUpper 10579
+105A1 ToUpper 1057A
+10597..105A1 Graphic
+105A3 ToUpper 1057C
+105A4 ToUpper 1057D
+105A5 ToUpper 1057E
+105A6 ToUpper 1057F
+105A7 ToUpper 10580
+105A8 ToUpper 10581
+105A9 ToUpper 10582
+105AA ToUpper 10583
+105AB ToUpper 10584
+105AC ToUpper 10585
+105AD ToUpper 10586
+105AE ToUpper 10587
+105AF ToUpper 10588
+105B0 ToUpper 10589
+105B1 ToUpper 1058A
+105A3..105B1 Graphic
+105B3 ToUpper 1058C
+105B4 ToUpper 1058D
+105B5 ToUpper 1058E
+105B6 ToUpper 1058F
+105B7 ToUpper 10590
+105B8 ToUpper 10591
+105B9 ToUpper 10592
+105B3..105B9 Graphic
+105BB ToUpper 10594
+105BC ToUpper 10595
+105BB..105BC Graphic
+105C0..105F3 Graphic
+10600..10736 Graphic
+10740..10755 Graphic
+10760..10767 Graphic
+10780..10785 Graphic
+10787..107B0 Graphic
+107B2..107BF Graphic
+10800..10805 Graphic
+10808 Graphic
+1080A..10835 Graphic
+10837..10838 Graphic
+1083C Graphic
+1083F..10855 Graphic
+10857..1089E Graphic
+108A7..108AF Graphic
+108E0..108F2 Graphic
+108F4..108F5 Graphic
+108FB..1091B Graphic
+1091F..10939 Graphic
+1093F..10959 Graphic
+10980..109B7 Graphic
+109BC..109CF Graphic
+109D2..10A03 Graphic
+10A05..10A06 Graphic
+10A0C..10A13 Graphic
+10A15..10A17 Graphic
+10A19..10A35 Graphic
+10A38..10A3A Graphic
+10A3F..10A48 Graphic
+10A50..10A58 Graphic
+10A60..10A9F Graphic
+10AC0..10AE6 Graphic
+10AEB..10AF6 Graphic
+10B00..10B35 Graphic
+10B39..10B55 Graphic
+10B58..10B72 Graphic
+10B78..10B91 Graphic
+10B99..10B9C Graphic
+10BA9..10BAF Graphic
+10C00..10C48 Graphic
+10C80 ToLower 10CC0
+10C81 ToLower 10CC1
+10C82 ToLower 10CC2
+10C83 ToLower 10CC3
+10C84 ToLower 10CC4
+10C85 ToLower 10CC5
+10C86 ToLower 10CC6
+10C87 ToLower 10CC7
+10C88 ToLower 10CC8
+10C89 ToLower 10CC9
+10C8A ToLower 10CCA
+10C8B ToLower 10CCB
+10C8C ToLower 10CCC
+10C8D ToLower 10CCD
+10C8E ToLower 10CCE
+10C8F ToLower 10CCF
+10C90 ToLower 10CD0
+10C91 ToLower 10CD1
+10C92 ToLower 10CD2
+10C93 ToLower 10CD3
+10C94 ToLower 10CD4
+10C95 ToLower 10CD5
+10C96 ToLower 10CD6
+10C97 ToLower 10CD7
+10C98 ToLower 10CD8
+10C99 ToLower 10CD9
+10C9A ToLower 10CDA
+10C9B ToLower 10CDB
+10C9C ToLower 10CDC
+10C9D ToLower 10CDD
+10C9E ToLower 10CDE
+10C9F ToLower 10CDF
+10CA0 ToLower 10CE0
+10CA1 ToLower 10CE1
+10CA2 ToLower 10CE2
+10CA3 ToLower 10CE3
+10CA4 ToLower 10CE4
+10CA5 ToLower 10CE5
+10CA6 ToLower 10CE6
+10CA7 ToLower 10CE7
+10CA8 ToLower 10CE8
+10CA9 ToLower 10CE9
+10CAA ToLower 10CEA
+10CAB ToLower 10CEB
+10CAC ToLower 10CEC
+10CAD ToLower 10CED
+10CAE ToLower 10CEE
+10CAF ToLower 10CEF
+10CB0 ToLower 10CF0
+10CB1 ToLower 10CF1
+10CB2 ToLower 10CF2
+10C80..10CB2 Graphic
+10CC0 ToUpper 10C80
+10CC1 ToUpper 10C81
+10CC2 ToUpper 10C82
+10CC3 ToUpper 10C83
+10CC4 ToUpper 10C84
+10CC5 ToUpper 10C85
+10CC6 ToUpper 10C86
+10CC7 ToUpper 10C87
+10CC8 ToUpper 10C88
+10CC9 ToUpper 10C89
+10CCA ToUpper 10C8A
+10CCB ToUpper 10C8B
+10CCC ToUpper 10C8C
+10CCD ToUpper 10C8D
+10CCE ToUpper 10C8E
+10CCF ToUpper 10C8F
+10CD0 ToUpper 10C90
+10CD1 ToUpper 10C91
+10CD2 ToUpper 10C92
+10CD3 ToUpper 10C93
+10CD4 ToUpper 10C94
+10CD5 ToUpper 10C95
+10CD6 ToUpper 10C96
+10CD7 ToUpper 10C97
+10CD8 ToUpper 10C98
+10CD9 ToUpper 10C99
+10CDA ToUpper 10C9A
+10CDB ToUpper 10C9B
+10CDC ToUpper 10C9C
+10CDD ToUpper 10C9D
+10CDE ToUpper 10C9E
+10CDF ToUpper 10C9F
+10CE0 ToUpper 10CA0
+10CE1 ToUpper 10CA1
+10CE2 ToUpper 10CA2
+10CE3 ToUpper 10CA3
+10CE4 ToUpper 10CA4
+10CE5 ToUpper 10CA5
+10CE6 ToUpper 10CA6
+10CE7 ToUpper 10CA7
+10CE8 ToUpper 10CA8
+10CE9 ToUpper 10CA9
+10CEA ToUpper 10CAA
+10CEB ToUpper 10CAB
+10CEC ToUpper 10CAC
+10CED ToUpper 10CAD
+10CEE ToUpper 10CAE
+10CEF ToUpper 10CAF
+10CF0 ToUpper 10CB0
+10CF1 ToUpper 10CB1
+10CF2 ToUpper 10CB2
+10CC0..10CF2 Graphic
+10CFA..10D27 Graphic
+10D30..10D39 Graphic
+10D50 ToLower 10D70
+10D51 ToLower 10D71
+10D52 ToLower 10D72
+10D53 ToLower 10D73
+10D54 ToLower 10D74
+10D55 ToLower 10D75
+10D56 ToLower 10D76
+10D57 ToLower 10D77
+10D58 ToLower 10D78
+10D59 ToLower 10D79
+10D5A ToLower 10D7A
+10D5B ToLower 10D7B
+10D5C ToLower 10D7C
+10D5D ToLower 10D7D
+10D5E ToLower 10D7E
+10D5F ToLower 10D7F
+10D60 ToLower 10D80
+10D61 ToLower 10D81
+10D62 ToLower 10D82
+10D63 ToLower 10D83
+10D64 ToLower 10D84
+10D65 ToLower 10D85
+10D40..10D65 Graphic
+10D70 ToUpper 10D50
+10D71 ToUpper 10D51
+10D72 ToUpper 10D52
+10D73 ToUpper 10D53
+10D74 ToUpper 10D54
+10D75 ToUpper 10D55
+10D76 ToUpper 10D56
+10D77 ToUpper 10D57
+10D78 ToUpper 10D58
+10D79 ToUpper 10D59
+10D7A ToUpper 10D5A
+10D7B ToUpper 10D5B
+10D7C ToUpper 10D5C
+10D7D ToUpper 10D5D
+10D7E ToUpper 10D5E
+10D7F ToUpper 10D5F
+10D80 ToUpper 10D60
+10D81 ToUpper 10D61
+10D82 ToUpper 10D62
+10D83 ToUpper 10D63
+10D84 ToUpper 10D64
+10D85 ToUpper 10D65
+10D69..10D85 Graphic
+10D8E..10D8F Graphic
+10E60..10E7E Graphic
+10E80..10EA9 Graphic
+10EAB..10EAD Graphic
+10EB0..10EB1 Graphic
+10EC2..10EC7 Graphic
+10EC9..10EEE Graphic
+10EF0..10F27 Graphic
+10F30..10F59 Graphic
+10F70..10F89 Graphic
+10FB0..10FCB Graphic
+10FE0..10FF6 Graphic
+11000..1104D Graphic
+11052..11075 Graphic
+1107F..110BC Graphic
+110BE..110C2 Graphic
+110D0..110E8 Graphic
+110F0..110F9 Graphic
+11100..11134 Graphic
+11136..11147 Graphic
+11150..11176 Graphic
+11180..111DF Graphic
+111E1..111F4 Graphic
+11200..11211 Graphic
+11213..11241 Graphic
+11280..11286 Graphic
+11288 Graphic
+1128A..1128D Graphic
+1128F..1129D Graphic
+1129F..112A9 Graphic
+112B0..112EA Graphic
+112F0..112F9 Graphic
+11300..11303 Graphic
+11305..1130C Graphic
+1130F..11310 Graphic
+11313..11328 Graphic
+1132A..11330 Graphic
+11332..11333 Graphic
+11335..11339 Graphic
+1133B..11344 Graphic
+11347..11348 Graphic
+1134B..1134D Graphic
+11350 Graphic
+11357 Graphic
+1135D..11363 Graphic
+11366..1136C Graphic
+11370..11374 Graphic
+11380..11389 Graphic
+1138B Graphic
+1138E Graphic
+11390..113B5 Graphic
+113B7..113C0 Graphic
+113C2 Graphic
+113C5 Graphic
+113C7..113CA Graphic
+113CC..113D5 Graphic
+113D7..113D8 Graphic
+113E1..113E2 Graphic
+11400..1145B Graphic
+1145D..11461 Graphic
+11480..114C7 Graphic
+114D0..114D9 Graphic
+11580..115B5 Graphic
+115B8..115DD Graphic
+11600..11644 Graphic
+11650..11659 Graphic
+11660..1166C Graphic
+11680..116B9 Graphic
+116C0..116C9 Graphic
+116D0..116E3 Graphic
+11700..1171A Graphic
+1171D..1172B Graphic
+11730..11746 Graphic
+11800..1183B Graphic
+118A0 ToLower 118C0
+118A1 ToLower 118C1
+118A2 ToLower 118C2
+118A3 ToLower 118C3
+118A4 ToLower 118C4
+118A5 ToLower 118C5
+118A6 ToLower 118C6
+118A7 ToLower 118C7
+118A8 ToLower 118C8
+118A9 ToLower 118C9
+118AA ToLower 118CA
+118AB ToLower 118CB
+118AC ToLower 118CC
+118AD ToLower 118CD
+118AE ToLower 118CE
+118AF ToLower 118CF
+118B0 ToLower 118D0
+118B1 ToLower 118D1
+118B2 ToLower 118D2
+118B3 ToLower 118D3
+118B4 ToLower 118D4
+118B5 ToLower 118D5
+118B6 ToLower 118D6
+118B7 ToLower 118D7
+118B8 ToLower 118D8
+118B9 ToLower 118D9
+118BA ToLower 118DA
+118BB ToLower 118DB
+118BC ToLower 118DC
+118BD ToLower 118DD
+118BE ToLower 118DE
+118BF ToLower 118DF
+118C0 ToUpper 118A0
+118C1 ToUpper 118A1
+118C2 ToUpper 118A2
+118C3 ToUpper 118A3
+118C4 ToUpper 118A4
+118C5 ToUpper 118A5
+118C6 ToUpper 118A6
+118C7 ToUpper 118A7
+118C8 ToUpper 118A8
+118C9 ToUpper 118A9
+118CA ToUpper 118AA
+118CB ToUpper 118AB
+118CC ToUpper 118AC
+118CD ToUpper 118AD
+118CE ToUpper 118AE
+118CF ToUpper 118AF
+118D0 ToUpper 118B0
+118D1 ToUpper 118B1
+118D2 ToUpper 118B2
+118D3 ToUpper 118B3
+118D4 ToUpper 118B4
+118D5 ToUpper 118B5
+118D6 ToUpper 118B6
+118D7 ToUpper 118B7
+118D8 ToUpper 118B8
+118D9 ToUpper 118B9
+118DA ToUpper 118BA
+118DB ToUpper 118BB
+118DC ToUpper 118BC
+118DD ToUpper 118BD
+118DE ToUpper 118BE
+118DF ToUpper 118BF
+118A0..118F2 Graphic
+118FF..11906 Graphic
+11909 Graphic
+1190C..11913 Graphic
+11915..11916 Graphic
+11918..11935 Graphic
+11937..11938 Graphic
+1193B..11946 Graphic
+11950..11959 Graphic
+119A0..119A7 Graphic
+119AA..119D7 Graphic
+119DA..119E4 Graphic
+11A00..11A47 Graphic
+11A50..11AA2 Graphic
+11AB0..11AF8 Graphic
+11B00..11B0A Graphic
+11B60..11B67 Graphic
+11BC0..11BE1 Graphic
+11BF0..11BF9 Graphic
+11C00..11C08 Graphic
+11C0A..11C36 Graphic
+11C38..11C45 Graphic
+11C50..11C6C Graphic
+11C70..11C8F Graphic
+11C92..11CA7 Graphic
+11CA9..11CB6 Graphic
+11D00..11D06 Graphic
+11D08..11D09 Graphic
+11D0B..11D36 Graphic
+11D3A Graphic
+11D3C..11D3D Graphic
+11D3F..11D47 Graphic
+11D50..11D59 Graphic
+11D60..11D65 Graphic
+11D67..11D68 Graphic
+11D6A..11D8E Graphic
+11D90..11D91 Graphic
+11D93..11D98 Graphic
+11DA0..11DA9 Graphic
+11DB0..11DDB Graphic
+11DE0..11DE9 Graphic
+11DF0..11DF1 Graphic
+11EE0..11EF8 Graphic
+11F00..11F10 Graphic
+11F12..11F3A Graphic
+11F3E..11F5A Graphic
+11FB0 Graphic
+11FC0..11FF1 Graphic
+11FFF..12399 Graphic
+12400..12543 Graphic
+12550..12686 Graphic
+12F90..12FF2 Graphic
+13000..1342F Graphic
+13440..13455 Graphic
+13460..143FA Graphic
+14400..14646 Graphic
+16100..16139 Graphic
+16800..16A38 Graphic
+16A40..16A5E Graphic
+16A60..16A69 Graphic
+16A6E..16ABE Graphic
+16AC0..16AC9 Graphic
+16AD0..16AED Graphic
+16AF0..16AF5 Graphic
+16B00..16B45 Graphic
+16B50..16B59 Graphic
+16B5B..16B61 Graphic
+16B63..16B77 Graphic
+16B7D..16B8F Graphic
+16D40..16D79 Graphic
+16E40 ToLower 16E60
+16E41 ToLower 16E61
+16E42 ToLower 16E62
+16E43 ToLower 16E63
+16E44 ToLower 16E64
+16E45 ToLower 16E65
+16E46 ToLower 16E66
+16E47 ToLower 16E67
+16E48 ToLower 16E68
+16E49 ToLower 16E69
+16E4A ToLower 16E6A
+16E4B ToLower 16E6B
+16E4C ToLower 16E6C
+16E4D ToLower 16E6D
+16E4E ToLower 16E6E
+16E4F ToLower 16E6F
+16E50 ToLower 16E70
+16E51 ToLower 16E71
+16E52 ToLower 16E72
+16E53 ToLower 16E73
+16E54 ToLower 16E74
+16E55 ToLower 16E75
+16E56 ToLower 16E76
+16E57 ToLower 16E77
+16E58 ToLower 16E78
+16E59 ToLower 16E79
+16E5A ToLower 16E7A
+16E5B ToLower 16E7B
+16E5C ToLower 16E7C
+16E5D ToLower 16E7D
+16E5E ToLower 16E7E
+16E5F ToLower 16E7F
+16E60 ToUpper 16E40
+16E61 ToUpper 16E41
+16E62 ToUpper 16E42
+16E63 ToUpper 16E43
+16E64 ToUpper 16E44
+16E65 ToUpper 16E45
+16E66 ToUpper 16E46
+16E67 ToUpper 16E47
+16E68 ToUpper 16E48
+16E69 ToUpper 16E49
+16E6A ToUpper 16E4A
+16E6B ToUpper 16E4B
+16E6C ToUpper 16E4C
+16E6D ToUpper 16E4D
+16E6E ToUpper 16E4E
+16E6F ToUpper 16E4F
+16E70 ToUpper 16E50
+16E71 ToUpper 16E51
+16E72 ToUpper 16E52
+16E73 ToUpper 16E53
+16E74 ToUpper 16E54
+16E75 ToUpper 16E55
+16E76 ToUpper 16E56
+16E77 ToUpper 16E57
+16E78 ToUpper 16E58
+16E79 ToUpper 16E59
+16E7A ToUpper 16E5A
+16E7B ToUpper 16E5B
+16E7C ToUpper 16E5C
+16E7D ToUpper 16E5D
+16E7E ToUpper 16E5E
+16E7F ToUpper 16E5F
+16E40..16E9A Graphic
+16EA0 ToLower 16EBB
+16EA1 ToLower 16EBC
+16EA2 ToLower 16EBD
+16EA3 ToLower 16EBE
+16EA4 ToLower 16EBF
+16EA5 ToLower 16EC0
+16EA6 ToLower 16EC1
+16EA7 ToLower 16EC2
+16EA8 ToLower 16EC3
+16EA9 ToLower 16EC4
+16EAA ToLower 16EC5
+16EAB ToLower 16EC6
+16EAC ToLower 16EC7
+16EAD ToLower 16EC8
+16EAE ToLower 16EC9
+16EAF ToLower 16ECA
+16EB0 ToLower 16ECB
+16EB1 ToLower 16ECC
+16EB2 ToLower 16ECD
+16EB3 ToLower 16ECE
+16EB4 ToLower 16ECF
+16EB5 ToLower 16ED0
+16EB6 ToLower 16ED1
+16EB7 ToLower 16ED2
+16EB8 ToLower 16ED3
+16EA0..16EB8 Graphic
+16EBB ToUpper 16EA0
+16EBC ToUpper 16EA1
+16EBD ToUpper 16EA2
+16EBE ToUpper 16EA3
+16EBF ToUpper 16EA4
+16EC0 ToUpper 16EA5
+16EC1 ToUpper 16EA6
+16EC2 ToUpper 16EA7
+16EC3 ToUpper 16EA8
+16EC4 ToUpper 16EA9
+16EC5 ToUpper 16EAA
+16EC6 ToUpper 16EAB
+16EC7 ToUpper 16EAC
+16EC8 ToUpper 16EAD
+16EC9 ToUpper 16EAE
+16ECA ToUpper 16EAF
+16ECB ToUpper 16EB0
+16ECC ToUpper 16EB1
+16ECD ToUpper 16EB2
+16ECE ToUpper 16EB3
+16ECF ToUpper 16EB4
+16ED0 ToUpper 16EB5
+16ED1 ToUpper 16EB6
+16ED2 ToUpper 16EB7
+16ED3 ToUpper 16EB8
+16EBB..16ED3 Graphic
+16F00..16F4A Graphic
+16F4F..16F87 Graphic
+16F8F..16F9F Graphic
+16FE0..16FE4 Graphic
+16FF0..16FF6 Graphic
+17000..18CDA Graphic
+18CFF..18D20 Graphic
+18D80..18DF2 Graphic
+18E00..19191 Graphic
+191A0..191D2 Graphic
+1AFF0..1AFF3 Graphic
+1AFF5..1AFFB Graphic
+1AFFD..1AFFE Graphic
+1B000..1B128 Graphic
+1B132 Graphic
+1B150..1B152 Graphic
+1B155 Graphic
+1B164..1B168 Graphic
+1B170..1B2FB Graphic
+1BC00..1BC6A Graphic
+1BC70..1BC7C Graphic
+1BC80..1BC88 Graphic
+1BC90..1BC99 Graphic
+1BC9C..1BC9F Graphic
+1CC00..1CCFC Graphic
+1CD00..1CEB3 Graphic
+1CEBA..1CED0 Graphic
+1CED2..1CED4 Graphic
+1CEDD..1CEFD Graphic
+1CF00..1CF2D Graphic
+1CF30..1CF46 Graphic
+1CF50..1CFC3 Graphic
+1D000..1D0F5 Graphic
+1D100..1D172 Graphic
+1D17B..1D245 Graphic
+1D250..1D281 Graphic
+1D2C0..1D2D3 Graphic
+1D2E0..1D2F3 Graphic
+1D300..1D356 Graphic
+1D360..1D378 Graphic
+1D400..1D454 Graphic
+1D456..1D49C Graphic
+1D49E..1D49F Graphic
+1D4A2 Graphic
+1D4A5..1D4A6 Graphic
+1D4A9..1D4AC Graphic
+1D4AE..1D4B9 Graphic
+1D4BB Graphic
+1D4BD..1D4C3 Graphic
+1D4C5..1D505 Graphic
+1D507..1D50A Graphic
+1D50D..1D514 Graphic
+1D516..1D51C Graphic
+1D51E..1D539 Graphic
+1D53B..1D53E Graphic
+1D540..1D544 Graphic
+1D546 Graphic
+1D54A..1D550 Graphic
+1D552..1D6A6 Graphic
+1D6A8..1D7CB Graphic
+1D7CE..1DA8B Graphic
+1DA9B..1DA9F Graphic
+1DAA1..1DAAF Graphic
+1DB00..1DB1C Graphic
+1DF40 ToLower 1DF41
+1DF41 ToUpper 1DF40
+1DF48 ToLower 1DF49
+1DF49 ToUpper 1DF48
+1DF4A ToLower 1DF4B
+1DF4B ToUpper 1DF4A
+1DF4D ToLower 1DF4E
+1DF4E ToUpper 1DF4D
+1DF51 ToLower 1DF52
+1DF52 ToUpper 1DF51
+1DF68 ToLower 1DF69
+1DF69 ToUpper 1DF68
+1DF6A ToLower 1DF6B
+1DF6B ToUpper 1DF6A
+1DF6C ToLower 1DF6D
+1DF6D ToUpper 1DF6C
+1DF6E ToLower 1DF6F
+1DF6F ToUpper 1DF6E
+1DF72 ToLower 1DF73
+1DF73 ToUpper 1DF72
+1DF74 ToLower 1DF75
+1DF75 ToUpper 1DF74
+1DF76 ToLower 1DF77
+1DF77 ToUpper 1DF76
+1DF78 ToLower 1DF79
+1DF79 ToUpper 1DF78
+1DF7A ToLower 1DF7B
+1DF7B ToUpper 1DF7A
+1DF7C ToLower 1DF7D
+1DF7D ToUpper 1DF7C
+1DF7E ToLower 1DF7F
+1DF7F ToUpper 1DF7E
+1DF00..1DF81 Graphic
+1DF90..1DF96 Graphic
+1DFCD..1E006 Graphic
+1E008..1E018 Graphic
+1E01B..1E021 Graphic
+1E023..1E024 Graphic
+1E026..1E02A Graphic
+1E030..1E06D Graphic
+1E08F Graphic
+1E100..1E12C Graphic
+1E130..1E13D Graphic
+1E140..1E149 Graphic
+1E14E..1E14F Graphic
+1E290..1E2AE Graphic
+1E2C0..1E2F9 Graphic
+1E2FF Graphic
+1E4D0..1E4F9 Graphic
+1E5D0..1E5FA Graphic
+1E5FF Graphic
+1E6C0..1E6DE Graphic
+1E6E0..1E6F5 Graphic
+1E6FE..1E6FF Graphic
+1E7E0..1E7E6 Graphic
+1E7E8..1E7EB Graphic
+1E7ED..1E7EE Graphic
+1E7F0..1E7FE Graphic
+1E800..1E8C4 Graphic
+1E8C7..1E8D6 Graphic
+1E900 ToLower 1E922
+1E901 ToLower 1E923
+1E902 ToLower 1E924
+1E903 ToLower 1E925
+1E904 ToLower 1E926
+1E905 ToLower 1E927
+1E906 ToLower 1E928
+1E907 ToLower 1E929
+1E908 ToLower 1E92A
+1E909 ToLower 1E92B
+1E90A ToLower 1E92C
+1E90B ToLower 1E92D
+1E90C ToLower 1E92E
+1E90D ToLower 1E92F
+1E90E ToLower 1E930
+1E90F ToLower 1E931
+1E910 ToLower 1E932
+1E911 ToLower 1E933
+1E912 ToLower 1E934
+1E913 ToLower 1E935
+1E914 ToLower 1E936
+1E915 ToLower 1E937
+1E916 ToLower 1E938
+1E917 ToLower 1E939
+1E918 ToLower 1E93A
+1E919 ToLower 1E93B
+1E91A ToLower 1E93C
+1E91B ToLower 1E93D
+1E91C ToLower 1E93E
+1E91D ToLower 1E93F
+1E91E ToLower 1E940
+1E91F ToLower 1E941
+1E920 ToLower 1E942
+1E921 ToLower 1E943
+1E922 ToUpper 1E900
+1E923 ToUpper 1E901
+1E924 ToUpper 1E902
+1E925 ToUpper 1E903
+1E926 ToUpper 1E904
+1E927 ToUpper 1E905
+1E928 ToUpper 1E906
+1E929 ToUpper 1E907
+1E92A ToUpper 1E908
+1E92B ToUpper 1E909
+1E92C ToUpper 1E90A
+1E92D ToUpper 1E90B
+1E92E ToUpper 1E90C
+1E92F ToUpper 1E90D
+1E930 ToUpper 1E90E
+1E931 ToUpper 1E90F
+1E932 ToUpper 1E910
+1E933 ToUpper 1E911
+1E934 ToUpper 1E912
+1E935 ToUpper 1E913
+1E936 ToUpper 1E914
+1E937 ToUpper 1E915
+1E938 ToUpper 1E916
+1E939 ToUpper 1E917
+1E93A ToUpper 1E918
+1E93B ToUpper 1E919
+1E93C ToUpper 1E91A
+1E93D ToUpper 1E91B
+1E93E ToUpper 1E91C
+1E93F ToUpper 1E91D
+1E940 ToUpper 1E91E
+1E941 ToUpper 1E91F
+1E942 ToUpper 1E920
+1E943 ToUpper 1E921
+1E900..1E94B Graphic
+1E950..1E959 Graphic
+1E95E..1E95F Graphic
+1EC71..1ECB4 Graphic
+1ED01..1ED3D Graphic
+1EE00..1EE03 Graphic
+1EE05..1EE1F Graphic
+1EE21..1EE22 Graphic
+1EE24 Graphic
+1EE27 Graphic
+1EE29..1EE32 Graphic
+1EE34..1EE37 Graphic
+1EE39 Graphic
+1EE3B Graphic
+1EE42 Graphic
+1EE47 Graphic
+1EE49 Graphic
+1EE4B Graphic
+1EE4D..1EE4F Graphic
+1EE51..1EE52 Graphic
+1EE54 Graphic
+1EE57 Graphic
+1EE59 Graphic
+1EE5B Graphic
+1EE5D Graphic
+1EE5F Graphic
+1EE61..1EE62 Graphic
+1EE64 Graphic
+1EE67..1EE6A Graphic
+1EE6C..1EE72 Graphic
+1EE74..1EE77 Graphic
+1EE79..1EE7C Graphic
+1EE7E Graphic
+1EE80..1EE89 Graphic
+1EE8B..1EE9B Graphic
+1EEA1..1EEA3 Graphic
+1EEA5..1EEA9 Graphic
+1EEAB..1EEBB Graphic
+1EEF0..1EEF1 Graphic
+1F000..1F02B Graphic
+1F030..1F093 Graphic
+1F0A0..1F0AE Graphic
+1F0B1..1F0BF Graphic
+1F0C1..1F0CF Graphic
+1F0D1..1F0F5 Graphic
+1F100..1F1AE Graphic
+1F1E6..1F202 Graphic
+1F210..1F23B Graphic
+1F240..1F248 Graphic
+1F250..1F251 Graphic
+1F260..1F265 Graphic
+1F300..1F6D9 Graphic
+1F6DC..1F6EC Graphic
+1F6F0..1F6FC Graphic
+1F700..1F7DB Graphic
+1F7E0..1F7EB Graphic
+1F7F0..1F80B Graphic
+1F810..1F847 Graphic
+1F850..1F859 Graphic
+1F860..1F887 Graphic
+1F890..1F8AD Graphic
+1F8B0..1F8BB Graphic
+1F8C0..1F8C1 Graphic
+1F8D0..1F8D8 Graphic
+1F900..1FA57 Graphic
+1FA60..1FA6D Graphic
+1FA70..1FA7C Graphic
+1FA80..1FAC6 Graphic
+1FAC8 Graphic
+1FACC..1FADD Graphic
+1FADF..1FAEB Graphic
+1FAEF..1FAFA Graphic
+1FB00..1FB92 Graphic
+1FB94..1FBFA Graphic
+20000..2A6DF Graphic
+2A700..2B81E Graphic
+2B820..2CEAD Graphic
+2CEB0..2EBE0 Graphic
+2EBF0..2EE5D Graphic
+2F800..2FA1D Graphic
+30000..3134A Graphic
+31350..33479 Graphic
+3D000..3FC3F Graphic
+E0100..E01EF Graphic
+F0000..FFFFD Graphic
+100000..10FFFD Graphic

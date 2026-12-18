@@ -1110,6 +1110,12 @@ impl Compiler {
                 _ => self.types.ptr(VOID),
             }));
         }
+        if self.runtime && name == "__rcc_wide_table" {
+            let bytes = include_bytes!(concat!(env!("OUT_DIR"), "/wide.bin"));
+            let p = self.module.data(bytes);
+            self.emit(Global(p));
+            return Ok(val(self.types.pointer(UINT, true)));
+        }
         if self.runtime && matches!(name.as_str(), "__rcc_power_table" | "__rcc_two_over_pi") {
             let bytes: &[u8] = if name == "__rcc_two_over_pi" {
                 include_bytes!(concat!(env!("OUT_DIR"), "/invpi.bin"))
