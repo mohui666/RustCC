@@ -694,6 +694,24 @@ fn run_native(name: &str, elf: &[u8], args: &[&str]) -> Result<std::process::Out
 }
 
 #[test]
+fn native_byte_vectors() -> Result {
+    let Some(target) = Target::NATIVE else {
+        return Ok(());
+    };
+    let src = include_str!("byte_vectors.c");
+    let mut program = analyze(src).map_err(|e| e.render("byte_vectors.c", src))?;
+    for level in [0, 2] {
+        if level == 2 {
+            program.optimize_size_and_calls();
+        }
+        let binary = program.executable(target).map_err(|e| e.message)?;
+        let output = run_native("bytes", &binary, &[])?;
+        assert!(output.status.success(), "-O{level}: {output:?}");
+    }
+    Ok(())
+}
+
+#[test]
 fn unicode_scalar_conversions() -> Result {
     fn expected(step: usize) -> String {
         let mut count = 0u32;

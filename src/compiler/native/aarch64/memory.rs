@@ -55,13 +55,23 @@ impl Arm<'_> {
         // group: all eight vectors are loaded before the first store.
         let mut bulk_done = None;
         if bulk {
-            self.emit(if backward { 0xf102405f } else { 0xf102005f });
+            self.emit(0xf102405f);
             let short = self.hole(0x54000003);
             if backward {
                 // Align the descending stores while preserving a short
                 // unaligned suffix. Delay its write until all loads finish.
                 self.mov(8, 3);
                 self.code(&[0x3cdf0038, 0x92400c69, 0xcb090042, 0xcb090021, 0xcb090063]);
+            } else {
+                // Keep the leading bytes until the bulk copy is complete.
+                // The first aligned store may overlap the unaligned head.
+                if !fill {
+                    self.emit(0x3dc00038);
+                }
+                self.code(&[0xcb0303e9, 0x92400d29, 0x8b090063, 0xcb090042]);
+                if !fill {
+                    self.emit(0x8b090021);
+                }
             }
             // Preserve the final 128 bytes in registers. A partial block
             // at the end may overlap the preceding store, including for
@@ -85,11 +95,11 @@ impl Arm<'_> {
                 self.code(&[0xad7f1c26, 0xad7e1424, 0xad7d0c22, 0xadfc0420]);
                 self.code(&[0xad3f1c66, 0xad3e1464, 0xad3d0c62, 0xadbc0460]);
             } else if fill {
-                self.code(&[0xad030060, 0xad020060, 0xad010060, 0xac840060]);
+                self.code(&[0xad000060, 0xad010060, 0xad020060, 0xad030060, 0x91020063]);
             } else if kind == Bytes::Copy {
                 self.code(&[
-                    0xad431c26, 0xad421424, 0xad031c66, 0xad021464, 0xad410c22, 0xacc40420,
-                    0xad010c62, 0xac840460,
+                    0xad400420, 0xad410c22, 0xad000460, 0xad010c62, 0xad421424, 0xad431c26,
+                    0x91020021, 0xad021464, 0xad031c66, 0x91020063,
                 ]);
             } else {
                 self.code(&[0xad431c26, 0xad421424, 0xad410c22, 0xacc40420]);
@@ -108,6 +118,8 @@ impl Arm<'_> {
             }
             if backward {
                 self.emit(0x3c9f0118);
+            } else {
+                self.emit(if fill { 0x3d800000 } else { 0x3d800018 });
             }
             bulk_done = Some(self.hole(0x14000000));
             self.here(short);
@@ -154,15 +166,38 @@ impl Arm<'_> {
             self.here(p)
         }
     }
+    // Align each load so that reading through the terminator never enters
+    // the following page. SHRN collects four bits per byte in address order.
+    fn string_length(&mut self) {
+        const ZEROES: &[u32] = &[0x4e209800, 0x0f0c8400, 0x9e660005];
+        self.pop(0);
+        self.mov(4, 0);
+        self.emit(0x927cec03); // x3 = floor(s, 16)
+        let head = self.pos();
+        self.code(&[0x3dc00060, 0xd37ef486]); // q0 = *x3, x6 = x4 << 2
+        self.code(ZEROES);
+        self.emit(0x9ac624a5); // discard bytes preceding s
+        let first = self.hole(0xb5000005);
+        self.add(3, 3, 16);
+        self.mov(4, 3);
+        self.emit(0xf240147f);
+        self.back(0x54000001, head);
+        let block = self.pos();
+        self.code(&[0xad410c62, 0xacc20460]);
+        // Three UMINP instructions reduce each four-byte group to its minimum.
+        self.code(&[0x6e21ac00, 0x6e23ac42, 0x6e22ac00]);
+        self.code(ZEROES);
+        self.back(0xb4000005, block);
+        self.add(3, 3, -64);
+        self.code(&[0xdac000a5, 0xdac010a5, 0x927e0ca5]); // ctz(x5) & 60
+        self.code(&[0x8b050064, 0xbd400080]); // x4 = group, s0 = *x4
+        self.code(ZEROES);
+        self.here(first);
+        self.code(&[0xcb000080, 0xdac000a5, 0xdac010a5, 0x8b450800]);
+    }
     pub(super) fn bytes(&mut self, op: Bytes) {
         if op == Bytes::Length {
-            self.pop(0);
-            self.mov(3, 0);
-            let start = self.pos();
-            self.emit(0x38401465);
-            self.back(0x35000005, start);
-            self.emit(0xcb000060);
-            self.add(0, 0, -1);
+            self.string_length();
         } else {
             self.pop(2);
             self.pop(1);

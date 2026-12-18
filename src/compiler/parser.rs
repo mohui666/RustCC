@@ -272,7 +272,13 @@ impl Compiler {
         Ok(slot)
     }
     fn data(&mut self, n: usize, align: usize) -> Result<usize> {
-        let align = align.max(if n >= 16 { 16 } else { 8 });
+        let align = align.max(if n >= 256 {
+            64
+        } else if n >= 16 {
+            16
+        } else {
+            8
+        });
         let base = self.module.zero_size.next_multiple_of(align);
         if n == 0 || base.saturating_add(n) > MAX_OFFSET {
             return Err(self.err("invalid static object size"));

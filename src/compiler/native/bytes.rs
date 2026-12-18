@@ -1,4 +1,4 @@
-//! Byte operations with SSE2 fallback and runtime-selected AVX2 loops. Loads and
+//! Byte operations with SSE2 fallback and runtime-selected AVX2/AVX-512 loops. Loads and
 //! stores have the same bounds as the C operation, including short tails.
 use super::*;
 
@@ -30,7 +30,8 @@ impl Encoder {
     fn copy_blocks(&mut self, op: Bytes) {
         let fill = op == Bytes::Fill;
         self.raw(&[0x59, if fill { 0x58 } else { 0x5e }, 0x5f, 0x57]);
-        let fast = (self.target.is_linux()).then(|| self.avx_copy(op));
+        let fast = (self.target != Target::RustLinux)
+            .then(|| [self.avx_copy(op, true), self.avx_copy(op, false)]);
         let done = if op == Bytes::Move {
             // If (dst-src) >= count the ranges are safe for forward copy.
             self.raw(&[0x48, 0x89, 0xfa, 0x48, 0x29, 0xf2, 0x48, 0x39, 0xca]);
@@ -81,8 +82,10 @@ impl Encoder {
         if let Some(p) = done {
             self.forward(p);
         }
-        if let Some(jump) = fast {
-            self.here(jump);
+        if let Some(jumps) = fast {
+            for jump in jumps {
+                self.here(jump);
+            }
         }
     }
     fn search_blocks(&mut self, op: Bytes) {
@@ -99,7 +102,8 @@ impl Encoder {
         } else {
             self.raw(&[0x59, 0x58, 0x5f]);
         }
-        let fast = (!length && self.target.is_linux()).then(|| self.avx_search(cmp));
+        let fast = (!length && self.target != Target::RustLinux)
+            .then(|| [self.avx_search(cmp, true), self.avx_search(cmp, false)]);
         let short = if length {
             None
         } else {
@@ -181,92 +185,140 @@ impl Encoder {
             self.forward(done);
             self.raw(&[0x57]);
         }
-        if let Some(jump) = fast {
-            self.here(jump);
+        if let Some(jumps) = fast {
+            for jump in jumps {
+                self.here(jump);
+            }
         }
     }
 
-    fn large_buffer(&mut self) -> [usize; 2] {
-        self.raw(&[0x48, 0x81, 0xf9, 128, 0, 0, 0, 0x0f, 0x82]);
-        let small = self.hole();
-        self.raw(&[0x41, 0x83, 0xff, 2, 0x0f, 0x82]);
-        [small, self.hole()]
-    }
-    fn ymm_transfer(&mut self, store: bool, reg: u8, index: Option<u8>, off: i8) {
-        // VMOVDQU ymm, [rsi+index+off] or [rdi+index+off], ymm.
-        self.raw(&[
-            0xc5,
-            if reg >= 8 { 0x7e } else { 0xfe },
-            if store { 0x7f } else { 0x6f },
-        ]);
+    // Width applies to both instruction selection and EVEX compressed
+    // displacements. A displacement unit always means one vector.
+    fn vector_transfer(&mut self, wide: bool, store: bool, reg: u8, index: Option<u8>, lane: i8) {
+        if wide {
+            self.raw(&[0x62, if reg >= 8 { 0x71 } else { 0xf1 }, 0xfe, 0x48]);
+        } else {
+            self.raw(&[0xc5, if reg >= 8 { 0x7e } else { 0xfe }]);
+        }
+        self.raw(&[if store { 0x7f } else { 0x6f }]);
         let base = 6 + u8::from(store);
-        let mode = 0x40 | ((reg & 7) << 3);
+        let mode = (if lane == 0 { 0 } else { 0x40 }) | ((reg & 7) << 3);
         if let Some(i) = index {
             self.raw(&[mode | 4, base | (i << 3)]);
         } else {
             self.raw(&[mode | base]);
         }
-        self.raw(&[off as u8]);
+        if lane != 0 {
+            self.raw(&[if wide { lane } else { lane * 32 } as u8]);
+        }
     }
-    fn avx_copy(&mut self, op: Bytes) -> usize {
-        let fallback = self.large_buffer();
-        let fill = op == Bytes::Fill;
-        let mov = op == Bytes::Move;
-        // RDX is the aligned offset, RCX the end relative to RDI.
-        // Save both boundary blocks before copying when overlap is legal.
-        if fill {
+    fn buffer_guard(&mut self, wide: bool, min: i32) -> [usize; 2] {
+        self.raw(&[0x48, 0x81, 0xf9]);
+        self.int(min);
+        self.raw(&[0x0f, 0x82]);
+        let small = self.hole();
+        self.raw(&[0x41, 0x83, 0xff, if wide { 3 } else { 2 }, 0x0f, 0x82]);
+        [small, self.hole()]
+    }
+    fn broadcast(&mut self, wide: bool) {
+        if wide {
+            self.raw(&[0x62, 0xf2, 0x7d, 0x48, 0x7a, 0xc0]);
+        } else {
             self.raw(&[0xc5, 0xf9, 0x6e, 0xc0, 0xc4, 0xe2, 0x7d, 0x78, 0xc0]);
         }
+    }
+    fn avx_copy(&mut self, op: Bytes, wide: bool) -> usize {
+        let width = if wide { 64i32 } else { 32 };
+        let block = 4 * width;
+        let fallback = self.buffer_guard(wide, block);
+        let fill = op == Bytes::Fill;
+        if fill {
+            self.broadcast(wide);
+        }
         let mut backward_end = None;
-        if mov {
+        if op == Bytes::Move {
+            // Only positive overlap needs descending stores. Save the
+            // unaligned suffix and the first whole block before stores.
             self.raw(&[
                 0x48, 0x89, 0xfa, 0x48, 0x29, 0xf2, 0x48, 0x39, 0xca, 0x0f, 0x83,
             ]);
             let forward = self.hole();
-            self.ymm_transfer(false, 8, Some(1), -32);
-            for i in 0..4 {
-                self.ymm_transfer(false, i + 4, None, (i * 32) as i8);
+            self.vector_transfer(wide, false, 8, Some(1), -1);
+            for lane in 0..4 {
+                self.vector_transfer(wide, false, lane + 4, None, lane as i8);
             }
             self.raw(&[
-                0x48, 0x8d, 0x14, 0x0f, 0x48, 0x83, 0xe2, 0xe0, 0x48, 0x29, 0xfa,
+                0x48,
+                0x8d,
+                0x14,
+                0x0f,
+                0x48,
+                0x83,
+                0xe2,
+                (-width) as u8,
+                0x48,
+                0x29,
+                0xfa,
             ]);
-            let test = self.bytes.len();
-            self.raw(&[0x48, 0x81, 0xfa, 128, 0, 0, 0]);
+            self.raw(&[0x48, 0x81, 0xfa]);
+            self.int(block);
             let finish = self.short_branch(0x76);
-            self.raw(&[0x48, 0x83, 0xc2, 128]);
-            self.ymm_group(false);
-            self.back(0xeb, test);
+            let start = self.bytes.len();
+            self.raw(&[0x48, 0x81, 0xea]);
+            self.int(block);
+            self.vector_group(wide, false);
+            self.raw(&[0x48, 0x81, 0xfa]);
+            self.int(block);
+            self.back(0x77, start);
             self.forward(finish);
-            for i in 0..4 {
-                self.ymm_transfer(true, i + 4, None, (i * 32) as i8);
+            for lane in 0..4 {
+                self.vector_transfer(wide, true, lane + 4, None, lane as i8);
             }
-            self.ymm_transfer(true, 8, Some(1), -32);
+            self.vector_transfer(wide, true, 8, Some(1), -1);
             self.raw(&[0xe9]);
             backward_end = Some(self.hole());
             self.here(forward);
         }
-        self.raw(&[0x48, 0x83, 0xc1, 128]);
+        self.raw(&[0x48, 0x81, 0xe9]);
+        self.int(block);
         if !fill {
-            self.ymm_transfer(false, 8, None, 0);
-            for i in 0..4 {
-                self.ymm_transfer(false, i + 4, Some(1), (i * 32) as i8);
+            self.vector_transfer(wide, false, 8, None, 0);
+            for lane in 0..4 {
+                self.vector_transfer(wide, false, lane + 4, Some(1), lane as i8);
             }
         }
-        // (-dst)&31 is the first aligned store. Remainders are covered
-        // by the first 32 and last 128 bytes without crossing the range.
-        self.raw(&[0x89, 0xfa, 0xf7, 0xda, 0x83, 0xe2, 31, 0x48, 0x39, 0xca]);
+        self.raw(&[
+            0x89,
+            0xfa,
+            0xf7,
+            0xda,
+            0x83,
+            0xe2,
+            width as u8 - 1,
+            0x48,
+            0x39,
+            0xca,
+        ]);
         let finish = self.short_branch(0x73);
         let start = self.bytes.len();
-        self.ymm_group(fill);
-        self.raw(&[0x48, 0x83, 0xea, 128, 0x48, 0x39, 0xca]);
+        self.vector_group(wide, fill);
+        self.raw(&[0x48, 0x81, 0xc2]);
+        self.int(block);
+        self.raw(&[0x48, 0x39, 0xca]);
         self.back(0x72, start);
         self.forward(finish);
-        for i in 0..4 {
-            self.ymm_transfer(true, if fill { 0 } else { i + 4 }, Some(1), (i * 32) as i8);
+        for lane in 0..4 {
+            self.vector_transfer(
+                wide,
+                true,
+                if fill { 0 } else { lane + 4 },
+                Some(1),
+                lane as i8,
+            );
         }
-        self.ymm_transfer(true, if fill { 0 } else { 8 }, None, 0);
-        if let Some(complete) = backward_end {
-            self.here(complete);
+        self.vector_transfer(wide, true, if fill { 0 } else { 8 }, None, 0);
+        if let Some(done) = backward_end {
+            self.here(done);
         }
         self.raw(&[0xc5, 0xf8, 0x77, 0xe9]);
         let done = self.hole();
@@ -275,64 +327,89 @@ impl Encoder {
         }
         done
     }
-    fn ymm_group(&mut self, fill: bool) {
+    fn vector_group(&mut self, wide: bool, fill: bool) {
         if !fill {
-            for i in 0..4 {
-                self.ymm_transfer(false, i, Some(2), (i * 32) as i8);
+            for lane in 0..4 {
+                self.vector_transfer(wide, false, lane, Some(2), lane as i8);
             }
         }
-        for i in 0..4 {
-            self.ymm_transfer(true, if fill { 0 } else { i }, Some(2), (i * 32) as i8);
+        for lane in 0..4 {
+            self.vector_transfer(wide, true, if fill { 0 } else { lane }, Some(2), lane as i8);
         }
     }
-    fn avx_search(&mut self, cmp: bool) -> usize {
-        let fallback = self.large_buffer();
+    fn avx_search(&mut self, cmp: bool, wide: bool) -> usize {
+        let fallback = self.buffer_guard(wide, 128);
         if !cmp {
-            self.raw(&[0xc5, 0xf9, 0x6e, 0xc0, 0xc4, 0xe2, 0x7d, 0x78, 0xc0]);
+            self.broadcast(wide);
         }
         let start = self.bytes.len();
-        // Compare four vectors and test their combined mask only once.
-        for reg in 1..=4 {
-            let off = (reg - 1) * 32;
+        if wide {
+            // K1:K2 hold one bit per byte, set on a hit or inequality.
             if cmp {
-                self.ymm_transfer(false, reg, None, off as i8);
+                self.vector_transfer(true, false, 1, None, 0);
+                self.vector_transfer(true, false, 2, None, 1);
+                self.raw(&[
+                    0x62, 0xf3, 0x75, 0x48, 0x3f, 0x0f, 0x04, 0x62, 0xf3, 0x6d, 0x48, 0x3f, 0x57,
+                    0x01, 0x04,
+                ]);
+            } else {
+                self.raw(&[
+                    0x62, 0xf1, 0x7d, 0x48, 0x74, 0x0f, 0x62, 0xf1, 0x7d, 0x48, 0x74, 0x57, 0x01,
+                ]);
             }
+            self.raw(&[0xc4, 0xe1, 0xf8, 0x98, 0xca]); // kortestq k1,k2
+        } else {
+            for reg in 1..=4 {
+                if cmp {
+                    self.vector_transfer(false, false, reg, None, (reg - 1) as i8);
+                }
+                self.raw(&[
+                    0xc5,
+                    if cmp { 0xfd ^ (reg << 3) } else { 0xfd },
+                    0x74,
+                    0x47 | (reg << 3),
+                    (reg - 1) * 32,
+                ]);
+            }
+            let op = if cmp { 0xdb } else { 0xeb };
             self.raw(&[
-                0xc5,
-                if cmp { 0xfd ^ (reg << 3) } else { 0xfd },
-                0x74,
-                0x47 | (reg << 3),
-                off,
+                0xc5, 0xf5, op, 0xea, 0xc5, 0xe5, op, 0xf4, 0xc5, 0xd5, op, 0xee,
             ]);
+            self.ymm_mask(5, cmp);
         }
-        let combine = if cmp { 0xdb } else { 0xeb }; // VPAND or VPOR
-        self.raw(&[
-            0xc5, 0xf5, combine, 0xea, 0xc5, 0xe5, combine, 0xf4, 0xc5, 0xd5, combine, 0xee,
-        ]);
-        self.ymm_mask(5, cmp);
         let found = self.short_branch(0x75);
         if cmp {
             self.raw(&[0x48, 0x83, 0xee, 128]);
         }
-        self.raw(&[
-            0x48, 0x83, 0xef, 128, 0x48, 0x83, 0xc1, 128, 0x48, 0x81, 0xf9, 128, 0, 0, 0,
-        ]);
+        self.raw(&[0x48, 0x83, 0xef, 128, 0x48, 0x83, 0xc1, 128]);
+        let empty = self.short_branch(0x74);
+        self.raw(&[0x48, 0x81, 0xf9, 128, 0, 0, 0]);
         self.back(0x73, start);
-        self.raw(&[0xc5, 0xf8, 0x77, 0xe9]);
-        let tail = self.hole();
-        self.forward(found);
-        // Collapse the matching block into two 64-bit masks. BSF's result
-        // for an empty mask is never consumed. At least one is nonempty.
-        // Select the first match without data-dependent per-lane branches.
-        self.raw(&[
-            0xc5, 0xfd, 0xd7, 0xd1, 0xc5, 0xfd, 0xd7, 0xca, // EDX, ECX
-            0xc5, 0xfd, 0xd7, 0xc3, 0xc5, 0x7d, 0xd7, 0xc4, // EAX, R8D
-            0xc5, 0xf8, 0x77, 0x48, 0xc1, 0xe1, 32, 0x49, 0xc1, 0xe0, 32, 0x48, 0x09, 0xca, 0x4c,
-            0x09, 0xc0,
-        ]);
+        // Inspect the last 128 bytes in bounds. The overlapping prefix
+        // was already proven nonmatching by the loop.
         if cmp {
-            self.raw(&[0x48, 0xf7, 0xd2, 0x48, 0xf7, 0xd0]);
+            self.raw(&[0x48, 0x8d, 0x74, 0x0e, 0x80]);
         }
+        self.raw(&[0x48, 0x8d, 0x7c, 0x0f, 0x80, 0xb9, 128, 0, 0, 0, 0xe9]);
+        let again = self.hole();
+        self.patch(again, start);
+        self.forward(empty);
+        self.raw(&[0x31, 0xc0, 0x50, 0xe9]);
+        let end = self.hole();
+        self.forward(found);
+        if wide {
+            self.raw(&[0xc4, 0xe1, 0xfb, 0x93, 0xd1, 0xc4, 0xe1, 0xfb, 0x93, 0xc2]);
+        } else {
+            self.raw(&[
+                0xc5, 0xfd, 0xd7, 0xd1, 0xc5, 0xfd, 0xd7, 0xca, 0xc5, 0xfd, 0xd7, 0xc3, 0xc5, 0x7d,
+                0xd7, 0xc4, 0x48, 0xc1, 0xe1, 32, 0x49, 0xc1, 0xe0, 32, 0x48, 0x09, 0xca, 0x4c,
+                0x09, 0xc0,
+            ]);
+            if cmp {
+                self.raw(&[0x48, 0xf7, 0xd2, 0x48, 0xf7, 0xd0]);
+            }
+        }
+        // At least one mask is nonempty, prefer the lower half.
         self.raw(&[
             0x48, 0x0f, 0xbc, 0xc0, 0x83, 0xc0, 64, 0x48, 0x0f, 0xbc, 0xd2, 0x0f, 0x44, 0xd0,
         ]);
@@ -343,9 +420,9 @@ impl Encoder {
         } else {
             self.raw(&[0x48, 0x01, 0xd7, 0x57]);
         }
-        self.raw(&[0xe9]);
+        self.here(end);
+        self.raw(&[0xc5, 0xf8, 0x77, 0xe9]);
         let done = self.hole();
-        self.here(tail);
         for pos in fallback {
             self.here(pos);
         }

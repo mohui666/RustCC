@@ -25,8 +25,8 @@ impl Address<'_> {
 }
 impl Encoder {
     // R15D is reserved for CPU capabilities in the private ABI. RustLinux
-    // uses only baseline SSE2. Linux AVX requires both hardware support and
-    // OS preservation of the XMM and YMM state, tested via XGETBV.
+    // uses only baseline SSE2. AVX requires hardware and OS support for
+    // the relevant XCR0 state. Level 3 enables AVX-512F and AVX-512BW.
     pub(super) fn cpu_features(&mut self) {
         self.raw(&[0x45, 0x31, 0xff]);
         if self.target == Target::RustLinux {
@@ -41,13 +41,22 @@ impl Encoder {
         ]);
         let sse = self.hole();
         self.raw(&[
-            0x31, 0xc9, 0x0f, 0x01, 0xd0, 0x83, 0xe0, 6, 0x83, 0xf8, 6, 0x0f, 0x85,
+            0x31, 0xc9, 0x0f, 0x01, 0xd0, 0x41, 0x89, 0xc0, 0x83, 0xe0, 6, 0x83, 0xf8, 6, 0x0f,
+            0x85,
         ]);
         let state = self.hole();
         self.raw(&[
-            0xb8, 7, 0, 0, 0, 0x31, 0xc9, 0x0f, 0xa2, 0xf6, 0xc3, 32, 0x74, 3, 0x41, 0xff, 0xc7,
+            0xb8, 7, 0, 0, 0, 0x31, 0xc9, 0x0f, 0xa2, 0xf6, 0xc3, 32, 0x0f, 0x84,
         ]);
-        for p in [basic, sse, state] {
+        let no_avx2 = self.hole();
+        self.raw(&[
+            0x41, 0xff, 0xc7, // AVX2
+            0x41, 0x80, 0xe0, 0xe0, 0x41, 0x80, 0xf8, 0xe0, 0x75, 17, // opmask and ZMM state
+            0x81, 0xe3, 0, 0, 1, 0x40, 0x81, 0xfb, 0, 0, 1, 0x40, 0x75,
+            3, // leaf 7 EBX[16,30]
+            0x41, 0xff, 0xc7,
+        ]);
+        for p in [basic, sse, state, no_avx2] {
             self.here(p);
         }
     }

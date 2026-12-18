@@ -78,11 +78,18 @@ impl Program {
     pub fn optimize_size_and_calls(&mut self) {
         use compiler::ir::Op::*;
         self.optimize();
+        let mut uses = alloc::vec![0usize;self.0.funcs.len()];
+        for op in self.0.funcs.iter().flat_map(|f| &f.ops) {
+            if let Direct(id, _) | Func(id) = *op {
+                uses[id] += 1;
+            }
+        }
         let bodies: Vec<_> = self
             .0
             .funcs
             .iter()
-            .map(|func| {
+            .enumerate()
+            .map(|(id, func)| {
                 let n = func.params;
                 let end = func.ops.iter().position(|x| matches!(x, Ret))?;
                 if end < n || end > 12 {
@@ -95,6 +102,11 @@ impl Program {
                     .all(|(i, op)| matches!(op,Local(pos,_) if *pos==(i+1)*8))
                 {
                     return None;
+                }
+                // A single-use memory wrapper can be replaced in place
+                // without duplicating the vectorized implementation.
+                if func.runtime && uses[id] == 1 && matches!(body, [Memory(_)]) {
+                    return Some((n, body.to_vec()));
                 }
                 if !body
                     .iter()
