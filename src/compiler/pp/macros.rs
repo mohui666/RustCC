@@ -73,8 +73,8 @@ impl<'a> Scan<'a> {
             ..Self::default()
         }
     }
-    fn finish(&mut self, active: &mut alloc::collections::BTreeSet<&'a str>) {
-        while self.end.last().is_some_and(|&(n, _)| n >= self.input.len()) {
+    fn finish(&mut self, active: &mut alloc::collections::BTreeSet<&'a str>, remaining: usize) {
+        while self.end.last().is_some_and(|&(n, _)| n >= remaining) {
             active.remove(self.end.pop().unwrap().1);
         }
     }
@@ -273,7 +273,7 @@ impl Preprocessor {
         // becomes disabled. Suspended calls live on the heap.
         let mut parents: Vec<(Scan<'_>, Call<'_>, usize)> = Vec::new();
         loop {
-            scan.finish(&mut active);
+            scan.finish(&mut active, scan.input.len());
             let mut call = if let Some(mut word) = scan.input.pop() {
                 let at = word.at;
                 let name = word.s.as_str();
@@ -334,7 +334,10 @@ impl Preprocessor {
                         continue;
                     }
                     let args = scan.arguments(def, at)?;
-                    scan.finish(&mut active);
+                    // The closing parenthesis still belongs to every
+                    // replacement ending at that token. Keep those names
+                    // disabled during argument expansion AND rescan.
+                    scan.finish(&mut active, scan.input.len() + 1);
                     args
                 } else {
                     if !def.body.iter().any(|w| w.s == "##") {

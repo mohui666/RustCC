@@ -1467,38 +1467,12 @@ impl Compiler {
                         )?;
                         ty = actual;
                         pending = Some(init);
-                    } else if storage != Storage::External {
+                    } else if !file && storage != Storage::External {
                         return Err(self.err("incomplete array"));
                     }
                 }
                 let n = self.types.size(ty);
-                let external = storage == Storage::External || file && storage != Storage::Internal;
-                if external
-                    && requested != 0
-                    && let Some(previous) = self.aligned_globals.insert(name.clone(), requested)
-                    && previous != requested
-                {
-                    return Err(self.err("conflicting alignment declarations"));
-                }
-                let alignment = if external {
-                    self.aligned_globals.get(&name).copied().unwrap_or(0)
-                } else {
-                    requested
-                }
-                .max(self.types.align(ty));
-                let header = if thread { tls_header(alignment) } else { 0 };
-                let storage_bytes = if thread {
-                    n.max(1).saturating_mul(2).saturating_add(header)
-                } else {
-                    n
-                };
-                let location = |offset| {
-                    if thread {
-                        Loc::Thread(offset + header)
-                    } else {
-                        Loc::Global(offset)
-                    }
-                };
+                let alignment = requested.max(self.types.align(ty));
                 let persistent = file || matches!(storage, Storage::External | Storage::Internal);
                 if persistent {
                     self.module.zero_align = self.module.zero_align.max(alignment);
@@ -1522,104 +1496,45 @@ impl Compiler {
                     Loc::Dynamic(slot, alignment)
                 } else if !persistent {
                     Loc::Local(self.aligned_slot(n, alignment)?)
-                } else if storage == Storage::Internal {
-                    location(self.data(storage_bytes, alignment)?)
-                } else {
-                    let sym = if let Some(sym) = self.globals.names.get(&name).copied() {
-                        if matches!(sym.loc, Loc::Thread(_)) != thread {
-                            return Err(self.err("conflicting thread_local declarations"));
-                        }
-                        if !self.types.compatible(sym.ty, ty) {
-                            return Err(
-                                self.err(&format!("conflicting global declaration for {name}"))
-                            );
-                        }
-                        if n > 0
-                            && (self.types.size(sym.ty) == 0
-                                || matches!(sym.loc, Loc::Global(g)|Loc::Thread(g) if !g.is_multiple_of(alignment)))
-                            && let Loc::Global(old) | Loc::Thread(old) = sym.loc
-                        {
-                            let new = self.data(storage_bytes, alignment)? + header;
-                            self.tls.remove(&old);
-                            for sym in
-                                self.statics.names.values_mut().chain(
-                                    self.scopes.iter_mut().flat_map(|s| s.names.values_mut()),
-                                )
-                            {
-                                if matches!(sym.loc,Loc::Global(pos)|Loc::Thread(pos) if pos==old) {
-                                    sym.loc = location(new);
-                                }
-                            }
-                            for f in self
-                                .module
-                                .funcs
-                                .iter_mut()
-                                .chain([&mut self.init, &mut self.f])
-                            {
-                                for op in &mut f.ops {
-                                    if matches!(*op,Global(pos) if pos==old) {
-                                        *op = Global(new);
-                                    }
-                                }
-                            }
-                            let sym = Symbol {
-                                register: false,
-                                readonly,
-                                ty,
-                                loc: location(new),
-                            };
-                            self.globals.names.insert(name.to_owned(), sym);
-                            sym
-                        } else {
-                            sym
-                        }
-                    } else {
-                        let sym = Symbol {
-                            register: false,
-                            readonly,
-                            ty,
-                            loc: location(self.data(storage_bytes.max(1), alignment)?),
-                        };
-                        self.globals.names.insert(name.to_owned(), sym);
-                        sym
-                    };
-                    if storage != Storage::External || initialized {
-                        if initialized && self.defined.get(&name) == Some(&true) {
-                            return Err(self.err("duplicate object definition"));
-                        }
-                        self.defined
-                            .entry(name.to_owned())
-                            .and_modify(|val| *val |= initialized)
-                            .or_insert(initialized);
+                } else if !file && storage == Storage::Internal {
+                    if n == 0 {
+                        return Err(self.err("incomplete static object"));
                     }
-                    sym.loc
-                };
-                if let Loc::Thread(pos) = loc
-                    && (storage != Storage::External || initialized)
-                {
-                    self.tls.insert(pos, (n, alignment));
-                }
-                if !file || storage == Storage::Internal {
-                    self.bind(
-                        name.clone(),
-                        Symbol {
+                    let loc = self.static_slot(n, alignment, thread)?;
+                    if let Loc::Thread(pos) = loc {
+                        self.tls.insert(pos, (n, alignment));
+                    }
+                    loc
+                } else {
+                    let sym = self.linked_object(
+                        &name,
+                        super::objects::Declaration {
                             ty,
-                            loc,
                             readonly,
-                            register: storage == Storage::Register,
+                            thread,
+                            requested,
+                            internal: storage == Storage::Internal,
+                            external: storage == Storage::External,
+                            initialized,
                         },
                     )?;
-                } else if let Some(old) = self.statics.names.insert(
-                    name.clone(),
-                    Symbol {
-                        ty,
-                        loc,
-                        readonly,
-                        register: storage == Storage::Register,
-                    },
-                ) && !matches!(old.loc, Loc::Global(_) | Loc::Thread(_))
-                {
-                    return Err(self.err("conflicting object declaration"));
+                    ty = sym.ty;
+                    sym.loc
+                };
+                let sym = Symbol {
+                    ty,
+                    loc,
+                    readonly,
+                    register: storage == Storage::Register,
+                };
+                if file || storage == Storage::External {
+                    if let Some(old) = self.scope().names.insert(name.clone(), sym)
+                        && (old.loc.address().is_none() || old.loc.address() != sym.loc.address())
+                    {
+                        return Err(self.err("conflicting object declaration"));
+                    }
+                } else {
+                    self.bind(name.clone(), sym)?;
                 }
                 if initialized {
                     if persistent {

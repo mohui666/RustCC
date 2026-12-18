@@ -536,5 +536,17 @@
 | alignment on bit field even zero | 6.7.6 | reject `bit-field` | PASS |
 | constexpr string exact representation | 6.7.2 | reject `exactly representable` | PASS |
 | empty array literal needs a bound | 6.5.3.6 | reject `invalid inferred array size` | PASS |
+| last nested replacement keeps macro disabled | 6.10.5.4 | run | PASS |
+| nested final call and continued tokens | 6.10.5.4 | run | PASS |
+| recursion edge closes after argument expansion | 6.10.5.4 | run | PASS |
+| internal tentative and extern declaration | 6.9.3 | run | PASS |
+| inherited static alignment and references | 6.7.6, 6.9.3 | run | PASS |
+| external tentative arrays | 6.9.3 | run | PASS |
+| completed tentative record | 6.9.3 | run | PASS |
+| tentative static array needs a bound | 6.9.3 | reject `incomplete object definition` | PASS |
+| two initialized internal definitions | 6.9.3 | reject `duplicate object definition` | PASS |
+| tentative declaration with changed type | 6.2.7, 6.9.3 | reject `conflicting global declaration` | PASS |
+| global qualifier consistency | 6.2.7, 6.9.3 | reject `conflicting global declaration` | PASS |
+| internal conflicting alignment | 6.7.6 | reject `conflicting alignment declarations` | PASS |
 
-534 / 534 matched expectations.
+546 / 546 matched expectations.

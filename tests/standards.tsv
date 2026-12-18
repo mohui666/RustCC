@@ -533,3 +533,15 @@ alignment on register even zero	6.7.6	reject	int main(){register alignas(0) int 
 alignment on bit field even zero	6.7.6	reject	struct S{alignas(0) int x:2;};int main(){}	bit-field
 constexpr string exact representation	6.7.2	reject	constexpr unsigned char s[]={"\xff"};int main(){}	exactly representable
 empty array literal needs a bound	6.5.3.6	reject	int main(){return sizeof(int[]){};}	invalid inferred array size
+last nested replacement keeps macro disabled	6.10.5.4	run	int head=40;\n#define REF(type,name) (name+2)\n#define head REF(int,head)\nint main(){return head!=42;}
+nested final call and continued tokens	6.10.5.4	run	#define USE(x) x\n#define EXPOSE() anchor\n#define ALIAS WRAP\n#define WRAP(x) x\nint anchor=5;\n#define anchor USE(EXPOSE())\nint main(){return anchor+ALIAS(ALIAS(6))!=11;}
+recursion edge closes after argument expansion	6.10.5.4	run	int value=18;\n#define ID(x) x\n#define EMIT(x) ID(x)\n#define value ID(EMIT(value))\nint main(){return value+value!=36;}
+internal tentative and extern declaration	6.9.3	run	static unsigned x;static unsigned x;extern unsigned x;unsigned *ref(){extern unsigned x;return &x;}static unsigned x=42;static unsigned x;int main(){return x!=42||ref()!=&x||*ref()!=42;}
+inherited static alignment and references	6.7.6, 6.9.3	run	#include <stdint.h>\nstatic int x;int *p=&x;int *get(){return &x;}static alignas(512) int x=77;extern int x;int main(){return (uintptr_t)p%512||p!=&x||p!=get()||*p!=77;}
+external tentative arrays	6.9.3	run	int a[];int k=9;int b[];int *before(){return &b[7];}int b[8];extern int b[];int main(){*before()=31;return sizeof b!=8*sizeof(int)||a[0]!=0||k!=9||b[7]!=31;}
+completed tentative record	6.9.3	run	struct S obj;int guard=31;struct S{int v[16];};int main(){obj.v[15]=27;return guard!=31||obj.v[15]!=27||obj.v[4];}
+tentative static array needs a bound	6.9.3	reject	static int a[];int main(){}	incomplete object definition
+two initialized internal definitions	6.9.3	reject	static int a=2;static int a=3;int main(){}	duplicate object definition
+tentative declaration with changed type	6.2.7, 6.9.3	reject	static int a;static long a;int main(){}	conflicting global declaration
+global qualifier consistency	6.2.7, 6.9.3	reject	extern const int x;int x=7;int main(){}	conflicting global declaration
+internal conflicting alignment	6.7.6	reject	static alignas(32) int x;static alignas(64) int x=1;int main(){}	conflicting alignment declarations

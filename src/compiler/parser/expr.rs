@@ -1489,7 +1489,12 @@ impl Compiler {
             }
             Loc::Local(n) => self.emit(Addr(n)),
             Loc::Global(n) | Loc::Thread(n) => {
-                if self.globals.names.contains_key(&name) {
+                if self
+                    .globals
+                    .names
+                    .get(&name)
+                    .is_some_and(|s| s.loc.address() == Some(n))
+                {
                     self.external.entry(name).or_default().push(at);
                 }
                 self.emit(Global(n));

@@ -30,6 +30,7 @@ mod enumeration;
 mod expr;
 mod init;
 mod integer;
+mod objects;
 use integer::Integer;
 mod stmt;
 mod wide;
@@ -145,11 +146,10 @@ pub struct Compiler {
     ret: T,
     init: Function,
     tls: BTreeMap<usize, (usize, usize)>,
-    aligned_globals: BTreeMap<String, usize>,
+    objects: objects::Objects,
     labels: BTreeMap<String, (usize, bool)>,
     controls: Vec<(usize, Option<usize>)>,
     switches: Vec<Switch>,
-    defined: BTreeMap<String, bool>,
     external: BTreeMap<String, Vec<usize>>,
 }
 impl Compiler {
@@ -372,14 +372,13 @@ impl Compiler {
             self.declare(true)?;
         }
         self.ts.clear();
-        Ok(())
+        self.complete_objects()
     }
     #[cfg(not(target_os = "none"))]
     pub fn imports_only(&mut self) {
         self.init = Function::default();
-        self.defined.clear();
+        self.objects.imports_only();
         self.tls.clear();
-        self.aligned_globals.clear();
     }
     #[cfg(not(target_os = "none"))]
     pub fn linkage(&self) -> super::native::object::Linkage {
@@ -394,7 +393,7 @@ impl Compiler {
                         pos,
                         (
                             name.clone(),
-                            self.defined.contains_key(name),
+                            self.objects.defined(name),
                             if matches!(sym.loc, Loc::Thread(_)) {
                                 self.types.size(sym.ty).saturating_mul(2)
                             } else {
@@ -459,7 +458,7 @@ impl Compiler {
             return Err(error(0, "undefined main"));
         }
         for (n, refs) in &self.external {
-            if !refs.is_empty() && !self.defined.contains_key(n) {
+            if !refs.is_empty() && !self.objects.defined(n) {
                 return Err(error(0, format!("undefined object '{n}'")));
             }
         }
