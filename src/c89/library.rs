@@ -27,7 +27,7 @@ use alloc::{collections::BTreeSet, string::String, vec::Vec};
 pub fn header(name: &str, std: Standard) -> Option<&'static str> {
     macro_rules! h {
         ($file:literal) => {
-            include_str!(concat!("../../libc/include/", $file))
+            include_str!(concat!("../libc/include/", $file))
         };
     }
     Some(match name {
@@ -56,7 +56,7 @@ pub fn header(name: &str, std: Standard) -> Option<&'static str> {
     })
 }
 
-const SOURCE: &str = include_str!("../../libc/runtime.c");
+const SOURCE: &str = include_str!("../libc/runtime.c");
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Selection {
     Source,

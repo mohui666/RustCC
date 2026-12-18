@@ -49,7 +49,7 @@ shutdown
 
 - **解析与检查**　[语言规则](src/standard.rs)决定哪些特性可用。[编译入口](src/lib.rs)把源码交给预处理器和解析器。
 - **执行与链接**　[编译核心](src)将同一份中间表示交给解释器或原生后端。目标文件使用 RustCC 自己的调用约定。
-- **标准库**　[头文件](libc/include)和[运行库](libc/runtime.c)随编译器分发，链接时按需选取函数。
+- **标准库**　[头文件](src/libc/include)和[运行库](src/libc/runtime.c)随编译器分发，链接时按需选取函数。
 
 ## 验证与贡献
 
@@ -57,4 +57,4 @@ shutdown
 
 各语言模式都在完善中。[标准矩阵](docs/standards.md)逐项展示已验证的接受与拒绝行为，已知限制见[编译指南](docs/guide.md#仍有限制)。新增规则请参考[如何扩展标准支持](docs/contributing.md)。
 
-[历史驱动与基准](reference/)　·　[报告问题](https://github.com/mohui666/RustCC/issues)　·　[许可证](LICENSE)
+[历史驱动与基准](tests/reference/)　·　[报告问题](https://github.com/mohui666/RustCC/issues)　·　[许可证](LICENSE)

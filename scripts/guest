@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 export PATH="$HOME/.cargo/bin:/opt/homebrew/opt/llvm/bin:/usr/local/opt/llvm/bin:$PATH"
 export RUSTLINUX_VERSION=0.12
-pin=b249d4c3029f458577aae92c92cde95616e6dbdd
+pin=b0fa07ffdb44dcae52f73459ccb203c58b0d0e2d
 os="$PWD/target/guest/$pin"
 if [[ ! -f $os/target/012/root.img ]]; then
     mkdir -p "$os"
@@ -16,7 +16,7 @@ if [[ ! -f $os/target/012/root.img ]]; then
     git -C "$repo" archive "$pin" | tar xf - -C "$os"
     "$os/scripts/build.sh"
 fi
-rustc --edition=2024 --crate-name shared --crate-type rlib "$os/shared/src/lib.rs" -o target/libshared.rlib
+rustc --edition=2024 --crate-name shared --crate-type rlib "$os/crates/shared/src/lib.rs" -o target/libshared.rlib
 rustc --edition=2024 scripts/install.rs --extern shared=target/libshared.rlib -o target/install
 root=$(mktemp "$PWD/target/guest/disk.XXXXXX")
 trap 'rm -f "$root"' EXIT
@@ -25,14 +25,14 @@ cargo build --release --locked --offline --target x86_64-unknown-none
 cargo build --release --locked --offline
 PATH=/nonexistent target/release/rcc --target rustlinux examples/sieve.c -o target/cross
 for sample in c89 symbols; do
-    PATH=/nonexistent target/release/rcc --target rustlinux -c "reference/tests/$sample.c" -o "target/$sample.o"
+    PATH=/nonexistent target/release/rcc --target rustlinux -c "tests/reference/tests/$sample.c" -o "target/$sample.o"
     PATH=/nonexistent target/release/rcc --target rustlinux "target/$sample.o" -o "target/$sample"
 done
 target/install "$root" target/c89 /home/c89 target/symbols /home/symbols \
     target/x86_64-unknown-none/release/rcc /bin/rcc \
     examples/hello.c /home/hello.c examples/sieve.c /home/sieve.c \
     examples/sort.c /home/sort.c target/cross /home/cross \
-    reference/tests/c89.c /home/c89.c reference/tests/symbols.c /home/symbols.c \
+    tests/reference/tests/c89.c /home/c89.c tests/reference/tests/symbols.c /home/symbols.c \
     tests/editions.c /home/editions.c \
     tests/extension.c /home/extension.c \
     tests/values.c /home/values.c tests/ops.c /home/ops.c tests/error.c /home/error.c "$@"

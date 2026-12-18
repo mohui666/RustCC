@@ -6,6 +6,7 @@ license = "MIT"
 repository = "https://github.com/mohui666/RustCC"
 description = "Independent C compiler for Linux and RustLinux with direct x86-64 code generation"
 publish = false
+build = "scripts/build.rs"
 
 [[bin]]
 name = "rcc"

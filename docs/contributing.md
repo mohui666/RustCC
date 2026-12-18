@@ -2,11 +2,18 @@
 
 [编译指南](guide.md) · [当前矩阵](standards.md) · [用例源文件](../tests/standards.tsv)
 
+## 文件放在哪里
+
+- [src](../src/) 收纳编译器、[内置标准库](../src/libc/) 和客体链接脚本。Cargo 通过清单调用 [scripts/build.rs](../scripts/build.rs)，其他构建与验证脚本也放在 `scripts/`。
+- [examples](../examples/) 存放可直接运行的示例。[tests](../tests/) 存放测试用例和[历史对照工程](../tests/reference/)。
+- 指南、插图与随代码发布的标准矩阵放在 `docs/`。临时输出、编译产物与日志放在 `target/`，生成文件可用 `-o target/文件名` 指定位置。
+- 提交前运行 [目录检查](../scripts/check-layout)。新增顶层入口时，在同一次提交中更新 [AGENTS.md](../AGENTS.md) 中的允许列表并说明用途。
+
 ## 新增规则
 
 1. 先在 [tests/standards.tsv](../tests/standards.tsv) 写独立预期。每行用制表符分隔，依次填写特性、标准条款、首次接受的模式、首次移除的模式、源码。第四列为空表示仍有效，第三列为 `never` 表示所有严格模式都应拒绝。源码中的 `\n` 会展开为换行。
 2. 在 [standard.rs](../src/standard.rs) 登记特性的引入和移除范围。在[预处理器](../src/c89/pp.rs)或[解析器](../src/c89/parser)调用对应规则。关键字还要检查它在旧版中能否作为普通标识符。
-3. 若涉及库接口，在 [library.rs](../src/c89/library.rs) 限定头文件和符号可见范围，更新[头文件](../libc/include)和[运行库](../libc/runtime.c)。保留早期模式生成的目标文件所引用的符号。
+3. 若涉及库接口，在 [library.rs](../src/c89/library.rs) 限定头文件和符号可见范围，更新[头文件](../src/libc/include)和[运行库](../src/libc/runtime.c)。保留早期模式生成的目标文件所引用的符号。
 4. 执行下面的命令。检查报告中的变化，并一同提交用例和报告。
 
 ```sh

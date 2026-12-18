@@ -5,12 +5,12 @@ type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 const CASES: [(&str, &str, i32); 7] = [
     (include_str!("values.c"), "values OK\nsecond\nfirst\n", 0),
     (
-        include_str!("../reference/tests/c89.c"),
+        include_str!("reference/tests/c89.c"),
         "shell-ok\nC89 runtime OK\n",
         0,
     ),
     (
-        include_str!("../reference/tests/symbols.c"),
+        include_str!("reference/tests/symbols.c"),
         "140 functions linked\n",
         0,
     ),

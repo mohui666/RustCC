@@ -1,6 +1,6 @@
 # RustCC 早期驱动使用与基准记录
 
-本文中的命令均在 `reference/` 下执行。主线编译器见[项目首页](../README.md)。
+本文中的命令均在 `tests/reference/` 下执行。主线编译器见[项目首页](../../README.md)。
 
 Rust 编写的 C89 编译驱动和性能调优器。支持 macOS、Linux 本机编译，以及面向 x86-64 Linux 和 [RustLinux 0.12](https://github.com/mohui666/RustLinux) 的静态 ELF 交叉编译。
 
@@ -72,4 +72,4 @@ RustLinux 目标面向 0.12 的 64 位原生环境。每进程地址空间 2 MiB
 
 ## 许可
 
-RustCC 项目代码按 [MIT](../LICENSE) 发布。依赖的 [CCC](https://github.com/anthropics/claudes-c-compiler/tree/6f1b99acb2f4ec2414592136c2009fe7713deec3) 使用 CC0。构建交叉运行库时下载 [musl 1.2.5](https://github.com/ifduyue/musl/tree/v1.2.5)，其版权和许可声明保存在每个生成的 sysroot 下的 `COPYRIGHT`，分发静态程序时请一并保留。
+RustCC 项目代码按 [MIT](../../LICENSE) 发布。依赖的 [CCC](https://github.com/anthropics/claudes-c-compiler/tree/6f1b99acb2f4ec2414592136c2009fe7713deec3) 使用 CC0。构建交叉运行库时下载 [musl 1.2.5](https://github.com/ifduyue/musl/tree/v1.2.5)，其版权和许可声明保存在每个生成的 sysroot 下的 `COPYRIGHT`，分发静态程序时请一并保留。

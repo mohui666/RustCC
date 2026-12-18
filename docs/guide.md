@@ -4,7 +4,7 @@
 
 RustCC 默认按 C89 处理输入，可按翻译单元选择语言版本。当前开发版可以编译 Lua 5.1.5 的 30 个原始 C 文件，并运行生成的解释器。它直接生成 Linux 和 [RustLinux 0.12](https://github.com/mohui666/RustLinux) 的 x86-64 静态 ELF，也可以在 RustLinux 内编译和运行 C 程序。
 
-根目录的 Cargo 包没有第三方依赖。编译 C 时，预处理、词法分析、语法解析、类型检查、中间表示、优化、机器码编码、地址回填、程序入口、目标文件链接和 ELF 写出都在进程内完成。[标准库](../libc/runtime.c) 由 RustCC 自己编译，无需安装 C 编译器、汇编器、系统链接器或 C 库。
+根目录的 Cargo 包没有第三方依赖。编译 C 时，预处理、词法分析、语法解析、类型检查、中间表示、优化、机器码编码、地址回填、程序入口、目标文件链接和 ELF 写出都在进程内完成。[标准库](../src/libc/runtime.c) 由 RustCC 自己编译，无需安装 C 编译器、汇编器、系统链接器或 C 库。
 
 ## 先试一段 C
 
@@ -52,7 +52,7 @@ rcc=target/release/rcc
 
 ```sh
 rcc=target/release/rcc
-"$rcc" -std=c89 -O2 --run reference/tests/c89.c
+"$rcc" -std=c89 -O2 --run tests/reference/tests/c89.c
 "$rcc" -E -I. -DLEVEL=2 examples/hello.c -o target/hello.i
 "$rcc" -c examples/hello.c -o target/hello.o
 "$rcc" target/hello.o -o target/hello
@@ -90,7 +90,7 @@ shutdown
 - [预处理](../src/c89/pp.rs) 支持三字符组、续行、条件编译、带参宏、字符串化、拼接、嵌套包含、`#line` 和预定义宏。宿主支持 `-D`、`-U`、`-I` 和 `SOURCE_DATE_EPOCH`。
 - [前端](../src/c89/parser) 处理函数原型和旧式定义、递归声明符、函数指针、数组、结构体、联合体、位域、枚举、初始化、可变参数、控制流和多翻译单元。整数采用 LP64 数据模型，`float` 存为 binary32，`double` 和 `long double` 使用 binary64。
 - [中间表示](../src/c89/ir.rs) 由[解释器](../src/c89/vm.rs)执行，或由[原生后端](../src/c89/native.rs)编码为 x86-64 指令。[目标文件读写和链接](../src/c89/native/object.rs) 使用 RustCC 的栈调用约定，只支持本编译器的目标文件。
-- [内置头文件](../libc/include) 与[运行库](../libc/runtime.c)一起提供标准类型、宏和函数。C89 提供 15 个头文件，后续模式逐步开放另外 6 个头文件的部分接口。编译器按需选择库代码。系统调用、可变参数遍历与非局部跳转使用编译器原语。
+- [内置头文件](../src/libc/include) 与[运行库](../src/libc/runtime.c)一起提供标准类型、宏和函数。C89 提供 15 个头文件，后续模式逐步开放另外 6 个头文件的部分接口。编译器按需选择库代码。系统调用、可变参数遍历与非局部跳转使用编译器原语。
 
 ## 复现验证
 
@@ -105,8 +105,8 @@ cargo test --locked --offline
 
 | 验证项目 | 检查内容 |
 | --- | --- |
-| [C89 综合程序](../reference/tests/c89.c) | 15 个头文件，结构体传值、排序、可变参数、堆、文件、浮点、信号、跳转和 shell |
-| [符号表测试](../reference/tests/symbols.c) | 140 个函数的地址可链接，未逐个验证所有输入 |
+| [C89 综合程序](../tests/reference/tests/c89.c) | 15 个头文件，结构体传值、排序、可变参数、堆、文件、浮点、信号、跳转和 shell |
+| [符号表测试](../tests/reference/tests/symbols.c) | 140 个函数的地址可链接，未逐个验证所有输入 |
 | [边界值测试](../tests/values.c) | 无符号转换、闰日、负时间、宏位置、退出回调 |
 | [Lua 5.1.5](../scripts/lua-test) | 原始 30 个翻译单元，Linux 联合编译、RustLinux 分别编译再链接，执行[同一脚本](../tests/workload.lua) |
 | [c-testsuite](../scripts/c-testsuite) | 全部 174 个带 `c89` 标签的程序，核对退出状态和标准输出 |
@@ -123,6 +123,6 @@ cargo test --locked --offline
 
 各语言模式尚未取得正式一致性认证。类型限定符和错误诊断、头文件命名空间隔离、宽字符、极端浮点值与精确舍入、流缓冲和异步信号仍需完善。当前使用 C locale 和 UTC。运行库堆上限为 512 KiB。[RustLinux 内的编译器](../src/guest.rs) 使用 1.5 MiB 分配区，接受单个不超过 8 KiB 的源文件，提供内置标准头文件。宿主解释器限制执行步数、内存和输出量。
 
-早期基于 Clang、CCC 和 musl 的 [v1.0.0](https://github.com/mohui666/RustCC/tree/v1.0.0) 保留在 [reference/](../reference/guide.md) 供比较，具有独立的清单和依赖。旧版性能数据仅适用于旧版。
+早期基于 Clang、CCC 和 musl 的 [v1.0.0](https://github.com/mohui666/RustCC/tree/v1.0.0) 保留在 [tests/reference/](../tests/reference/guide.md) 供比较，具有独立的清单和依赖。旧版性能数据仅适用于旧版。
 
 [MIT](../LICENSE)

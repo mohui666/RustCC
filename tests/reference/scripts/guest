@@ -7,7 +7,7 @@ pin=b249d4c3029f458577aae92c92cde95616e6dbdd
 os="$PWD/target/guest/$pin"
 if [[ ! -f $os/target/012/root.img ]]; then
     mkdir -p "$os"
-    repo=../RustLinux
+    repo=../../../RustLinux
     if ! git -C "$repo" cat-file -e "$pin^{commit}" 2>/dev/null; then
         repo=target/guest/source
         git init -q "$repo"
