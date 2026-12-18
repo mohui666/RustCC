@@ -191,6 +191,18 @@ pub enum Sys {
     Argc,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum A {
+    Load(K),
+    Store(K),
+    Exchange(K),
+    Compare(K),
+    FetchAdd(K, bool),
+    Lock,
+    Unlock,
+    Fence,
+    CompilerFence,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Bytes {
     Copy,
     Move,
@@ -202,6 +214,7 @@ pub enum Bytes {
 #[derive(Debug, Clone, Copy)]
 pub enum Op {
     Memory(Bytes),
+    Atomic(A),
     Kst(i64),
     LeadingZeros,
     Addr(usize),

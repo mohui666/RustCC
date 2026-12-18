@@ -114,6 +114,8 @@ impl Compiler {
         nested: bool,
     ) -> Result<()> {
         self.enter()?;
+        // An initializer runs before publication of an atomic object.
+        let ty = self.types.unqualified(ty);
         if let Type::Array(elem, count) = self.types[ty]
             && self.string_type().is_some()
         {

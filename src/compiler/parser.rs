@@ -1,6 +1,6 @@
 use super::{
     ir::{
-        B, Bytes, Function, K, Module,
+        A, B, Bytes, Function, K, Module,
         Op::{self, *},
         Sys,
     },
@@ -16,6 +16,7 @@ use alloc::{
     vec::Vec,
 };
 
+mod atomic;
 mod decl;
 mod expr;
 mod init;

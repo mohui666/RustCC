@@ -267,7 +267,11 @@ mod resource;
 impl Preprocessor {
     pub fn new() -> Result<Self> {
         let mut pp = Self::default();
-        pp.process("#define __STDC_NO_ATOMICS__ 1\n#define __STDC_NO_THREADS__ 1\n#define __STDC_NO_COMPLEX__ 1\n","<builtins>",0)?;
+        pp.process(
+            "#define __STDC_NO_THREADS__ 1\n#define __STDC_NO_COMPLEX__ 1\n",
+            "<builtins>",
+            0,
+        )?;
         pp.process("#define __STDC_EMBED_NOT_FOUND__ 0\n#define __STDC_EMBED_FOUND__ 1\n#define __STDC_EMBED_EMPTY__ 2\n","<builtins>",0)?;
         Ok(pp)
     }

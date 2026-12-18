@@ -92,6 +92,12 @@ impl Compiler {
         Ok(self.string_data()?.1)
     }
     pub(super) fn load(&mut self, e: Expr) -> Result<T> {
+        if let Type::Atomic(base) = self.types[e.ty] {
+            if e.place {
+                self.atomic_load(base)?;
+            }
+            return Ok(base);
+        }
         match self.types[e.ty] {
             Type::Vla(t, _) | Type::Array(t, _) => return Ok(self.types.pointer(t, e.readonly)),
             Type::Function { .. } => return Ok(self.types.ptr(e.ty)),
@@ -128,6 +134,10 @@ impl Compiler {
             )
         {
             return Err(self.err("expected modifiable lvalue"));
+        }
+        if let Type::Atomic(base) = self.types[e.ty] {
+            self.atomic_write(base, false)?;
+            return Ok(());
         }
         if self.types.record(e.ty) {
             self.emit(Copy(self.types.size(e.ty)));
@@ -208,6 +218,8 @@ impl Compiler {
         eval(&mut self.f.ops[..end].iter().rev(), 0) == Some(0)
     }
     pub(super) fn convert(&mut self, from: T, to: T) -> Result<()> {
+        let to = self.types.unqualified(to);
+        let from = self.types.unqualified(from);
         if from == to || to == VOID {
             return Ok(());
         }
@@ -288,7 +300,12 @@ impl Compiler {
             }
             let op = self.s().to_string();
             self.i += 1;
-            if assignment {
+            if assignment && op != "=" && matches!(self.types[lhs.ty], Type::Atomic(_)) {
+                let rhs = self.expr(1)?;
+                let ty = self.load(rhs)?;
+                let bin = B::parse(&op[..op.len() - 1]).unwrap();
+                lhs = self.atomic_modify(lhs, bin, ty, false)?;
+            } else if assignment {
                 let got = if op != "=" {
                     self.emit(Dup);
                     let a = self.load(lhs)?;
@@ -299,7 +316,7 @@ impl Compiler {
                 };
                 self.convert(got, lhs.ty)?;
                 self.store(lhs)?;
-                lhs = val(lhs.ty);
+                lhs = val(self.types.unqualified(lhs.ty));
             } else if p == 2 {
                 self.truth(lhs)?;
                 let (alt, end) = (self.label(), self.label());
@@ -374,6 +391,9 @@ impl Compiler {
         let mark = self.f.ops.len();
         let right = self.expr(min)?;
         let b = self.load(right)?;
+        self.combine(a, b, op, mark)
+    }
+    pub(super) fn combine(&mut self, a: T, b: T, op: B, mark: usize) -> Result<T> {
         if a == VOID || b == VOID || self.types.record(a) || self.types.record(b) {
             return Err(self.err("invalid operands"));
         }
@@ -453,6 +473,10 @@ impl Compiler {
         Ok(if op.comparison() { INT } else { ty })
     }
     fn update(&mut self, e: Expr, inc: bool, post: bool) -> Result<Expr> {
+        if matches!(self.types[e.ty], Type::Atomic(_)) {
+            self.emit(Kst(1));
+            return self.atomic_modify(e, if inc { B::Add } else { B::Sub }, INT, post);
+        }
         self.emit(Dup);
         let ty = self.load(e)?;
         if ty == NULLPTR {
@@ -1030,6 +1054,9 @@ impl Compiler {
         }
         let at = self.at();
         let name = self.id()?;
+        if let Some(op) = name.strip_prefix("__rcc_atomic_") {
+            return self.atomic_builtin(op);
+        }
         if matches!(name.as_str(), "__rcc_bitop" | "__rcc_checked") {
             return self.generic_library(&name);
         }

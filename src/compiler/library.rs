@@ -36,6 +36,7 @@ pub fn header(name: &str) -> Option<&'static str> {
         "math.h" => h!("math.h"),
         "setjmp.h" => h!("setjmp.h"),
         "signal.h" => h!("signal.h"),
+        "stdatomic.h" => h!("stdatomic.h"),
         "stdarg.h" => h!("stdarg.h"),
         "stddef.h" => h!("stddef.h"),
         "stdio.h" => h!("stdio.h"),

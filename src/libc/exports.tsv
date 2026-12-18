@@ -7,6 +7,7 @@ math	float_t double_t acos acosh acospi asin asinh asinpi atan atan2 atan2pi ata
 setjmp	jmp_buf longjmp
 signal	sig_atomic_t signal raise
 stdarg	va_list
+stdatomic	memory_order memory_order_relaxed memory_order_consume memory_order_acquire memory_order_release memory_order_acq_rel memory_order_seq_cst atomic_flag atomic_thread_fence atomic_signal_fence atomic_flag_test_and_set atomic_flag_test_and_set_explicit atomic_flag_clear atomic_flag_clear_explicit
 stdbit	-
 stddef	size_t ptrdiff_t wchar_t max_align_t
 stdio	size_t FILE fpos_t clearerr fclose feof ferror fflush fgetc fgetpos fgets fopen fprintf fputc fputs fread freopen fscanf fseek fsetpos ftell fwrite getc getchar perror printf putc putchar puts remove rename rewind scanf setbuf setvbuf snprintf sprintf sscanf tmpfile tmpnam ungetc vfprintf vfscanf vprintf vscanf vsnprintf vsprintf vsscanf

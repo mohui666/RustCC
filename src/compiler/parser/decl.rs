@@ -7,8 +7,9 @@ enum Storage {
     Alias,
 }
 const INFER: T = usize::MAX;
+const ATOMIC_INFER: T = usize::MAX - 1;
 enum Derived {
-    Pointer(bool),
+    Pointer(bool, bool),
     Dynamic(Vec<Op>),
     Array(usize),
     Function(
@@ -19,8 +20,10 @@ enum Derived {
 }
 impl Compiler {
     pub(super) fn is_type(&self) -> bool {
-        matches!(self.s(), "_Bool" | "_Thread_local" | "thread_local")
-            || matches!(self.s(), "inline" | "restrict")
+        matches!(
+            self.s(),
+            "_Atomic" | "_Bool" | "_Thread_local" | "thread_local"
+        ) || matches!(self.s(), "inline" | "restrict")
             || matches!(self.s(), "_Static_assert" | "_Noreturn" | "_Alignas")
             || matches!(
                 self.s(),
@@ -66,6 +69,7 @@ impl Compiler {
     }
     fn spec(&mut self) -> Result<(T, Storage, usize, bool)> {
         let mut frozen = false;
+        let mut atomic = false;
         let mut incompatible = false;
         let mut width = None;
         let mut auto = false;
@@ -92,6 +96,35 @@ impl Compiler {
                 "static" => storage = Storage::Internal,
                 "extern" => storage = Storage::External,
                 "const" => readonly = true,
+                "_Atomic" if self.next() == "(" => {
+                    if base.is_some() || sign || short || long {
+                        return Err(self.err("conflicting atomic specifiers"));
+                    }
+                    self.i += 2;
+                    self.enter()?;
+                    let start = self.i;
+                    let inner = self.type_name()?;
+                    self.depth -= 1;
+                    if self.readonly
+                        || matches!(self.types[inner], Type::Atomic(_))
+                        || self.ts[start..self.i]
+                            .last()
+                            .is_some_and(|w| matches!(w.s.as_str(), "volatile" | "restrict"))
+                        || self.ts[start..self.i].iter().any(|w| w.s == "volatile")
+                            && !matches!(self.types[inner], Type::Ptr(..))
+                    {
+                        return Err(self.err("atomic specifier requires an unqualified type"));
+                    }
+                    self.need(")")?;
+                    base = Some(self.atomic_type(inner)?);
+                    incompatible = true;
+                    continue;
+                }
+                "_Atomic" => {
+                    atomic = true;
+                    incompatible = true;
+                }
+
                 "volatile" | "register" | "restrict" => incompatible = true,
                 "thread_local" | "_Thread_local" => {
                     incompatible = true;
@@ -150,7 +183,7 @@ impl Compiler {
                     };
                     self.depth -= 1;
                     self.need(")")?;
-                    base = Some(t);
+                    base = Some(if keep { t } else { self.types.unqualified(t) });
                     continue;
                 }
                 "_Alignas" | "alignas" => {
@@ -248,11 +281,28 @@ impl Compiler {
             DOUBLE if long => LDOUBLE,
             t => t,
         };
+        let ty = if !atomic {
+            ty
+        } else if ty == INFER {
+            ATOMIC_INFER
+        } else {
+            self.atomic_type(ty)?
+        };
         if frozen && (incompatible || matches!(storage, Storage::Alias | Storage::External)) {
             return Err(self.err("invalid constexpr declaration"));
         }
         self.readonly = readonly;
         Ok((ty, storage, requested, frozen))
+    }
+    fn atomic_type(&mut self, t: T) -> Result<T> {
+        if matches!(
+            self.types[t],
+            Type::Array(..) | Type::Vla(..) | Type::Function { .. } | Type::Void
+        ) || self.types.size(t) == 0
+        {
+            return Err(self.err("invalid atomic object type"));
+        }
+        Ok(self.types.atomic(t))
     }
     fn aggregate(&mut self) -> Result<T> {
         let union = self.s() == "union";
@@ -484,11 +534,13 @@ impl Compiler {
         let mut ptrs = Vec::new();
         while self.eat("*") {
             let mut qualified = false;
-            while matches!(self.s(), "const" | "volatile" | "restrict") {
+            let mut atomic = false;
+            while matches!(self.s(), "const" | "volatile" | "restrict" | "_Atomic") {
+                atomic |= self.s() == "_Atomic";
                 qualified |= self.s() == "const";
                 self.i += 1;
             }
-            ptrs.push(qualified);
+            ptrs.push((qualified, atomic));
         }
         let (name, mut chain) = if self.s() == "("
             && !matches!(
@@ -514,7 +566,12 @@ impl Compiler {
             if self.eat("[") {
                 let mut bound = false;
                 let mut pointer_const = false;
-                while matches!(self.s(), "const" | "volatile" | "restrict" | "static") {
+                let mut pointer_atomic = false;
+                while matches!(
+                    self.s(),
+                    "const" | "volatile" | "restrict" | "static" | "_Atomic"
+                ) {
+                    pointer_atomic |= self.s() == "_Atomic";
                     if !self.in_parameter || !chain.is_empty() {
                         return Err(
                             self.err("array qualifiers require outermost parameter dimension")
@@ -550,7 +607,7 @@ impl Compiler {
                             if self.in_parameter && chain.is_empty() {
                                 // Only the outermost array is adjusted to a pointer.
                                 self.emit(Pop);
-                                chain.push(Derived::Pointer(pointer_const));
+                                chain.push(Derived::Pointer(pointer_const, pointer_atomic));
                             } else {
                                 chain.push(Derived::Dynamic(self.f.ops.split_off(mark)));
                             }
@@ -565,7 +622,7 @@ impl Compiler {
                     n as usize
                 };
                 if self.in_parameter && chain.is_empty() {
-                    chain.push(Derived::Pointer(pointer_const));
+                    chain.push(Derived::Pointer(pointer_const, pointer_atomic));
                 } else {
                     chain.push(Derived::Array(n));
                 }
@@ -636,8 +693,8 @@ impl Compiler {
                 break;
             }
         }
-        for q in ptrs.into_iter().rev() {
-            chain.push(Derived::Pointer(q));
+        for (q, atomic) in ptrs.into_iter().rev() {
+            chain.push(Derived::Pointer(q, atomic));
         }
         if chain.len() > 64 {
             return Err(self.err("declarator too deep"));
@@ -659,13 +716,16 @@ impl Compiler {
 
     fn declarator(&mut self, mut ty: T) -> Result<(String, T)> {
         let mut readonly = core::mem::take(&mut self.readonly);
-        if ty == INFER {
+        if matches!(ty, INFER | ATOMIC_INFER) {
             return Err(self.err("auto requires an initialized object"));
         }
         let (name, chain) = self.derived()?;
         for item in chain.into_iter().rev() {
             ty = match item {
-                Derived::Pointer(q) => self.types.pointer(ty, core::mem::replace(&mut readonly, q)),
+                Derived::Pointer(q, atomic) => {
+                    let p = self.types.pointer(ty, core::mem::replace(&mut readonly, q));
+                    if atomic { self.types.atomic(p) } else { p }
+                }
                 Derived::Dynamic(code) => self.variable_array(ty, code)?,
                 Derived::Array(n) if n > 0 && matches!(self.types[ty], Type::Vla(..)) => {
                     self.variable_array(ty, alloc::vec![Kst(n as i64)])?
@@ -819,7 +879,7 @@ impl Compiler {
             self.f.labels = init.labels;
         }
         for (i, p) in params.iter().enumerate() {
-            if self.types.record(p.ty) {
+            if self.types.record(self.types.unqualified(p.ty)) {
                 let n = self.types.size(p.ty);
                 let temp = self.slot(n)?;
                 self.emit(Addr(temp));
@@ -829,7 +889,7 @@ impl Compiler {
                 if let Some(sym) = self.scope().names.get_mut(&p.name) {
                     sym.loc = Loc::Local(temp);
                 }
-            } else if p.ty == FLOAT {
+            } else if self.types.unqualified(p.ty) == FLOAT {
                 let n = (i + 1) * 8;
                 self.f
                     .ops
@@ -861,7 +921,7 @@ impl Compiler {
         if matches!(storage, Storage::Alias | Storage::External) {
             return Err(self.err("invalid storage for inferred or constexpr object"));
         }
-        let (name, declared) = if base == INFER {
+        let (name, declared) = if matches!(base, INFER | ATOMIC_INFER) {
             (self.id()?, INFER)
         } else {
             self.declarator(base)?
@@ -881,7 +941,13 @@ impl Compiler {
             self.eat(",");
             self.need("}")?;
         }
-        let ty = if declared == INFER { actual } else { declared };
+        let ty = if base == ATOMIC_INFER {
+            self.atomic_type(actual)?
+        } else if declared == INFER {
+            actual
+        } else {
+            declared
+        };
         if ty == VOID || align != 0 && align < self.types.align(ty) {
             return Err(self.err("invalid inferred type or alignment"));
         }
@@ -1037,7 +1103,7 @@ impl Compiler {
             return Ok(());
         }
         let (base, mut storage, requested, frozen) = self.spec()?;
-        if base == INFER {
+        if matches!(base, INFER | ATOMIC_INFER) {
             return self.deduced(file, base, storage, requested, frozen);
         }
         if frozen && file {

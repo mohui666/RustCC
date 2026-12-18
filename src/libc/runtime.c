@@ -16,6 +16,9 @@ typedef struct {long quot,rem;} imaxdiv_t;
 typedef long time_t;
 typedef long clock_t;
 typedef int sig_atomic_t;
+typedef enum {memory_order_relaxed, memory_order_consume, memory_order_acquire,
+    memory_order_release, memory_order_acq_rel, memory_order_seq_cst} memory_order;
+typedef struct { _Atomic bool __state; } atomic_flag;
 typedef char *va_list;
 typedef long fpos_t;
 typedef long jmp_buf[8];
@@ -2332,3 +2335,16 @@ double tgamma(double x){
     r=exp(lgamma(x));
     return x<0&&sinpi(x)<0?-r:r;
 }
+
+/*@*/
+void atomic_thread_fence(memory_order order){__rcc_atomic_fence();}
+/*@*/
+void atomic_signal_fence(memory_order order){__rcc_atomic_signal_fence();}
+/*@*/
+bool atomic_flag_test_and_set(volatile atomic_flag *p){return __rcc_atomic_exchange(&p->__state,true);}
+/*@*/
+bool atomic_flag_test_and_set_explicit(volatile atomic_flag *p,memory_order order){return __rcc_atomic_exchange(&p->__state,true);}
+/*@*/
+void atomic_flag_clear(volatile atomic_flag *p){__rcc_atomic_store(&p->__state,false);}
+/*@*/
+void atomic_flag_clear_explicit(volatile atomic_flag *p,memory_order order){__rcc_atomic_store(&p->__state,false);}

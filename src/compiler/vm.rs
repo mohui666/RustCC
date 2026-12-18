@@ -1,6 +1,6 @@
 //! Interpreter with byte-addressed C memory. Pointers are offsets, never
 //! addresses in the host process. The file namespace lives for one run.
-use super::ir::{Bytes, K, Module, Op::*, Sys};
+use super::ir::{A, Bytes, K, Module, Op::*, Sys};
 use crate::{Diagnostic, Result, error};
 use alloc::{collections::BTreeMap, string::String, vec, vec::Vec};
 #[derive(Clone, Copy, Default)]
@@ -231,6 +231,41 @@ impl Vm<'_> {
                     let n = offset(self.read(f.end - slot + 8, K::UL)?)?;
                     let range = self.range(p, n)?;
                     self.mem[range].fill(0);
+                }
+                Atomic(A::Lock | A::Unlock | A::CompilerFence | A::Fence) => {}
+                Atomic(A::Load(k)) => {
+                    let p = self.ptr()?;
+                    self.push(self.read(p, k)?);
+                }
+                Atomic(A::Compare(k)) => {
+                    let desired = self.pop()?;
+                    let expected = self.ptr()?;
+                    let p = self.ptr()?;
+                    let raw = if k == K::F { K::U } else { k };
+                    let old = self.read(p, raw)?;
+                    let same = old == self.read(expected, raw)?;
+                    if same {
+                        self.write(p, k, desired)?;
+                    } else {
+                        self.write(expected, raw, old)?;
+                    }
+                    self.push(i64::from(same));
+                }
+                Atomic(a @ (A::Exchange(k) | A::Store(k) | A::FetchAdd(k, _))) => {
+                    let arg = self.pop()?;
+                    let p = self.ptr()?;
+                    let old = self.read(p, k)?;
+                    let value = if matches!(a, A::FetchAdd(..)) {
+                        k.normalize(old.wrapping_add(arg))
+                    } else {
+                        arg
+                    };
+                    self.write(p, k, value)?;
+                    self.push(if matches!(a, A::Exchange(_) | A::FetchAdd(_, true)) {
+                        old
+                    } else {
+                        value
+                    });
                 }
                 Memory(Bytes::Length) => {
                     let p = self.ptr()?;

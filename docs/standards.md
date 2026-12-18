@@ -240,5 +240,23 @@
 | indirect real conversion | 7.23.6 | run | PASS |
 | runtime format caller | 7.24.1 | run | PASS |
 | unaligned block tails | 7.26.2 | run | PASS |
+| atomic signatures | 7.17 | run | PASS |
+| atomic qualifiers | 6.7.3.5 | run | PASS |
+| atomic inferred type | 6.7.10 | run | PASS |
+| atomic array rejected | 6.7.3.5 | reject `invalid atomic object type` | PASS |
+| atomic const operand | 6.7.3.5 | reject `atomic specifier requires an unqualified type` | PASS |
+| atomic nesting | 6.7.3.5 | reject `atomic specifier requires an unqualified type` | PASS |
+| atomic updates | 6.5.16.2 | run | PASS |
+| atomic side effects | 6.5.16.2 | run | PASS |
+| atomic pointer stride | 7.17.7 | run | PASS |
+| atomic widths | 7.17.7 | run | PASS |
+| atomic comparison | 7.17.7 | run | PASS |
+| atomic bit operations | 7.17.7 | run | PASS |
+| atomic real operands | 7.17.7 | run | PASS |
+| atomic record operations | 7.17.7 | run | PASS |
+| atomic flag | 7.17.8 | run | PASS |
+| ordinary object atomic access | 7.17.7 | reject `expected pointer to atomic object` | PASS |
+| atomic const store | 7.17.7 | reject `cannot modify const atomic object` | PASS |
+| atomic comparison types | 7.17.7 | reject `incompatible expected pointer` | PASS |
 
-238 / 238 matched expectations.
+256 / 256 matched expectations.

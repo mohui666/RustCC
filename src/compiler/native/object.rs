@@ -131,7 +131,13 @@ fn compile(
     for (pos, off) in e.globals {
         let id = *data.entry(off).or_insert_with(|| {
             let id = obj.symbols.len();
-            obj.symbols.push(if off == e.heap {
+            obj.symbols.push(if off == 0 {
+                Symbol {
+                    name: "__rcc_record_lock".into(),
+                    public: true,
+                    ..Symbol::default()
+                }
+            } else if off == e.heap {
                 Symbol {
                     name: "__rcc_heap".into(),
                     public: true,
@@ -526,6 +532,7 @@ pub fn link_with_warnings(
                 1 => (1, s.value + code),
                 2 => (2, s.value + base),
                 7 => (7, s.value + bss_base),
+                _ if s.name == "__rcc_record_lock" => (2, 0),
                 _ if s.name == "__rcc_heap" => {
                     entry.needs_heap = true;
                     (2, entry.heap)

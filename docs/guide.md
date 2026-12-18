@@ -86,6 +86,8 @@ shutdown
 
 [预处理器](../src/compiler/pp.rs)处理宏展开、条件指令和资源嵌入。条件表达式按 `intmax_t` 和 `uintmax_t` 的宽度运算。源文件使用 UTF-8，标识符采用 [Unicode XID 属性](https://www.unicode.org/reports/tr31/)并检查 [NFC](https://www.unicode.org/reports/tr15/)。普通字符常量中的单字节按有符号 `char` 转换为 `int`，多字节取最后四个字节并从高位到低位排列。`u8`、`u` 和 `U` 字符常量必须分别能用一个目标编码单元表示。[解析器](../src/compiler/parser.rs)生成类型化的栈式 IR，解释器和 x86-64 后端共用这一表示。[优化器](../src/compiler/ir.rs)处理常量折叠、立即数运算、局部加载、不可达基本块消除和部分定长循环。对适用的整数数组运算，后端会把局部变量放入寄存器并生成向量指令。Linux 按 CPU 与系统保存能力选择 SSE2、SSE4.1 或 AVX2，RustLinux 使用 SSE2。[后端](../src/compiler/native.rs)直接写机器码与 ELF，合并比较和分支，压缩近距离跳转。整程序编译会沿启动代码、主函数、终结函数和取址引用保留可达函数。未初始化的静态数据使用零填充空间。
 
+[`<stdatomic.h>`](../src/libc/include/stdatomic.h) 和 `_Atomic` 共用同一套[原子操作](../src/compiler/parser/atomic.rs)。目标机上自然对齐的标量操作无锁。复合赋值采用原子加法或比较交换重试，操作数只求值一次。结构体使用整个可执行文件共享的锁。当前各内存序统一加强为顺序一致，弱比较交换采用强比较交换实现。
+
 [标准库导出表](../src/libc/exports.tsv)按头文件划分作用域。[构建脚本](../scripts/build.rs)生成函数依赖表、位操作函数和泛型数学分派。编译时只选取源文件提到的函数及其传递依赖。
 
 ```sh
@@ -111,5 +113,5 @@ cargo test --offline --locked
 ## 仍有限制
 
 - 实现尚未覆盖全部 C23 约束、属性语义和库行为。整数精度上限为 64 位，`long double` 使用二进制双精度。部分环境、超越函数和格式转换仍需边界验证。
-- 由 `__STDC_NO_ATOMICS__`、`__STDC_NO_THREADS__`、`__STDC_NO_COMPLEX__` 标识暂缺的可选设施。区域设置与多字节转换主要面向 C locale。
+- 由 `__STDC_NO_THREADS__`、`__STDC_NO_COMPLEX__` 标识暂缺的可选设施。区域设置与多字节转换主要面向 C locale。
 - 生成目标限于 x86-64。RustCC 目标文件采用自有调用约定，与系统编译器的目标文件不能混用。RustLinux 编译器受客体地址空间、内存分配及文件系统限制。

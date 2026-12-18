@@ -56,6 +56,7 @@ pub struct Param {
 pub enum Type {
     Void,
     Scalar(K),
+    Atomic(T),
     Ptr(T, bool),
     // Element type and frame slot holding the evaluated byte count.
     Vla(T, usize),
@@ -127,6 +128,26 @@ impl Types {
         self.entries.push(t);
         n
     }
+    pub fn unqualified(&self, t: T) -> T {
+        if let Type::Atomic(base) = self[t] {
+            base
+        } else {
+            t
+        }
+    }
+    pub fn atomic(&mut self, t: T) -> T {
+        if let Type::Atomic(_) = self[t] {
+            return t;
+        }
+        if let Some(i) = self
+            .entries
+            .iter()
+            .position(|ty| matches!(*ty,Type::Atomic(a) if a==t))
+        {
+            return i;
+        }
+        self.add(Type::Atomic(t))
+    }
     pub fn ptr(&mut self, t: T) -> T {
         self.pointer(t, false)
     }
@@ -144,13 +165,14 @@ impl Types {
         id
     }
     pub fn kind(&self, t: T) -> K {
-        match self[t] {
+        match self[self.unqualified(t)] {
             Type::Scalar(k) => k,
             _ => K::UL,
         }
     }
     pub fn size(&self, t: T) -> usize {
         match self[t] {
+            Type::Atomic(x) => self.size(x),
             Type::Array(elem, n) => self.size(elem).saturating_mul(n),
             Type::Record { size, .. } => size,
             Type::Void | Type::Function { .. } => 0,
@@ -159,7 +181,7 @@ impl Types {
     }
     pub fn align(&self, t: T) -> usize {
         match self[t] {
-            Type::Array(elem, _) | Type::Vla(elem, _) => self.align(elem),
+            Type::Atomic(elem) | Type::Array(elem, _) | Type::Vla(elem, _) => self.align(elem),
             Type::Record { align, .. } => align,
             _ => self.size(t).max(1),
         }
@@ -230,6 +252,7 @@ impl Types {
             return true;
         }
         match (&self[a], &self[b]) {
+            (Type::Atomic(x), Type::Atomic(y)) => self.compatible(*x, *y),
             (Type::Ptr(x, q), Type::Ptr(y, r)) => q == r && self.compatible(*x, *y),
             (Type::Array(x, _) | Type::Vla(x, _), Type::Vla(y, _))
             | (Type::Vla(x, _), Type::Array(y, _)) => self.compatible(*x, *y),

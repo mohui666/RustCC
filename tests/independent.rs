@@ -396,3 +396,63 @@ fn discard_unreachable_code_and_keep_callbacks() -> Result {
     assert!(elf.len() > baseline.len());
     Ok(())
 }
+
+fn cross_unit_test(tag: &str, a: &str, b: &str) -> Result {
+    let dir = std::env::temp_dir().join(format!("rustcc-{tag}-{}", std::process::id()));
+    fs::create_dir(&dir)?;
+    let compiler =
+        std::env::var_os("RUSTCC_TEST_BIN").unwrap_or_else(|| env!("CARGO_BIN_EXE_rcc").into());
+    fs::write(dir.join("a.c"), a)?;
+    fs::write(dir.join("b.c"), b)?;
+    for args in [
+        &["--run", "a.c", "b.c"][..],
+        &["-O2", "-c", "a.c"],
+        &["-c", "b.c"],
+        &["a.o", "b.o", "-o", "linked"],
+        &["-O2", "a.c", "b.c", "-o", "whole"],
+        &["--target", "rustlinux", "-c", "a.c", "-o", "guest.o"],
+        &["--target", "rustlinux", "guest.o", "b.c", "-o", "guest"],
+    ] {
+        let result = Command::new(&compiler)
+            .current_dir(&dir)
+            .env_clear()
+            .env("PATH", "/no-tools")
+            .args(args)
+            .output()?;
+        assert!(
+            result.status.success(),
+            "{args:?} {:?} {}",
+            result.status.code(),
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    for file in ["whole", "linked"] {
+        let status = Command::new(dir.join(file)).status()?;
+        assert!(status.success(), "{file} {status}");
+    }
+    fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+#[test]
+fn atomic_record_linkage() -> Result {
+    let types = "#include <stdatomic.h>\nstruct S{long n,total;};\n";
+    cross_unit_test(
+        "records",
+        &format!(
+            "{}{}",
+            types,
+            "_Atomic(struct S) data={1,7};atomic_uint visits;
+        long check(){struct S v=atomic_load(&data);return visits==2&&v.n==3&&v.total==21;}"
+        ),
+        &format!(
+            "{}{}",
+            types,
+            "extern _Atomic(struct S) data;extern atomic_uint visits;long check();
+        int main(){for(int i=0;i<2;i++){struct S v=data,w={v.n+1,v.total+7};
+            if(!atomic_compare_exchange_strong(&data,&v,w))return 1;
+            ++visits;}return !check();}"
+        ),
+    )
+}
