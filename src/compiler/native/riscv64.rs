@@ -191,6 +191,23 @@ impl Machine for Rv<'_> {
     const ARG: u32 = A0;
     const FIRST: u32 = 22;
     const COUNT: u32 = 10;
+    fn encoder(&mut self) -> &mut Encoder {
+        self.0
+    }
+    fn dispatch(&mut self, x: u32, t: &JumpTable) -> usize {
+        self.add(A0, x, t.low.wrapping_neg());
+        self.imm(A1, t.labels.len() as i64);
+        self.emit(br(LTU, A0, A1, 12));
+        let at = self.jump();
+        self.emit(0x297); // auipc t0,0
+        self.add(5, 5, 28);
+        self.shl(6, A0, 2);
+        self.sum(6, 6, 5);
+        self.mem(true, K::I, 6, 6, 0);
+        self.sum(5, 5, 6);
+        self.emit(i(0x67, 0, 5, 0));
+        at
+    }
     fn pos(&self) -> usize {
         self.0.bytes.len()
     }

@@ -302,6 +302,7 @@ pub enum Op {
     Update(usize, K, i32),
     Offset(i64),
     Local(usize, K),
+    Dispatch(usize),
     Jump(usize),
     Jz(usize),
     Label(usize),
@@ -314,8 +315,50 @@ pub enum Op {
 }
 // The opcode and its operands fit two machine words, including direct calls.
 const _: () = assert!(size_of::<Op>() <= 16);
+#[derive(Debug)]
+pub struct JumpTable {
+    pub low: i64,
+    pub labels: Vec<usize>,
+    pub fallback: usize,
+}
+impl JumpTable {
+    pub fn dense(cases: &[(i64, usize)], fallback: usize) -> Option<Self> {
+        if cases.len() < 5 {
+            return None;
+        }
+        let low = cases[0].0;
+        let span = cases.last()?.0.abs_diff(low);
+        if span >= 2 * cases.len() as u64 {
+            return None;
+        }
+        let mut labels = vec![fallback; span as usize + 1];
+        for &(key, id) in cases {
+            labels[(key - low) as usize] = id;
+        }
+        Some(Self {
+            low,
+            labels,
+            fallback,
+        })
+    }
+    pub fn target(&self, x: i64) -> usize {
+        let offset = x.wrapping_sub(self.low) as u64;
+        usize::try_from(offset)
+            .ok()
+            .and_then(|i| self.labels.get(i))
+            .copied()
+            .unwrap_or(self.fallback)
+    }
+    pub fn targets(&self) -> impl Iterator<Item = usize> + '_ {
+        self.labels
+            .iter()
+            .copied()
+            .chain(core::iter::once(self.fallback))
+    }
+}
 #[derive(Default, Debug)]
 pub struct Function {
+    pub tables: Vec<JumpTable>,
     pub name: String,
     pub params: usize,
     pub variadic: bool,
@@ -369,6 +412,11 @@ impl Function {
                 }
                 (Pop, [.., Kst(_) | Addr(_) | Global(_) | Func(_)]) => {
                     out.pop();
+                }
+                (Dispatch(i), [.., Kst(x)]) => {
+                    let dest = self.tables[i].target(*x);
+                    out.pop();
+                    out.push(Jump(dest));
                 }
                 (Jz(l), [.., Kst(x)]) => {
                     let jump = *x == 0;
@@ -542,6 +590,10 @@ impl Function {
                     Jump(id) => {
                         pc = offsets[id];
                         continue;
+                    }
+                    Dispatch(t) => {
+                        work.extend(self.tables[t].targets().map(|l| offsets[l]));
+                        break;
                     }
                     Jz(id) => work.push(offsets[id]),
                     _ => {}

@@ -266,6 +266,10 @@ impl Compiler {
                     {
                         break;
                     }
+                    Dispatch(t) => {
+                        work.extend(self.f.tables[t].targets().map(|l| labels[l]));
+                        break;
+                    }
                     Jump(l) => {
                         i = labels[l];
                         continue;

@@ -4,7 +4,12 @@
 use super::*;
 
 impl Encoder {
-    pub(super) fn patch_branches(&mut self, branches: &[(usize, usize)], labels: &[usize]) {
+    pub(super) fn patch_branches(
+        &mut self,
+        branches: &[(usize, usize)],
+        labels: &mut [usize],
+        tables: &mut [(usize, usize)],
+    ) {
         // Locations in this table are the ends of the original encodings.
         let mut cuts = Vec::new();
         let mut saved = 0;
@@ -71,6 +76,14 @@ impl Encoder {
         }
         self.bytes.copy_within(from.., from - delta);
         self.bytes.truncate(self.bytes.len() - delta);
+        if !tables.is_empty() {
+            for pos in labels {
+                *pos = adjust(*pos);
+            }
+            for (pos, _) in tables {
+                *pos = adjust(*pos);
+            }
+        }
     }
 }
 

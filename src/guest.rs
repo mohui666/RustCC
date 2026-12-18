@@ -136,11 +136,13 @@ extern "C" fn _start(argc: usize, argv: *const *const u8) -> ! {
     pp.includes = includes;
     pp.timestamp = Some(syscall(13, 0, 0, 0).max(0) as u64);
 
-    let result = pp
-        .process(source, src.to_str().unwrap_or("input"))
+    let tokens = pp.process(source, path);
+    let warnings = core::mem::take(&mut pp.warnings);
+    drop(pp);
+    let result = tokens
         .and_then(|tokens| build_units(alloc::vec![tokens], false))
         .and_then(|mut program| {
-            for w in pp.warnings.into_iter().chain(program.take_warnings()) {
+            for w in warnings.into_iter().chain(program.take_warnings()) {
                 let text = w.render_as(src.to_str().unwrap_or("input"), source, "warning");
                 if !write(2, text.as_bytes()) || !write(2, b"\n") {
                     exit(2);

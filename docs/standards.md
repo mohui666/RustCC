@@ -564,5 +564,10 @@
 | reject atomic member of constexpr | 6.7.2 | reject `invalid constexpr` | PASS |
 | reject restrict qualified constexpr | 6.7.2 | reject `invalid constexpr` | PASS |
 | reject differently qualified global pointers | 6.2.7, 6.7.4 | reject `conflicting global declaration` | PASS |
+| dense switch and defaults | 6.8.5.3 | run | PASS |
+| dense high-bit selector | 6.8.5.3 | run | PASS |
+| nested dense switches | 6.8.5.3 | run | PASS |
+| dense switch and VLA scope | 6.8.5.3 | reject `jump into scope of variably modified declaration` | PASS |
+| constant dense dispatch | 6.8.5.3 | run | PASS |
 
-562 / 562 matched expectations.
+567 / 567 matched expectations.

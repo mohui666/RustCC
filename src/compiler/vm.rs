@@ -473,6 +473,11 @@ impl Vm<'_> {
                     );
                 }
                 Label(_) => {}
+                Dispatch(id) => {
+                    let x = self.pop()?;
+                    let n = self.module.funcs[f.id].tables[id].target(x);
+                    self.calls.last_mut().ok_or_else(fault)?.pc = self.labels[f.id][n] + 1;
+                }
                 Jz(n) | Jump(n) => {
                     if matches!(op, Jump(_)) || self.pop()? == 0 {
                         let next = self.labels[f.id][n] + 1;

@@ -12,6 +12,8 @@ pub(super) trait Machine {
     const FIRST: u32;
     const COUNT: u32;
     fn pos(&self) -> usize;
+    fn encoder(&mut self) -> &mut Encoder;
+    fn dispatch(&mut self, x: u32, t: &JumpTable) -> usize;
     fn mov(&mut self, to: u32, from: u32);
     fn imm(&mut self, r: u32, val: i64);
     fn add(&mut self, to: u32, from: u32, n: i64);
@@ -86,6 +88,7 @@ pub(super) fn function<M: Machine>(mut a: M, f: &Function) -> Result<()> {
     let size = a.prologue(f);
     let mut labels = vec![0; f.labels];
     let mut branches = Vec::new();
+    let mut tables = Vec::new();
     let mut values = Values::default();
     let mut pc = 0;
     let mut destination = None;
@@ -238,6 +241,13 @@ pub(super) fn function<M: Machine>(mut a: M, f: &Function) -> Result<()> {
                 a.mem(false, k, r0, M::FP, -(slot as i64));
             }
             Label(l) => labels[l] = a.pos(),
+            Dispatch(id) => {
+                let x = values.take(&mut a, r0);
+                values.flush(&mut a);
+                let t = &f.tables[id];
+                branches.push((a.dispatch(x, t), t.fallback));
+                tables.push((a.encoder().reserve_table(t), id));
+            }
             Jump(l) | Jz(l) => {
                 if matches!(op, Jz(_)) {
                     let x = values.take(&mut a, r0);
@@ -328,5 +338,5 @@ pub(super) fn function<M: Machine>(mut a: M, f: &Function) -> Result<()> {
     for (at, l) in branches {
         a.patch(at, labels[l])?;
     }
-    Ok(())
+    a.encoder().fill_tables(&tables, f, &labels)
 }

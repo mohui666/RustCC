@@ -561,3 +561,8 @@ reject volatile member of nested constexpr	6.7.2	reject	struct S{struct T{volati
 reject atomic member of constexpr	6.7.2	reject	struct S{_Atomic int value;};constexpr struct S s={42};int main(){}	invalid constexpr
 reject restrict qualified constexpr	6.7.2	reject	constexpr int *restrict p=nullptr;int main(){}	invalid constexpr
 reject differently qualified global pointers	6.2.7, 6.7.4	reject	extern volatile int *p; int *p; int main(){}	conflicting global declaration
+dense switch and defaults	6.8.5.3	run	int f(long n){switch(n){case -6:return 1;case -5:case -4:return 2;case -2:return 3;case 0:return 4;case 1:return 5;default:return 6;}}int main(){int a[]={6,1,2,2,6,3,6,4,5,6};for(int i=0;i<10;i++)if(f(i-7)!=a[i])return i+1;return f(1L<<45)!=6||f(-9223372036854775807L-1)!=6;}
+dense high-bit selector	6.8.5.3	run	int f(unsigned long n){switch(n){case 0x8000000000000000UL:return 1;case 0x8000000000000001UL:case 0x8000000000000002UL:return 2;case 0x8000000000000004UL:return 4;case 0x8000000000000005UL:return 5;}return 0;}int main(){unsigned long k=1UL<<63;return f(0)||f(k-1)||f(k)!=1||f(k+2)!=2||f(k+3)||f(k+4)!=4||f(k+5)!=5||f(~0UL);}
+nested dense switches	6.8.5.3	run	int f(int x,int y){int t=1;switch(x++){case 1:case 2:case 3:case 4:case 5:t++;switch(y){case 1:case 2:case 3:case 4:t+=2;break;case 6:t++;break;default:t+=3;}break;default:t=0;}return x+t;}int main(){return f(2,2)!=7||f(3,6)!=7||f(4,5)!=10||f(-1,0)!=0;}
+dense switch and VLA scope	6.8.5.3	reject	int f(int n){switch(n){int a[n];case 1:case 2:case 3:case 4:case 5:return 1;}return 0;}int main(){return f(4);}	jump into scope of variably modified declaration
+constant dense dispatch	6.8.5.3	run	int main(){switch(4){case 0:case 1:case 2:case 3:return 1;case 4:return 0;default:return 2;}}

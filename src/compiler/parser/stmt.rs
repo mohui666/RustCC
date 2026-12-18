@@ -30,6 +30,20 @@ impl Compiler {
         let ops = core::mem::take(&mut self.f.ops);
         self.f.ops.reserve(ops.len());
         for (i, op) in ops.into_iter().enumerate() {
+            if let Dispatch(t) = op {
+                // The selector precedes the entire switch body. None of
+                // its implicit edges may enter a variable-length scope.
+                for scope in &scopes {
+                    let span = scope.start..scope.end;
+                    if !span.contains(&i)
+                        && self.f.tables[t]
+                            .targets()
+                            .any(|l| span.contains(&positions[l]))
+                    {
+                        return Err(self.err("jump into scope of variably modified declaration"));
+                    }
+                }
+            }
             if let Jump(l) | Jz(l) = op {
                 let mut release = None;
                 for scope in &scopes {
@@ -279,9 +293,7 @@ impl Compiler {
             self.close_variable_scope();
             self.scopes.pop();
         } else if self.eat("switch") {
-            let (dispatch, end) = (self.label(), self.label());
-            let tmp = self.slot(8)?;
-            self.emit(Addr(tmp));
+            let end = self.label();
             self.need("(")?;
             let e = self.expr(0)?;
             let ty = self.load(e)?;
@@ -289,7 +301,8 @@ impl Compiler {
             if !integral(ty) {
                 return Err(self.err("switch requires integer"));
             }
-            self.f.ops.extend([Store(K::L), Pop, Jump(dispatch)]);
+            let selector = self.f.ops.len();
+            self.emit(Jump(end)); // resolved once all case labels are known
             self.controls.push((end, None));
             self.switches.push(Switch {
                 ty: promote(ty),
@@ -302,7 +315,6 @@ impl Compiler {
                 .switches
                 .pop()
                 .ok_or_else(|| self.err("missing switch"))?;
-            self.f.ops.extend([Jump(end), Label(dispatch)]);
             let cases = if wide(switch.ty) {
                 let desc = self.descriptor(switch.ty);
                 let mut values = switch.wide_values.into_iter().collect::<Vec<_>>();
@@ -314,7 +326,26 @@ impl Compiler {
             } else {
                 switch.values.into_iter().collect::<Vec<_>>()
             };
-            self.dispatch(tmp, switch.ty, &cases, switch.default.unwrap_or(end))?;
+            let fallback = switch.default.unwrap_or(end);
+            if !wide(switch.ty)
+                && let Some(table) = super::super::ir::JumpTable::dense(&cases, fallback)
+            {
+                self.f.ops[selector] = Dispatch(self.f.tables.len());
+                self.f.tables.push(table);
+            } else {
+                let dispatch = self.label();
+                let tmp = self.slot(8)?;
+                self.f.ops[selector] = Jump(dispatch);
+                self.f.ops.extend([
+                    Jump(end),
+                    Label(dispatch),
+                    Addr(tmp),
+                    Swap,
+                    Store(K::L),
+                    Pop,
+                ]);
+                self.dispatch(tmp, switch.ty, &cases, fallback)?;
+            }
             self.emit(Label(end));
         } else if self.eat("case") {
             let Some(ty) = self.switches.last().map(|s| s.ty) else {

@@ -268,6 +268,26 @@ impl Machine for Arm<'_> {
     const ARG: u32 = 0;
     const FIRST: u32 = 4;
     const COUNT: u32 = 12;
+    fn encoder(&mut self) -> &mut Encoder {
+        self.e
+    }
+    fn dispatch(&mut self, x: u32, t: &JumpTable) -> usize {
+        self.add(0, x, t.low.wrapping_neg());
+        if t.labels.len() < 4096 {
+            self.emit(0xf100001f | (t.labels.len() as u32) << 10); // cmp x0,#length
+        } else {
+            self.imm(1, t.labels.len() as i64);
+            self.emit(0xeb01001f);
+        }
+        self.emit(0x54000043); // b.lo over the full-range default branch
+        let at = self.jump();
+        self.code(&[
+            0x10000090, // adr x16,table
+            0xb8a07a11, // ldrsw x17,[x16,x0,lsl #2]
+            0x8b110210, 0xd61f0200, // add x16,x16,x17; br x16
+        ]);
+        at
+    }
     fn pos(&self) -> usize {
         self.e.bytes.len()
     }

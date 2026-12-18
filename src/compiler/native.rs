@@ -1,5 +1,5 @@
 //! Machine code selection, relocation and executable images.
-use super::ir::{A, B, Bytes, Function, K, Module, Op::*, Sys};
+use super::ir::{A, B, Bytes, Function, JumpTable, K, Module, Op::*, Sys};
 use crate::{Architecture, Result, Target, error};
 use alloc::{vec, vec::Vec};
 mod aarch64;
@@ -241,6 +241,29 @@ fn image(mut e: Encoder, data: &[u8]) -> Result<Vec<u8>> {
     Ok(e.bytes)
 }
 impl Encoder {
+    fn reserve_table(&mut self, t: &JumpTable) -> usize {
+        let at = self.bytes.len();
+        self.bytes.resize(at + t.labels.len() * 4, 0);
+        at
+    }
+    fn fill_tables(
+        &mut self,
+        tables: &[(usize, usize)],
+        f: &Function,
+        labels: &[usize],
+    ) -> Result<()> {
+        // Signed offsets from the beginning of each table survive movement
+        // of the complete function in an image or a relocatable object.
+        for &(base, id) in tables {
+            for (i, &label) in f.tables[id].labels.iter().enumerate() {
+                let delta = i32::try_from(labels[label] as i64 - base as i64)
+                    .map_err(|_| error(0, "jump table out of range"))?;
+                let at = base + i * 4;
+                self.bytes[at..at + 4].copy_from_slice(&delta.to_le_bytes());
+            }
+        }
+        Ok(())
+    }
     fn raw(&mut self, b: &[u8]) {
         self.bytes.extend_from_slice(b);
     }
@@ -344,6 +367,7 @@ impl Encoder {
             }
         }
         let mut dest = vec![0; f.labels];
+        let mut tables = Vec::new();
         let mut branches = Vec::new();
         let mut top_in_rax = false;
         let mut pc = 0;
@@ -445,7 +469,15 @@ impl Encoder {
             let cached = top_in_rax
                 && matches!(
                     op,
-                    Load(_) | Store(_) | Pop | Immediate(..) | Offset(_) | Cast(..) | Jz(_) | Ret
+                    Load(_)
+                        | Store(_)
+                        | Pop
+                        | Immediate(..)
+                        | Offset(_)
+                        | Cast(..)
+                        | Jz(_)
+                        | Dispatch(_)
+                        | Ret
                 );
             if cached {
                 self.bytes.pop();
@@ -468,7 +500,15 @@ impl Encoder {
             if !cached
                 && matches!(
                     op,
-                    Load(_) | Store(_) | Pop | Immediate(..) | Offset(_) | Cast(..) | Jz(_) | Ret
+                    Load(_)
+                        | Store(_)
+                        | Pop
+                        | Immediate(..)
+                        | Offset(_)
+                        | Cast(..)
+                        | Jz(_)
+                        | Dispatch(_)
+                        | Ret
                 )
             {
                 self.raw(&[0x58]);
@@ -718,6 +758,32 @@ impl Encoder {
                     self.raw(&[0x50]);
                 }
                 Bin(b, k) => self.binary(b, k)?,
+                Dispatch(id) => {
+                    let t = &f.tables[id];
+                    if t.low != 0 {
+                        if let Ok(n) = i32::try_from(t.low) {
+                            self.raw(&[0x48, 0x2d]);
+                            self.int(n);
+                        } else {
+                            self.raw(&[0x48, 0xb9]);
+                            self.raw(&t.low.to_le_bytes());
+                            self.raw(&[0x48, 0x29, 0xc8]);
+                        }
+                    }
+                    self.raw(&[0x48, 0x3d]);
+                    self.int(
+                        i32::try_from(t.labels.len())
+                            .map_err(|_| error(0, "jump table too large"))?,
+                    );
+                    self.raw(&[0x0f, 0x83]); // jae fallback
+                    branches.push((self.hole(), t.fallback));
+                    self.raw(&[
+                        0x48, 0x8d, 0x0d, 9, 0, 0, 0, // lea rcx,[rip+9]
+                        0x48, 0x63, 0x04, 0x81, // movsxd rax,[rcx+rax*4]
+                        0x48, 0x01, 0xc8, 0xff, 0xe0,
+                    ]); // add rax,rcx; jmp rax
+                    tables.push((self.reserve_table(t), id));
+                }
                 Jump(n) | Jz(n) => {
                     if matches!(op, Jz(_)) {
                         self.raw(&[0x48, 0x85, 0xc0, 0x0f, 0x84]);
@@ -751,8 +817,8 @@ impl Encoder {
                 Trap(s) => self.trap(s),
             }
         }
-        self.patch_branches(&branches, &dest);
-        Ok(())
+        self.patch_branches(&branches, &mut dest, &mut tables);
+        self.fill_tables(&tables, f, &dest)
     }
     fn pop_args(&mut self, n: u32) {
         match n {
