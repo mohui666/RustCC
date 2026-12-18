@@ -40,17 +40,35 @@ pub fn entry() -> Result<u8> {
     let mut target = Target::Linux;
     let mut mode = None;
     let mut level = 1;
-    let mut gnu = false;
-    let mut pedantic = false;
+    let mut language = rustcc::LanguageOptions::default();
     while let Some(arg) = args.next() {
+        if language.parse(&arg).map_err(|e| e.message)? {
+            continue;
+        }
         match arg.as_str() {
+            "--list-features" => {
+                let mut out = io::stdout().lock();
+                write!(out, "Feature")?;
+                for std in rustcc::Standard::ALL {
+                    write!(out, "\t{}", std.name())?;
+                }
+                writeln!(out)?;
+                for &f in rustcc::Feature::ALL {
+                    write!(out, "{}", f.description())?;
+                    for std in rustcc::Standard::ALL {
+                        write!(out, "\t{}", if std.supports(f) { "yes" } else { "-" })?;
+                    }
+                    writeln!(out)?;
+                }
+                return Ok(0);
+            }
             "--version" => {
                 println!("RustCC {} (independent)", env!("CARGO_PKG_VERSION"));
                 return Ok(0);
             }
             "--help" | "-h" => {
                 println!(
-                    "rcc [--target linux|rustlinux] [-std=c89|-std=gnu89] [-pedantic-errors] [-O0|-O1|-O2] [-E|-c|-S] [-I dir] [-Dname=value] [-Uname] source.c ... [-o a.out]\nrcc [--run|--emit-ir|-fsyntax-only|-E] source.c ... [-- program arguments]\n--run interprets IR on the host. Both executable targets are x86-64 ELF."
+                    "rcc [--target linux|rustlinux] [-std=c89|c99|c11|c17|c23] (also gnu89..gnu23) [-pedantic-errors] [-O0|-O1|-O2] [-E|-c|-S] [-I dir] [-Dname=value] [-Uname] source.c ... [-o a.out]\nrcc [--run|--emit-ir|-fsyntax-only|-E] source.c ... [-- program arguments]\n--run interprets IR on the host. Both executable targets are x86-64 ELF.\n--list-features shows version rules. C99 and later modes are partial."
                 );
                 return Ok(0);
             }
@@ -70,9 +88,6 @@ pub fn entry() -> Result<u8> {
             "-O0" => level = 0,
             "-O1" => level = 1,
             "-O2" => level = 2,
-            "-ansi" | "-std=c89" | "-std=c90" => gnu = false,
-            "-std=gnu89" => gnu = true,
-            "-pedantic-errors" => pedantic = true,
             "--" => {
                 argv.extend(args);
                 break;
@@ -109,7 +124,7 @@ pub fn entry() -> Result<u8> {
     if !argv.is_empty() && mode.as_deref() != Some("--run") {
         return Err("rcc: program arguments require --run".into());
     }
-    let extensions = !pedantic;
+
     let mut warnings = Vec::new();
     let optimize = level != 0;
     let mut units = Vec::new();
@@ -126,20 +141,16 @@ pub fn entry() -> Result<u8> {
             continue;
         }
         let source = fs::read_to_string(input).map_err(|e| format!("{input}: {e}"))?;
-        let mut pp = rustcc::Preprocessor::default();
+        let mut pp = rustcc::Preprocessor::new(language.dialect()).map_err(|e| e.message)?;
         pp.includes.clone_from(&includes);
-        if extensions {
-            pp.enable_extensions().map_err(|e| e.message)?;
-        }
+
         pp.process(&defines, "<command>", 0)
             .map_err(|e| e.render("<command>", &defines))?;
         let mut words = pp
             .process(&source, input, 0)
             .map_err(|e| e.render(input, &source))?;
         for w in pp.warnings {
-            if !gnu || w.message.starts_with("ignoring") {
-                eprintln!("{}", w.render_as(input, &source, "warning"));
-            }
+            eprintln!("{}", w.render_as(input, &source, "warning"));
         }
         if mode.as_deref() == Some("-E") {
             printed.push_str(
@@ -181,9 +192,7 @@ pub fn entry() -> Result<u8> {
     let diagnostic = |e| render(e, "error");
     let report = |warnings: Vec<rustcc::Diagnostic>| {
         for w in warnings {
-            if !gnu || !w.message.ends_with("extension to C89") {
-                eprintln!("{}", render(w, "warning"));
-            }
+            eprintln!("{}", render(w, "warning"));
         }
     };
     if matches!(mode.as_deref(), Some("-c" | "-S")) {
@@ -226,7 +235,7 @@ pub fn entry() -> Result<u8> {
             io::stdout().write_all(&stdout)?;
             return Ok(code as u8);
         }
-        Some("--emit-ir") => println!("{}", program.ir()),
+        Some("--emit-ir") => writeln!(io::stdout().lock(), "{}", program.ir())?,
         Some("-fsyntax-only") => {}
         _ => {
             let bytes = program.executable(target).map_err(diagnostic)?;

@@ -9,12 +9,24 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - name: Build and execute Linux ELF without external C tools
+        env:
+          RUSTCC_MATRIX_REPORT: ${{ github.workspace }}/target/standards.md
         run: |
           rustup show
           cargo fmt --all --check
           cargo clippy --offline --locked --all-targets -- -D warnings
           cargo test --offline --locked
           cargo clippy --offline --locked --release --target x86_64-unknown-none --bin rcc -- -D warnings
+      - name: Publish edition matrix
+        if: always()
+        run: |
+          if test -f target/standards.md; then
+            cat target/standards.md >> "$GITHUB_STEP_SUMMARY"
+            diff -u docs/standards.md target/standards.md
+          else
+            echo "Missing language matrix" >&2
+            exit 1
+          fi
       - name: Run every upstream c89-tagged program and report extension warnings
         run: ./scripts/c-testsuite
       - name: Compile and run stock Lua 5.1.5 with RustCC

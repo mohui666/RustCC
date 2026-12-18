@@ -108,15 +108,22 @@ fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
 
 #[unsafe(no_mangle)]
 extern "C" fn _start(argc: usize, argv: *const *const u8) -> ! {
-    let usage = "usage: rcc [-pedantic-errors] file.c -o executable";
-    if !matches!(argc, 4 | 5) {
+    let usage = "usage: rcc [-std=c89|c99|c11|c17|c23] [-pedantic-errors] file.c -o executable";
+    if argc < 4 {
         fail(usage);
     }
     // SAFETY: the loader supplies argc valid NUL-terminated strings above
     // the initial stack. The checked argument count covers all indices.
     let arg = |i: usize| unsafe { CStr::from_ptr((*argv.add(i)).cast()) };
-    let strict = argc == 5;
-    if strict && arg(1).to_bytes() != b"-pedantic-errors" || arg(argc - 2).to_bytes() != b"-o" {
+    let mut language = rustcc::LanguageOptions::default();
+    for i in 1..argc - 3 {
+        match language.parse(arg(i).to_str().unwrap_or("")) {
+            Ok(true) => {}
+            Ok(false) => fail(usage),
+            Err(e) => fail(&e.message),
+        }
+    }
+    if arg(argc - 2).to_bytes() != b"-o" {
         fail(usage);
     }
     let src = arg(argc - 3);
@@ -149,11 +156,12 @@ extern "C" fn _start(argc: usize, argv: *const *const u8) -> ! {
     let Ok(source) = core::str::from_utf8(&input[..pos]) else {
         fail("rcc: invalid UTF-8");
     };
-    let mut pp = Preprocessor::default();
+    let mut pp = match Preprocessor::new(language.dialect()) {
+        Ok(pp) => pp,
+        Err(e) => fail(&e.message),
+    };
     pp.timestamp = Some(syscall(13, 0, 0, 0).max(0) as u64);
-    if !strict && let Err(e) = pp.enable_extensions() {
-        fail(&e.message);
-    }
+
     let result = pp
         .process(source, src.to_str().unwrap_or("input"), 0)
         .and_then(|tokens| build_units(alloc::vec![tokens], false))

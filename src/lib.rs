@@ -5,7 +5,9 @@ extern crate alloc;
 #[cfg(not(target_os = "none"))]
 extern crate std;
 mod c89;
+mod standard;
 use alloc::{format, string::String, vec::Vec};
+pub use standard::{Dialect, Extensions, Feature, LanguageOptions, Standard};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
@@ -51,8 +53,14 @@ pub struct Program(c89::ir::Module);
 pub use c89::native::object::{link, link_with_warnings, relocatable, relocatable_with_warnings};
 pub use c89::pp::{Preprocessor, Word};
 pub fn analyze(source: &str) -> Result<Program> {
-    let mut pp = Preprocessor::default();
-    build_units(alloc::vec![pp.process(source, "input.c", 0)?], false)
+    analyze_with(source, Dialect::default())
+}
+pub fn analyze_with(source: &str, dialect: Dialect) -> Result<Program> {
+    let mut pp = Preprocessor::new(dialect)?;
+    let mut p = build_units(alloc::vec![pp.process(source, "input.c", 0)?], false)?;
+    pp.warnings.append(&mut p.0.warnings);
+    p.0.warnings = pp.warnings;
+    Ok(p)
 }
 pub fn build_units(units: Vec<Vec<Word>>, check: bool) -> Result<Program> {
     Ok(Program(c89::build(units, check)?))

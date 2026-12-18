@@ -1,5 +1,5 @@
 //! Translation phases 1-4. Source offsets survive normal macro expansion.
-use crate::{Result, error};
+use crate::{Dialect, Extensions, Feature, Result, Standard, error};
 use alloc::{
     borrow::ToOwned,
     collections::BTreeMap,
@@ -14,14 +14,14 @@ pub struct Word {
     pub s: String,
     pub at: usize,
     space: bool,
-    pub(crate) extensions: bool,
+    pub(crate) dialect: Dialect,
 }
 impl Word {
     fn new(s: impl Into<String>, at: usize) -> Self {
         Self {
             s: s.into(),
             at,
-            extensions: false,
+            dialect: Dialect::default(),
             space: false,
         }
     }
@@ -31,11 +31,12 @@ pub fn ident(s: &str) -> bool {
         .first()
         .is_some_and(|x| x.is_ascii_alphabetic() || *x == b'_')
 }
-fn translate(src: &str, extensions: bool, warnings: &mut Vec<crate::Diagnostic>) -> Result<String> {
+fn translate(src: &str, dialect: Dialect, warnings: &mut Vec<crate::Diagnostic>) -> Result<String> {
     let mut bytes = Vec::with_capacity(src.len());
     let mut raw = src.as_bytes();
     while let Some((&b, tail)) = raw.split_first() {
-        if raw.starts_with(b"??")
+        if dialect.standard.supports(Feature::Trigraphs)
+            && raw.starts_with(b"??")
             && raw.len() >= 3
             && let Some(i) = b"=/'()!<>-".iter().position(|&x| x == raw[2])
         {
@@ -61,10 +62,16 @@ fn translate(src: &str, extensions: bool, warnings: &mut Vec<crate::Diagnostic>)
             } else if c == b'\\' {
                 i += 1;
             }
+        } else if c == b'\''
+            && i > 0
+            && out.as_bytes()[i - 1].is_ascii_hexdigit()
+            && out.as_bytes().get(i + 1).is_some_and(u8::is_ascii_hexdigit)
+        {
+            // A digit separator inside a preprocessing number is not a quote.
         } else if c == b'\'' || c == b'"' {
             quote = c;
-        } else if extensions && out.as_bytes()[i..].starts_with(b"//") {
-            warnings.push(error(i, "// comment is an extension to C89"));
+        } else if dialect.permits(Feature::LineComment) && out.as_bytes()[i..].starts_with(b"//") {
+            dialect.check(Feature::LineComment, i, warnings)?;
             let end = out[i..].find('\n').map_or(out.len(), |p| p + i);
             out.replace_range(i..end, &" ".repeat(end - i));
             i = end;
@@ -130,6 +137,7 @@ pub fn tokens(line: &str, offset: usize) -> Result<Vec<Word>> {
             i += 1;
             while i < b.len()
                 && (b[i].is_ascii_alphanumeric()
+                    || b[i] == b'\''
                     || b[i] == b'.'
                     || matches!(b[i], b'+' | b'-') && matches!(b[i - 1], b'e' | b'E'))
             {
@@ -151,7 +159,7 @@ pub fn tokens(line: &str, offset: usize) -> Result<Vec<Word>> {
         out.push(Word {
             s: line[start..i].into(),
             at: offset + start,
-            extensions: false,
+            dialect: Dialect::default(),
             space,
         });
         space = false;
@@ -213,7 +221,7 @@ struct Definition {
 #[derive(Default)]
 pub struct Preprocessor {
     defs: BTreeMap<String, Definition>,
-    pub extensions: bool,
+    dialect: Dialect,
     pub warnings: Vec<crate::Diagnostic>,
     saved: BTreeMap<String, Vec<Option<Definition>>>,
     pub includes: Vec<String>,
@@ -256,8 +264,23 @@ fn split_args(t: &[Word], i: &mut usize, at: usize) -> Result<Vec<Vec<Word>>> {
     Err(error(at, "unterminated macro invocation"))
 }
 impl Preprocessor {
+    pub fn new(dialect: Dialect) -> Result<Self> {
+        let mut pp = Self {
+            dialect,
+            ..Self::default()
+        };
+        if dialect.extensions != Extensions::Reject {
+            pp.enable_extensions()?;
+        }
+        if dialect.standard >= Standard::C11 {
+            pp.process("#define __STDC_NO_ATOMICS__ 1\n#define __STDC_NO_THREADS__ 1\n#define __STDC_NO_COMPLEX__ 1\n","<builtins>",0)?;
+        }
+        Ok(pp)
+    }
     pub fn enable_extensions(&mut self) -> Result<()> {
-        self.extensions = true;
+        if self.dialect.extensions == Extensions::Reject {
+            self.dialect.extensions = Extensions::Warn;
+        }
         self.process(
             "#define __builtin_expect(x,y) (x)\n#define __attribute__(x)\n",
             "<builtins>",
@@ -317,6 +340,8 @@ impl Preprocessor {
                         .to_string(),
                 ),
                 "__FILE__" => Some(quote(&self.path)),
+                "__STDC_VERSION__" => self.dialect.standard.version().map(String::from),
+                "__STDC_HOSTED__" if self.dialect.standard >= Standard::C99 => Some("1".into()),
                 "__STDC__" | "__LP64__" => Some("1".into()),
                 "__DATE__" => Some(self.stamp(true)),
                 "__TIME__" => Some(self.stamp(false)),
@@ -430,7 +455,42 @@ impl Preprocessor {
         }
         Ok(out)
     }
-    fn test(&self, t: &[Word]) -> Result<bool> {
+    fn numbers(&mut self, words: &mut [Word]) -> Result<()> {
+        for w in words {
+            if !w.s.as_bytes().first().is_some_and(u8::is_ascii_digit) {
+                continue;
+            }
+            if w.s.contains('\'') {
+                self.dialect
+                    .check(Feature::Separator, w.at, &mut self.warnings)?;
+                let hex = w.s.starts_with("0x") || w.s.starts_with("0X");
+                let digit = |b: &u8| {
+                    if hex {
+                        b.is_ascii_hexdigit()
+                    } else {
+                        b.is_ascii_digit()
+                    }
+                };
+                let b = w.s.as_bytes();
+                for (i, &ch) in b.iter().enumerate() {
+                    if ch == b'\'' && (!digit(&b[i - 1]) || !b.get(i + 1).is_some_and(digit)) {
+                        return Err(error(w.at + i, "invalid digit separator"));
+                    }
+                }
+                w.s.retain(|c| c != '\'');
+            }
+            if w.s.starts_with("0b") || w.s.starts_with("0B") {
+                self.dialect
+                    .check(Feature::BinaryLiteral, w.at, &mut self.warnings)?;
+            }
+            if w.s.contains("ll") || w.s.contains("LL") {
+                self.dialect
+                    .check(Feature::LongLong, w.at, &mut self.warnings)?;
+            }
+        }
+        Ok(())
+    }
+    fn test(&mut self, t: &[Word]) -> Result<bool> {
         let mut ts = Vec::new();
         let mut i = 0;
         while let Some(w) = t.get(i) {
@@ -451,7 +511,15 @@ impl Preprocessor {
                 i += 1;
             }
         }
-        let expanded = self.expand(&ts, &mut Vec::new())?;
+        let mut expanded = self.expand(&ts, &mut Vec::new())?;
+        self.numbers(&mut expanded)?;
+        if self.dialect.standard >= Standard::C23 {
+            for w in &mut expanded {
+                if w.s == "true" {
+                    w.s = "1".into();
+                }
+            }
+        }
         let mut expr = IfExpr(&expanded, 0);
         let v = expr.eval(0, 0)?;
         if expr.1 != expanded.len() {
@@ -461,6 +529,8 @@ impl Preprocessor {
     }
     fn defined(&self, n: &str) -> bool {
         self.defs.contains_key(n)
+            || (self.dialect.standard >= Standard::C99
+                && matches!(n, "__STDC_VERSION__" | "__STDC_HOSTED__"))
             || matches!(
                 n,
                 "__LP64__" | "__STDC__" | "__FILE__" | "__LINE__" | "__DATE__" | "__TIME__"
@@ -468,7 +538,9 @@ impl Preprocessor {
     }
     fn flush(&mut self, pending: &mut Vec<Word>, out: &mut Vec<Word>) -> Result<()> {
         if !pending.is_empty() {
-            out.extend(self.expand(pending, &mut Vec::new())?);
+            let mut words = self.expand(pending, &mut Vec::new())?;
+            self.numbers(&mut words)?;
+            out.extend(words);
             pending.clear();
         }
         self.lines.clear();
@@ -492,7 +564,7 @@ impl Preprocessor {
         }
         let orig = core::mem::replace(&mut self.path, path.into());
         let saved = self.line;
-        let text = translate(src, self.extensions, &mut self.warnings)?;
+        let text = translate(src, self.dialect, &mut self.warnings)?;
         let mut out = Vec::new();
         let mut pending = Vec::new();
         let mut active = true;
@@ -521,7 +593,11 @@ impl Preprocessor {
                         levels.push((active, pass, false));
                         active = pass;
                     }
-                    "elif" | "else" => {
+                    "elif" | "elifdef" | "elifndef" | "else" => {
+                        if matches!(cmd, "elifdef" | "elifndef") {
+                            self.dialect
+                                .check(Feature::Elifdef, pos, &mut self.warnings)?;
+                        }
                         let (parent, taken, seen) = levels
                             .last_mut()
                             .ok_or_else(|| error(pos, "unmatched conditional"))?;
@@ -529,7 +605,14 @@ impl Preprocessor {
                             return Err(error(pos, "directive after #else"));
                         }
                         *seen = cmd == "else";
-                        active = *parent && !*taken && (*seen || self.test(t)?);
+                        active = *parent
+                            && !*taken
+                            && (*seen
+                                || if cmd == "elif" {
+                                    self.test(t)?
+                                } else {
+                                    self.defined(arg) == (cmd == "elifdef")
+                                });
                         *taken |= active;
                     }
                     "endif" => {
@@ -549,15 +632,18 @@ impl Preprocessor {
                             i += 1;
                             let mut params = Vec::new();
                             while !t.get(i).is_some_and(|w| w.s == ")") {
-                                if self.extensions && t.get(i).is_some_and(|w| w.s == "...") {
+                                if t.get(i).is_some_and(|w| w.s == "...") {
                                     if !t.get(i + 1).is_some_and(|w| w.s == ")") {
                                         return Err(error(
                                             pos,
                                             "ellipsis must end macro parameters",
                                         ));
                                     }
-                                    self.warnings
-                                        .push(error(pos, "variadic macro is an extension to C89"));
+                                    self.dialect.check(
+                                        Feature::VariadicMacro,
+                                        pos,
+                                        &mut self.warnings,
+                                    )?;
                                     variadic = true;
                                     params.push("__VA_ARGS__".into());
                                     i += 1;
@@ -600,6 +686,11 @@ impl Preprocessor {
                     "undef" => {
                         self.defs.remove(arg);
                     }
+                    "warning" => {
+                        self.dialect
+                            .check(Feature::Warning, pos, &mut self.warnings)?;
+                        self.warnings.push(error(pos, spelling(t)));
+                    }
                     "error" => return Err(error(pos, spelling(t))),
                     "pragma" if matches!(arg, "push_macro" | "pop_macro") => {
                         if let Some(w) = t.get(2) {
@@ -631,7 +722,7 @@ impl Preprocessor {
                     "include" => {
                         let spec = spelling(&self.expand(t, &mut Vec::new())?);
                         let name = spec.trim_matches(['<', '>', '"']);
-                        if let Some(header) = super::library::header(name) {
+                        if let Some(header) = super::library::header(name, self.dialect.standard) {
                             let mut v = self.process(header, name, depth + 1)?;
                             for w in &mut v {
                                 w.at = pos;
@@ -676,15 +767,18 @@ impl Preprocessor {
             } else if active {
                 self.lines.push((pos, self.line));
                 let words = tokens(line, pos)?;
-                if self.extensions {
+                if self.dialect.extensions != Extensions::Reject {
                     for word in &words {
                         if word.s == "__attribute__" {
                             self.warnings
                                 .push(error(word.at, "ignoring unsupported GNU attribute"));
                         }
                         if word.s == "__builtin_expect" {
-                            self.warnings
-                                .push(error(word.at, "__builtin_expect is an extension to C89"));
+                            self.dialect.check(
+                                Feature::BuiltinExpect,
+                                word.at,
+                                &mut self.warnings,
+                            )?;
                         }
                     }
                 }
@@ -696,9 +790,9 @@ impl Preprocessor {
         if !levels.is_empty() {
             return Err(error(pos, "missing #endif"));
         }
-        if self.extensions && depth == 0 {
+        if depth == 0 {
             for w in &mut out {
-                w.extensions = true;
+                w.dialect = self.dialect;
             }
         }
         self.path = orig;
@@ -779,7 +873,17 @@ impl IfExpr<'_> {
 }
 pub fn number(s: &str) -> Option<u64> {
     let digits = s.trim_end_matches(['l', 'L', 'u', 'U']);
-    if digits.starts_with("0X") || digits.starts_with("0x") {
+    let suffix = &s[digits.len()..];
+    let rank = suffix
+        .strip_prefix(['u', 'U'])
+        .or_else(|| suffix.strip_suffix(['u', 'U']))
+        .unwrap_or(suffix);
+    if !matches!(rank, "" | "l" | "L" | "ll" | "LL") {
+        return None;
+    }
+    if digits.starts_with("0b") || digits.starts_with("0B") {
+        u64::from_str_radix(&digits[2..], 2).ok()
+    } else if digits.starts_with("0X") || digits.starts_with("0x") {
         u64::from_str_radix(&digits[2..], 16).ok()
     } else if digits.starts_with('0') {
         u64::from_str_radix(digits, 8).ok()

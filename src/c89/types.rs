@@ -2,15 +2,19 @@ use super::ir::K;
 use alloc::{string::String, vec, vec::Vec};
 pub type T = usize;
 pub const VOID: T = 0;
-pub const CHAR: T = 1;
-pub const UCHAR: T = 2;
-pub const SHORT: T = 3;
-pub const INT: T = 5;
-pub const UINT: T = 6;
-pub const LONG: T = 7;
-pub const ULONG: T = 8;
-pub const FLOAT: T = 9;
-pub const DOUBLE: T = 10;
+pub const BOOL: T = 1;
+pub const CHAR: T = 2;
+pub const UCHAR: T = 3;
+pub const SHORT: T = 4;
+pub const INT: T = 6;
+pub const UINT: T = 7;
+pub const LONG: T = 8;
+pub const ULONG: T = 9;
+pub const LLONG: T = 10;
+pub const ULLONG: T = 11;
+pub const FLOAT: T = 12;
+pub const DOUBLE: T = 13;
+pub const NULLPTR: T = 14;
 #[derive(Debug, Clone, Copy)]
 pub struct Bits {
     pub shift: u8,
@@ -60,6 +64,7 @@ impl Default for Types {
         Self {
             entries: vec![
                 Void,
+                Scalar(K::U8),
                 Scalar(K::I8),
                 Scalar(K::U8),
                 Scalar(K::I16),
@@ -68,8 +73,11 @@ impl Default for Types {
                 Scalar(K::U),
                 Scalar(K::L),
                 Scalar(K::UL),
+                Scalar(K::L),
+                Scalar(K::UL),
                 Scalar(K::F),
                 Scalar(K::D),
+                Scalar(K::UL),
             ],
             pointers: Vec::new(),
         }
@@ -210,8 +218,12 @@ impl Types {
     }
 }
 pub fn promote(t: T) -> T {
-    if (CHAR..INT).contains(&t) { INT } else { t }
+    if (BOOL..INT).contains(&t) { INT } else { t }
 }
 pub fn common(a: T, b: T) -> T {
-    promote(a).max(promote(b))
+    if matches!((a, b), (ULONG, LLONG) | (LLONG, ULONG)) {
+        ULLONG
+    } else {
+        promote(a).max(promote(b))
+    }
 }

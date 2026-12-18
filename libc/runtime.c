@@ -28,6 +28,8 @@ unsigned __seed=1;
 __handler __signals[32];
 __callback __callbacks[32];
 int __count;
+__callback __quick[32];
+int __nquick;
 char *__arena;
 unsigned long __used;
 struct __alloc { size_t n; struct __alloc *next; };
@@ -433,14 +435,14 @@ int __float_text(char *dst,double v,int fmt,int precision,int alt){
     dst[n]=0;return n;
 }
 /*@*/
-int __format(FILE *stream,char *dest,const char *fmt,va_list ap){
+int __format(FILE *stream,char *dest,const char *fmt,va_list ap,size_t cap){
     int n=0,i,width,prec,base,len,left,zero,sign,space,alt,wide,negative,extra,zeros;
     char buf[480],prefix[4],c,*s,*digits;
     unsigned long u;long v;double real;
     while(*fmt){
         if(*fmt!='%'){
             len=0;while(fmt[len]&&fmt[len]!='%')len++;
-            if(dest)memcpy(dest+n,fmt,len);else if(fwrite(fmt,1,len,stream)!=len)return -1;
+            if(!stream){if(n<cap)memcpy(dest+n,fmt,len<cap-n?len:cap-n);}else if(fwrite(fmt,1,len,stream)!=len)return -1;
             n+=len;fmt+=len;continue;
         }
         fmt++;left=zero=sign=space=alt=0;
@@ -456,7 +458,9 @@ int __format(FILE *stream,char *dest,const char *fmt,va_list ap){
             if(*fmt=='*'){prec=*(int *)ap;ap-=8;fmt++;}
             else while(isdigit(*fmt))prec=prec*10+*fmt++-'0';
         }
-        wide=0;if(*fmt=='l'||*fmt=='L'){wide=1;fmt++;}else if(*fmt=='h'){wide=-1;fmt++;}
+        wide=0;
+        if(*fmt&&strchr("lLjzt",*fmt)){wide=1;if(*fmt=='l'&&fmt[1]=='l')fmt++;fmt++;}
+        else if(*fmt=='h'){wide=-1;fmt++;if(*fmt=='h'){wide=-2;fmt++;}}
         c=*fmt++;len=extra=zeros=negative=0;s=buf;
         if(c=='%'){buf[0]='%';len=1;}
         else if(c=='c'){buf[0]=*(int *)ap;ap-=8;len=1;}
@@ -464,7 +468,7 @@ int __format(FILE *stream,char *dest,const char *fmt,va_list ap){
             s=*(char **)ap;ap-=8;if(!s)s="(null)";
             while((prec<0||len<prec)&&s[len])len++;
         }else if(c=='n'){
-            if(wide==1)**(long **)ap=n;else if(wide<0)**(short **)ap=n;else **(int **)ap=n;
+            if(wide==1)**(long **)ap=n;else if(wide==-2)**(signed char **)ap=n;else if(wide<0)**(short **)ap=n;else **(int **)ap=n;
             ap-=8;continue;
         }else if(c&&strchr("feEgG",c)){
             real=*(double *)ap;ap-=8;negative=real<0;
@@ -475,10 +479,10 @@ int __format(FILE *stream,char *dest,const char *fmt,va_list ap){
             base=c=='o'?8:c=='x'||c=='X'||c=='p'?16:10;
             digits=c=='X'?"0123456789ABCDEF":"0123456789abcdef";
             if(c=='d'||c=='i'){
-                v=wide==1?*(long *)ap:wide<0?*(short *)ap:*(int *)ap;
+                v=wide==1?*(long *)ap:wide==-2?*(signed char *)ap:wide<0?*(short *)ap:*(int *)ap;
                 negative=v<0;u=negative?0UL-(unsigned long)v:(unsigned long)v;
                 if(negative||sign||space)prefix[extra++]=negative?'-':sign?'+':' ';
-            }else u=wide==1||c=='p'?*(unsigned long *)ap:wide<0?*(unsigned short *)ap:*(unsigned *)ap;
+            }else u=wide==1||c=='p'?*(unsigned long *)ap:wide==-2?*(unsigned char *)ap:wide<0?*(unsigned short *)ap:*(unsigned *)ap;
             ap-=8;
             if(c=='p'||(alt&&base==16&&u)){prefix[extra++]='0';prefix[extra++]=c=='X'?'X':'x';}
             s=buf+479;
@@ -487,29 +491,29 @@ int __format(FILE *stream,char *dest,const char *fmt,va_list ap){
             if(prec>=0){zero=0;if(prec>len)zeros=prec-len;}
         }else return -1;
         width-=len+extra+zeros;
-        if(!left&&!zero)while(width-->0){if(dest)dest[n]=' ';else fputc(' ',stream);n++;}
-        for(i=0;i<extra;i++){if(dest)dest[n]=prefix[i];else fputc(prefix[i],stream);n++;}
+        if(!left&&!zero)while(width-->0){if(stream)fputc(' ',stream);else if(n<cap)dest[n]=' ';n++;}
+        for(i=0;i<extra;i++){if(stream)fputc(prefix[i],stream);else if(n<cap)dest[n]=prefix[i];n++;}
         if(!left&&zero&&width>0)zeros+=width;
-        while(zeros-->0){if(dest)dest[n]='0';else fputc('0',stream);n++;}
-        if(dest)memcpy(dest+n,s,len);else if(fwrite(s,1,len,stream)!=len)return -1;
+        while(zeros-->0){if(stream)fputc('0',stream);else if(n<cap)dest[n]='0';n++;}
+        if(!stream){if(n<cap)memcpy(dest+n,s,len<cap-n?len:cap-n);}else if(fwrite(s,1,len,stream)!=len)return -1;
         n+=len;
-        if(left)while(width-->0){if(dest)dest[n]=' ';else fputc(' ',stream);n++;}
+        if(left)while(width-->0){if(stream)fputc(' ',stream);else if(n<cap)dest[n]=' ';n++;}
     }
-    if(dest)dest[n]=0;
+    if(!stream&&cap)dest[n<cap?n:cap-1]=0;
     return n;
 }
 /*@*/
-int printf(const char *fmt,...){return __format(&__out,0,fmt,__rcc_va());}
+int printf(const char *fmt,...){return __format(&__out,0,fmt,__rcc_va(),~0UL);}
 /*@*/
-int sprintf(char *s,const char *fmt,...){return __format(0,s,fmt,__rcc_va());}
+int sprintf(char *s,const char *fmt,...){return __format(0,s,fmt,__rcc_va(),~0UL);}
 /*@*/
-int fprintf(FILE *f,const char *fmt,...){return __format(f,0,fmt,__rcc_va());}
+int fprintf(FILE *f,const char *fmt,...){return __format(f,0,fmt,__rcc_va(),~0UL);}
 /*@*/
-int vprintf(const char *fmt,va_list ap){return __format(&__out,0,fmt,ap);}
+int vprintf(const char *fmt,va_list ap){return __format(&__out,0,fmt,ap,~0UL);}
 /*@*/
-int vsprintf(char *s,const char *fmt,va_list ap){return __format(0,s,fmt,ap);}
+int vsprintf(char *s,const char *fmt,va_list ap){return __format(0,s,fmt,ap,~0UL);}
 /*@*/
-int vfprintf(FILE *f,const char *fmt,va_list ap){return __format(f,0,fmt,ap);}
+int vfprintf(FILE *f,const char *fmt,va_list ap){return __format(f,0,fmt,ap,~0UL);}
 /*@*/
 int __scan(FILE *file,const char *str,const char *fmt,va_list ap){
     int ch,n=0,count=0,suppress,wide,width,i,base,c,negate,k,prev,ok,set[256];
@@ -789,3 +793,52 @@ char *asctime(const struct tm *p){
 }
 /*@*/
 char *ctime(const time_t *t){return asctime(localtime(t));}
+
+/*@*/
+int snprintf(char *s,size_t cap,const char *fmt,...){return __format(0,s,fmt,__rcc_va(),cap);}
+/*@*/
+int vsnprintf(char *s,size_t cap,const char *fmt,va_list ap){return __format(0,s,fmt,ap,cap);}
+/*@*/
+int isblank(int c){return c==' '||c=='\t';}
+/*@*/
+long long llabs(long long n){return n<0?-n:n;}
+/*@*/
+long long atoll(const char *s){return strtol(s,0,10);}
+/*@*/
+long long strtoll(const char *s,char **end,int base){return strtol(s,end,base);}
+/*@*/
+unsigned long long strtoull(const char *s,char **end,int base){return strtoul(s,end,base);}
+/*@*/
+void _Exit(int status){__exit(status);}
+/*@*/
+double trunc(double x){return x<0?ceil(x):floor(x);}
+/*@*/
+double round(double x){double y=trunc(x);if(x-y>=0.5)return y+1;if(y-x>=0.5)return y-1;return y;}
+/*@*/
+double fmin(double x,double y){return x<y||y!=y?x:y;}
+/*@*/
+double fmax(double x,double y){return x>y||y!=y?x:y;}
+/*@*/
+float sqrtf(float x){return sqrt(x);}
+/*@*/
+float fabsf(float x){return fabs(x);}
+/*@*/
+int timespec_get(struct timespec *t,int base){
+    if(base!=1)return 0;t->tv_sec=__time();t->tv_nsec=0;return 1;
+}
+/*@*/
+int at_quick_exit(__callback f){if(__nquick==32)return 1;__quick[__nquick++]=f;return 0;}
+/*@*/
+void quick_exit(int status){while(__nquick)__quick[--__nquick]();__exit(status);}
+/*@*/
+char *strndup(const char *s,size_t n){
+    char *p;size_t i=0;while(i<n&&s[i])i++;
+    p=malloc(i+1);if(p){memcpy(p,s,i);p[i]=0;}return p;
+}
+/*@*/
+char *strdup(const char *s){return strndup(s,strlen(s));}
+/*@*/
+void *memccpy(void *dst,const void *src,int c,size_t n){
+    unsigned char *p=dst;const unsigned char *q=src;
+    while(n--){*p++=*q;if(*q++==(unsigned char)c)return p;}return 0;
+}

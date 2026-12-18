@@ -1,0 +1,49 @@
+# feature	clause	first	removed	source
+baseline	C89 3.3	c89		int main(void){return (6*7!=42);}
+trigraph	C89 2.2.1.1	c89	c23	??=define X 23\nint main(void){return X-23;}
+implicit int	C89 3.7.1	c89	c99	main(void){return 0;}
+implicit call	C89 3.3.2.2	c89	c99	int main(void){return f();} int f(void){return 0;}
+identifier list	C99 6.9.1	c89	c23	int f(x) int x; {return x;} int main(void){return f(0);}
+nonprototype	C99 6.7.5.3	c89	c23	int f(); int main(void){return f(0);} int f(int x){return x;}
+legacy gets	C99 7.19.7.7	c89	c11	#include <stdio.h>\nint main(void){return &gets==0;}
+function name	C99 6.4.2.2	c99		#include <string.h>\nint main(void){return strcmp(__func__,"main");}
+line comments	C99 6.4.9	c99		int main(void){ // line\n return 0;}
+variadic macro	C99 6.10.3	c99		#define SUM(x,...) ((x)+(__VA_ARGS__))\nint main(void){return SUM(4,2)-6;}
+long long	C99 6.7.2	c99		int main(void){long long x=4294967296LL;return (x>>32)!=1;}
+LL suffix	C99 6.4.4.1	c99		int main(void){return 9LL-9;}
+boolean conversion	C99 6.3.1.2	c99		int main(void){_Bool a=0.5,b=-7;return a+b!=2;}
+mixed declarations	C99 6.8.2	c99		int main(void){int x=4;x++;int y=x;return y-5;}
+loop declaration	C99 6.8.5.3	c99		int main(void){int i=9;for(int i=2;i<4;i++){}return i-9;}
+VLA	C99 6.7.5.2	c99		int main(void){int n=3;int a[n];a[n-1]=1;return sizeof a!=12||a[2]!=1;}
+designated initialization	C99 6.7.8	c99		int main(void){int a[]={[4]=7,[1]=2};return sizeof a!=20||a[1]+a[4]!=9;}
+compound literal	C99 6.5.2.5	c99		struct P{int x;}; int main(void){return (struct P){42}.x-42;}
+inline and restrict	C99 6.7.4	c99		static inline int val(int *restrict p){return *p;} int main(void){int x=0;return val(&x);}
+stdbool	C99 7.16	c99		#include <stdbool.h>\nint main(void){bool ok=true;return !ok||false;}
+stdint	C99 7.18	c99		#include <stdint.h>\nint main(void){uint64_t n=UINT64_C(4294967297);return sizeof n!=8||n!=4294967297UL;}
+snprintf	C99 7.19.6.5	c99		#include <stdio.h>\n#include <string.h>\nint main(void){char b[5];return snprintf(b,4,"%06d",12345)!=6||strcmp(b,"012")||snprintf(NULL,0,"ABC")!=3;}
+round	C99 7.12.9.6	c99		#include <math.h>\nint main(void){return round(-2.5)!=-3.0;}
+generic selection	C11 6.5.1.1	c11		int main(void){int x=0;return _Generic(x++,int:x,default:1);}
+static assertion	C11 6.7.10	c11		_Static_assert(sizeof(int)==4,"int");int main(void){return 0;}
+alignment request	C11 6.7.5	c11		#include <stddef.h>\nstruct S{char c; _Alignas(8) int n;};int main(void){return offsetof(struct S,n)!=8;}
+alignment	C11 6.5.3.4	c11		#include <stdalign.h>\nint main(void){return alignof(double)!=8;}
+timespec	C11 7.27.2.5	c11		#include <time.h>\nint main(void){struct timespec t;return timespec_get(&t,TIME_UTC)!=TIME_UTC;}
+quick_exit	C11 7.22.4.7	c11		#include <stdlib.h>\nint main(void){quick_exit(0);return 1;}
+C17 revision	C17 6.10.8.1	c17		#if __STDC_VERSION__ < 201710L\n#error too old\n#endif\nint main(void){return 0;}
+typeof	C23 6.7.2.5	c23		int main(void){int x=0;typeof(x++) y=42;return x!=0||y!=42;}
+binary constants	C23 6.4.4.1	c23		int main(void){return 0b101010-42;}
+digit separator	C23 6.4.4.1	c23		int main(void){return 1'000!=1000;}
+null pointer literal	C23 6.3.2.4	c23		#include <stddef.h>\nint main(void){nullptr_t n=nullptr;int *p=n;return p!=nullptr;}
+null comparison	C23 6.5.9	c23		#include <stddef.h>\nint main(void){nullptr_t n=0;return n!=nullptr||0!=n||n!=0;}
+null arithmetic	C23 6.5.6	never		int main(void){return nullptr+1;}
+invalid integer suffix	C99 6.4.4.1	never		int main(void){return 0Ll;}
+invalid octal	C89 3.1.3.2	never		int main(void){return 08;}
+bool keywords	C23 6.4.1	c23		int main(void){bool b=true;return b==false;}
+empty initializer	C23 6.7.10	c23		int main(void){int a[4]={};return a[0]+a[3];}
+assertion without message	C23 6.7.11	c23		static_assert(sizeof(int)==4);int main(void){return 0;}
+elifdef	C23 6.10.1	c23		#define X\n#if 0\n#error wrong\n#elifdef X\n#define OK 1\n#endif\nint main(void){return OK-1;}
+strndup	C23 7.26.2.7	c23		#include <string.h>\n#include <stdlib.h>\nint main(void){char *p=strndup("compiler",3);int n=!p||strcmp(p,"com");free(p);return n;}
+unknown designator field	C99 6.7.8	never		struct P{int x;};int main(void){struct P p={.missing=42};return 0;}
+invalid alignment	C11 6.7.5	never		_Alignas(1) int n;int main(void){return 0;}
+bad assertion	C11 6.7.10	never		_Static_assert(0,"bad");int main(void){return 0;}
+out-of-range designator	C99 6.7.8	never		int main(void){int a[2]={[3]=42};return 0;}
+GNU statement expression	extension	never		int main(void){return ({0;});}

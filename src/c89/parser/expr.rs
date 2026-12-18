@@ -120,6 +120,21 @@ impl Compiler {
         if from == VOID || self.types.record(from) || self.types.record(to) {
             return Err(self.err("incompatible value"));
         }
+        if to == BOOL {
+            self.f
+                .ops
+                .extend([Kst(0), Bin(B::Ne, self.types.kind(from))]);
+            return Ok(());
+        }
+        if from == NULLPTR && self.types.element(to).is_some() {
+            return Ok(());
+        }
+        if to == NULLPTR && from <= ULLONG && matches!(self.f.ops.last(), Some(Kst(0))) {
+            return Ok(());
+        }
+        if from == NULLPTR || to == NULLPTR {
+            return Err(self.err("invalid nullptr conversion"));
+        }
         if self.types.element(to).is_some()
             && from <= DOUBLE
             && !matches!(self.f.ops.last(), Some(Kst(0)))
@@ -197,7 +212,9 @@ impl Compiler {
                 self.f.ops.extend([Jump(end), Label(alt)]);
                 let b = self.expr(2)?;
                 let no = self.load(b)?;
-                let ty = if yes > DOUBLE {
+                let ty = if yes == NULLPTR && self.types.element(no).is_some() {
+                    no
+                } else if yes > DOUBLE {
                     yes
                 } else if no > DOUBLE {
                     no
@@ -248,6 +265,21 @@ impl Compiler {
             return Err(self.err("invalid operands"));
         }
         let (pa, pb) = (self.types.element(a), self.types.element(b));
+        if a == NULLPTR || b == NULLPTR {
+            let valid = |t, last: Option<&Op>| {
+                t == NULLPTR
+                    || self.types.element(t).is_some()
+                    || t <= ULLONG && matches!(last, Some(Kst(0)))
+            };
+            if !matches!(op, B::Eq | B::Ne)
+                || !valid(a, self.f.ops[..mark].last())
+                || !valid(b, self.f.ops.last())
+            {
+                return Err(self.err("invalid nullptr operands"));
+            }
+            self.emit(Bin(op, K::UL));
+            return Ok(INT);
+        }
         if pa.is_some() || pb.is_some() {
             if op.comparison() {
                 self.emit(Bin(op, K::UL));
@@ -298,6 +330,9 @@ impl Compiler {
     fn update(&mut self, e: Expr, inc: bool, post: bool) -> Result<Expr> {
         self.emit(Dup);
         let ty = self.load(e)?;
+        if ty == NULLPTR {
+            return Err(self.err("cannot increment or decrement nullptr_t"));
+        }
         if post {
             self.f.ops.extend([Dup, Rot, Swap]);
         }
@@ -317,6 +352,19 @@ impl Compiler {
         Ok(val(ty))
     }
     fn prefix(&mut self) -> Result<Expr> {
+        if self.s() == "_Alignof" || self.dialect.standard >= Standard::C23 && self.s() == "alignof"
+        {
+            self.feature(Feature::Alignof)?;
+            self.i += 1;
+            self.need("(")?;
+            let t = self.type_name()?;
+            self.need(")")?;
+            if self.types.size(t) == 0 {
+                return Err(self.err("alignment of incomplete type"));
+            }
+            self.emit(Kst(self.types.align(t) as i64));
+            return Ok(val(ULONG));
+        }
         if self.eat("sizeof") {
             let start = self.f.ops.len();
             let pos = self.i;
@@ -345,9 +393,24 @@ impl Compiler {
             if self.is_type() {
                 let t = self.type_name()?;
                 self.need(")")?;
+                if self.s() == "{" {
+                    self.feature(Feature::CompoundLiteral)?;
+                    let size = self.types.size(t);
+                    let addr = if self.scopes.is_empty() {
+                        Global(self.data(size)?)
+                    } else {
+                        Addr(self.slot(size)?)
+                    };
+                    self.f.ops.extend([addr, Clear(size)]);
+                    self.initialize(t, addr, 0, None, false)?;
+                    self.emit(addr);
+                    return self.postfix(place(t));
+                }
                 let rhs = self.expr(13)?;
                 let from = self.load(rhs)?;
-                if t != VOID {
+                if t == BOOL || t == NULLPTR || from == NULLPTR {
+                    self.convert(from, t)?;
+                } else if t != VOID {
                     self.emit(Cast(self.types.kind(from), self.types.kind(t)));
                 }
                 return Ok(val(t));
@@ -402,7 +465,10 @@ impl Compiler {
                 }
             }
         }
-        let mut e = self.atom()?;
+        let e = self.atom()?;
+        self.postfix(e)
+    }
+    fn postfix(&mut self, mut e: Expr) -> Result<Expr> {
         loop {
             if self.eat("[") {
                 let left = self.load(e)?;
@@ -531,8 +597,8 @@ impl Compiler {
         Ok(val(ret))
     }
     fn atom(&mut self) -> Result<Expr> {
-        if self.extensions && self.eat("_Generic") {
-            self.warn("_Generic selection is an extension to C89");
+        if self.dialect.permits(Feature::Generic) && self.eat("_Generic") {
+            self.feature(Feature::Generic)?;
             self.need("(")?;
             let start = self.f.ops.len();
             let operand = self.expr(1)?;
@@ -569,8 +635,8 @@ impl Compiler {
             self.f.ops.extend(ops);
             return Ok(expr);
         }
-        if self.extensions && self.s() == "(" && self.next() == "{" {
-            self.warn("statement expression is an extension to C89");
+        if self.s() == "(" && self.next() == "{" {
+            self.feature(Feature::StatementExpression)?;
             self.i += 2;
             self.scopes.push(Scope::default());
             let mark = self.f.ops.len();
@@ -588,6 +654,36 @@ impl Compiler {
             let e = self.expr(0)?;
             self.need(")")?;
             return Ok(e);
+        }
+        if self.dialect.standard.supports(Feature::ModernKeywords) {
+            if self.eat("nullptr") {
+                self.emit(Kst(0));
+                return Ok(val(NULLPTR));
+            }
+            if matches!(self.s(), "true" | "false") {
+                let b = self.s() == "true";
+                self.i += 1;
+                self.emit(Kst(i64::from(b)));
+                return Ok(val(BOOL));
+            }
+        }
+        if self.dialect.standard.supports(Feature::FunctionName)
+            && self.s() == "__func__"
+            && !self.f.name.is_empty()
+        {
+            self.i += 1;
+            let len = self.f.name.len() + 1;
+            let addr = if let Some(n) = self.func_name {
+                n
+            } else {
+                let mut bytes = self.f.name.as_bytes().to_vec();
+                bytes.push(0);
+                let n = self.module.data(&bytes);
+                self.func_name = Some(n);
+                n
+            };
+            self.emit(Global(addr));
+            return Ok(place(self.types.add(Type::Array(CHAR, len))));
         }
         let token = self.s();
         if token.starts_with('"') || token.starts_with("L\"") {
@@ -620,7 +716,13 @@ impl Compiler {
             let (ty, v) = if let Some(v) = pp::number(token) {
                 let long = token.contains(['l', 'L']);
                 let unsigned = token.contains(['u', 'U']);
-                let ty = if long || v > u32::MAX as u64 {
+                let ty = if token.contains("ll") || token.contains("LL") {
+                    if unsigned || v > i64::MAX as u64 {
+                        ULLONG
+                    } else {
+                        LLONG
+                    }
+                } else if long || v > u32::MAX as u64 {
                     if unsigned || v > i64::MAX as u64 {
                         ULONG
                     } else {
@@ -635,8 +737,12 @@ impl Compiler {
                 };
                 (ty, v as i64)
             } else {
+                if !token.contains(['.', 'e', 'E']) {
+                    return Err(self.err("invalid integer constant"));
+                }
                 let x = token
-                    .trim_end_matches(['F', 'f', 'L', 'l'])
+                    .strip_suffix(['F', 'f', 'L', 'l'])
+                    .unwrap_or(token)
                     .parse::<f64>()
                     .map_err(|_| self.err("invalid number"))?;
                 if token.ends_with(['f', 'F']) {
@@ -715,6 +821,7 @@ impl Compiler {
         let sym = if let Some(s) = self.lookup(&name) {
             s
         } else if self.s() == "(" {
+            self.feature(Feature::ImplicitCall)?;
             let ty = self.types.add(Type::Function {
                 ret: INT,
                 params: Vec::new(),

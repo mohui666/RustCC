@@ -59,12 +59,19 @@ fn compile(
     optimize: bool,
     warnings: &mut Vec<crate::Diagnostic>,
 ) -> Result<Object> {
-    let (prefix, bodies) = library::select(&units)?;
+    let (prefix, bodies) = library::select(
+        &units,
+        if runtime {
+            library::Selection::Link
+        } else {
+            library::Selection::Source
+        },
+    )?;
     let mut c = Compiler::default();
     c.prelude(prefix)?;
     if runtime {
         for body in bodies {
-            c.unit(pp::tokens(body, 0)?)?;
+            c.unit(library::runtime_tokens(body)?)?;
         }
     } else {
         c.imports_only();
@@ -412,13 +419,10 @@ pub fn link_with_warnings(
             }
         }
     }
-    let runtime = compile(
-        vec![pp::tokens(&required, 0)?],
-        true,
-        target,
-        optimize,
-        warnings,
-    )?;
+    // The source edition has already determined which names each object
+    // references. Make the union of supported runtimes available here.
+    let imports = pp::tokens(&required, 0)?;
+    let runtime = compile(vec![imports], true, target, optimize, warnings)?;
     objects.insert(0, runtime);
     let mut e = encoder(target, 0);
     let mut defs = BTreeMap::new();

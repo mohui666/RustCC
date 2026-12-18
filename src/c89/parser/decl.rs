@@ -14,7 +14,21 @@ enum Derived {
 }
 impl Compiler {
     pub(super) fn is_type(&self) -> bool {
-        self.extensions && self.s() == "_Bool"
+        self.dialect.permits(Feature::Boolean) && self.s() == "_Bool"
+            || self.dialect.standard.supports(Feature::InlineRestrict)
+                && matches!(self.s(), "inline" | "restrict")
+            || self.dialect.standard >= Standard::C11
+                && matches!(self.s(), "_Static_assert" | "_Noreturn" | "_Alignas")
+            || self.dialect.standard >= Standard::C23
+                && matches!(
+                    self.s(),
+                    "bool"
+                        | "static_assert"
+                        | "__rcc_nullptr_t"
+                        | "alignas"
+                        | "typeof"
+                        | "typeof_unqual"
+                )
             || matches!(
                 self.s(),
                 "void"
@@ -45,7 +59,8 @@ impl Compiler {
                 })
             )
     }
-    fn spec(&mut self) -> Result<(T, Storage)> {
+    fn spec(&mut self) -> Result<(T, Storage, usize)> {
+        let mut requested = 0;
         let mut readonly = false;
         let mut storage = Storage::Auto;
         let mut unsigned = false;
@@ -83,18 +98,58 @@ impl Compiler {
                         return Err(self.err("too many long specifiers"));
                     }
                     long_long = long;
-                    if long && self.extensions {
-                        self.warn("long long is an extension to C89");
-                    }
-                    if long && !self.extensions {
-                        return Err(self.err("long long is not C89"));
+                    if long {
+                        self.feature(Feature::LongLong)?;
                     }
                     long = true;
                 }
-                "_Bool" if self.extensions => {
-                    self.warn("_Bool is an extension to C89");
-                    base = Some(UCHAR);
+                "_Bool" if self.dialect.permits(Feature::Boolean) => {
+                    self.feature(Feature::Boolean)?;
+                    base = Some(BOOL);
                 }
+                "bool" if self.dialect.standard >= Standard::C23 => base = Some(BOOL),
+                "__rcc_nullptr_t" if self.dialect.standard >= Standard::C23 => base = Some(NULLPTR),
+                "inline" | "restrict"
+                    if self.dialect.standard.supports(Feature::InlineRestrict) => {}
+                "typeof" | "typeof_unqual" if self.dialect.standard.supports(Feature::Typeof) => {
+                    self.i += 1;
+                    self.need("(")?;
+                    self.enter()?;
+                    let t = if self.is_type() {
+                        self.type_name()?
+                    } else {
+                        let pos = self.f.ops.len();
+                        let value = self.expr(0)?;
+                        self.f.ops.truncate(pos);
+                        value.ty
+                    };
+                    self.depth -= 1;
+                    self.need(")")?;
+                    base = Some(t);
+                    continue;
+                }
+                "_Alignas" | "alignas"
+                    if self.dialect.standard.supports(Feature::Alignas)
+                        && (self.s() == "_Alignas" || self.dialect.standard >= Standard::C23) =>
+                {
+                    self.i += 1;
+                    self.need("(")?;
+                    self.enter()?;
+                    let alignment = if self.is_type() {
+                        let t = self.type_name()?;
+                        self.types.align(t)
+                    } else {
+                        self.constant()? as usize
+                    };
+                    self.depth -= 1;
+                    self.need(")")?;
+                    if !matches!(alignment, 0 | 1 | 2 | 4 | 8) {
+                        return Err(self.err("unsupported alignment (maximum 8)"));
+                    }
+                    requested = requested.max(alignment);
+                    continue;
+                }
+                "_Noreturn" if self.dialect.standard >= Standard::C11 => {}
                 "int" => base = Some(INT),
                 "float" => base = Some(FLOAT),
                 "double" => base = Some(DOUBLE),
@@ -127,10 +182,15 @@ impl Compiler {
         {
             return Err(self.err("invalid type specifiers"));
         }
+        if base.is_none() && !sign && !short && !long {
+            self.feature(Feature::ImplicitInt)?;
+        }
         let ty = match base.unwrap_or(INT) {
             INT if long && short => return Err(self.err("invalid integer type")),
             INT => {
-                (if long {
+                (if long_long {
+                    LLONG
+                } else if long {
                     LONG
                 } else if short {
                     SHORT
@@ -142,7 +202,7 @@ impl Compiler {
             t => t,
         };
         self.readonly = readonly;
-        Ok((ty, storage))
+        Ok((ty, storage, requested))
     }
     fn aggregate(&mut self) -> Result<T> {
         let union = self.s() == "union";
@@ -221,14 +281,24 @@ impl Compiler {
             if !self.is_type() {
                 return Err(self.err("expected field type"));
             }
-            let (base, _) = self.spec()?;
+            if self.s() == "_Static_assert"
+                || self.dialect.standard >= Standard::C23 && self.s() == "static_assert"
+            {
+                self.declare(false)?;
+                continue;
+            }
+            let (base, _, requested) = self.spec()?;
             loop {
                 let (name, field) = self.declarator(base)?;
                 let bytes = self.types.size(field);
                 if bytes == 0 || bytes > 16 * 1024 * 1024 {
                     return Err(self.err("invalid field size"));
                 }
-                let alignment = self.types.align(field);
+                let natural = self.types.align(field);
+                if requested != 0 && requested < natural {
+                    return Err(self.err("alignment weaker than natural alignment"));
+                }
+                let alignment = natural.max(requested);
                 align = align.max(alignment);
                 let mut off = if union {
                     0
@@ -294,7 +364,10 @@ impl Compiler {
         let mut ptrs = 0;
         while self.eat("*") {
             ptrs += 1;
-            while self.eat("const") || self.eat("volatile") {}
+            while self.eat("const")
+                || self.eat("volatile")
+                || self.dialect.standard >= Standard::C99 && self.eat("restrict")
+            {}
         }
         let (name, mut chain) = if self.s() == "("
             && !matches!(
@@ -324,13 +397,16 @@ impl Compiler {
                     let mark = self.f.ops.len();
                     let n = match self.constant() {
                         Ok(n) => n,
-                        Err(_) if self.extensions && !self.scopes.is_empty() => {
-                            self.warn("variable length array is an extension to C89");
+                        Err(_)
+                            if self.dialect.permits(Feature::VariableArray)
+                                && !self.scopes.is_empty() =>
+                        {
+                            self.feature(Feature::VariableArray)?;
                             self.i = start;
                             self.f.ops.truncate(mark);
                             let expr = self.expr(1)?;
                             let ty = self.load(expr)?;
-                            if !(CHAR..=ULONG).contains(&ty) {
+                            if !(BOOL..=ULLONG).contains(&ty) {
                                 return Err(self.err("array bound must be integral"));
                             }
                             self.need("]")?;
@@ -353,7 +429,10 @@ impl Compiler {
                 if self.s() == "void" && self.next() == ")" {
                     self.i += 1;
                 } else if !unspecified {
-                    let old = !self.is_type();
+                    let old = !self.is_type() && self.s() != "...";
+                    if old {
+                        self.feature(Feature::OldParameters)?;
+                    }
                     loop {
                         if self.eat("...") {
                             va = true;
@@ -362,7 +441,7 @@ impl Compiler {
                         let (name, ty) = if old {
                             (self.id()?, INT)
                         } else {
-                            let (b, _) = self.spec()?;
+                            let (b, _, _) = self.spec()?;
                             self.declarator(b)?
                         };
                         let ty = match self.types[ty] {
@@ -377,7 +456,11 @@ impl Compiler {
                     }
                 }
                 self.need(")")?;
-                chain.push(Derived::Function(params, va, unspecified));
+                chain.push(Derived::Function(
+                    params,
+                    va,
+                    unspecified && self.dialect.standard < Standard::C23,
+                ));
             } else {
                 break;
             }
@@ -419,7 +502,7 @@ impl Compiler {
         Ok((name, ty))
     }
     pub(super) fn type_name(&mut self) -> Result<T> {
-        let (base, _) = self.spec()?;
+        let (base, _, _) = self.spec()?;
         let (_, ty) = self.declarator(base)?;
         Ok(ty)
     }
@@ -442,12 +525,12 @@ impl Compiler {
                     // Some legacy sources redeclare an integer-returning library
                     // routine with the wrong width. Accept only matching arguments
                     // and convert the result at the call site.
-                    let legacy = self.extensions
+                    let legacy = self.dialect.extensions != Extensions::Reject
                         && id < self.library_end
                         && self.s() == ";"
                         && matches!((&self.types[s.ty],&self.types[ty]),
                         (Type::Function{ret:a,params:p,varargs:v,..},Type::Function{ret:b,params:q,varargs:w,..})
-                        if (CHAR..=ULONG).contains(a)&&(CHAR..=ULONG).contains(b)&&v==w&&p.len()==q.len()
+                        if (BOOL..=ULLONG).contains(a)&&(BOOL..=ULLONG).contains(b)&&v==w&&p.len()==q.len()
                         && p.iter().zip(q).all(|(x,y)|self.types.compatible(x.ty,y.ty)));
                     if !legacy {
                         return Err(self.err(&format!("conflicting declaration of {name}")));
@@ -495,7 +578,7 @@ impl Compiler {
             return Err(self.err("expected function"));
         };
         while self.is_type() {
-            let (base, _) = self.spec()?;
+            let (base, _, _) = self.spec()?;
             loop {
                 let (name, ty) = self.declarator(base)?;
                 let p = params
@@ -511,6 +594,7 @@ impl Compiler {
         }
         self.need("{")?;
         self.f = core::mem::take(&mut self.module.funcs[id]);
+        self.func_name = None;
         self.ret = ret;
         self.f.params = params.len();
         self.labels.clear();
@@ -550,12 +634,46 @@ impl Compiler {
         Ok(())
     }
     pub(super) fn declare(&mut self, file: bool) -> Result<()> {
-        let (base, storage) = self.spec()?;
+        if self.s() == "_Static_assert"
+            || self.dialect.standard >= Standard::C23 && self.s() == "static_assert"
+        {
+            self.feature(Feature::StaticAssert)?;
+            self.i += 1;
+            self.need("(")?;
+            let v = self.constant()?;
+            let message = if self.eat(",") {
+                if !self.s().starts_with('"') {
+                    return Err(self.err("expected assertion message"));
+                }
+                let text = self.s().to_string();
+                self.literal()?;
+                text
+            } else {
+                if self.dialect.standard < Standard::C23 {
+                    return Err(self.err("assertion message required before C23"));
+                }
+                String::new()
+            };
+            self.need(")")?;
+            self.need(";")?;
+            if v == 0 {
+                return Err(self.err(&format!("static assertion failed {message}")));
+            }
+            return Ok(());
+        }
+        let (base, storage, requested) = self.spec()?;
         if self.eat(";") {
             return Ok(());
         }
         loop {
             let (name, mut ty) = self.declarator(base)?;
+            if requested != 0
+                && (requested < self.types.align(ty)
+                    || storage == Storage::Alias
+                    || self.types.function(ty))
+            {
+                return Err(self.err("invalid alignment for declaration"));
+            }
             if name.is_empty() {
                 return Err(self.err("missing declarator name"));
             }
@@ -582,9 +700,10 @@ impl Compiler {
                         n
                     } else if initialized && self.s() == "{" {
                         let mut count = 0usize;
+                        let mut next = 0usize;
                         let mut first = true;
                         let mut level = 0;
-                        for w in self.ts.iter().skip(self.i + 1) {
+                        for (pos, w) in self.ts.iter().enumerate().skip(self.i + 1) {
                             if level == 0 && w.s == "}" {
                                 break;
                             }
@@ -593,7 +712,20 @@ impl Compiler {
                                 continue;
                             }
                             if first {
-                                count += 1;
+                                if w.s == "[" {
+                                    let Some(index) = self
+                                        .ts
+                                        .get(pos + 1)
+                                        .and_then(|n| pp::number(&n.s))
+                                        .filter(|v| *v < 16_777_216)
+                                    else {
+                                        return Err(self
+                                            .err("inferred array requires a literal designator"));
+                                    };
+                                    next = index as usize;
+                                }
+                                next += 1;
+                                count = count.max(next);
                                 first = false;
                             }
                             if matches!(w.s.as_str(), "{" | "(") {
@@ -605,7 +737,7 @@ impl Compiler {
                         if self
                             .ts
                             .get(self.i + 1)
-                            .is_some_and(|w| w.s != "{" && !w.s.starts_with('"'))
+                            .is_some_and(|w| w.s != "{" && w.s != "[" && !w.s.starts_with('"'))
                         {
                             count = count.div_ceil(self.types.leaves(elem).max(1));
                         }
@@ -706,83 +838,5 @@ impl Compiler {
             }
         }
         self.need(";")
-    }
-    fn initialize(
-        &mut self,
-        ty: T,
-        base: Op,
-        off: usize,
-        bits: Option<Bits>,
-        nested: bool,
-    ) -> Result<()> {
-        self.enter()?;
-        if let Type::Array(CHAR | UCHAR, n) = self.types[ty]
-            && self.s().starts_with('"')
-        {
-            let bytes = self.literal()?;
-            if bytes.len() > n + 1 {
-                return Err(self.err("string too long"));
-            }
-            let len = bytes.len().min(n);
-            let src = self.module.data(&bytes);
-            self.f.ops.extend([
-                base,
-                Offset(off as i64),
-                Clear(n),
-                base,
-                Offset(off as i64),
-                Global(src),
-                Copy(len),
-                Pop,
-            ]);
-        } else if self.s() == "{"
-            || nested && matches!(self.types[ty], Type::Record { .. } | Type::Array(..))
-        {
-            let braces = self.eat("{");
-            let mut i = 0;
-            while self.s() != "}" {
-                if self.s().is_empty() {
-                    return Err(self.err("unterminated initializer"));
-                }
-                if !braces && i >= self.types.arity(ty) {
-                    break;
-                }
-                if i > 0 {
-                    self.need(",")?;
-                    if self.s() == "}" {
-                        break;
-                    }
-                }
-                let (sub, delta, bit) = match &self.types[ty] {
-                    Type::Array(elem, n) if i < *n => (*elem, i * self.types.size(*elem), None),
-                    Type::Record { fields, union, .. }
-                        if i < fields.len() && (!*union || i == 0) =>
-                    {
-                        let f = &fields[i];
-                        (f.ty, f.offset, f.bits)
-                    }
-                    Type::Scalar(_) | Type::Ptr(..) if i == 0 => (ty, 0, bits),
-                    _ => return Err(self.err("excess initializer")),
-                };
-                self.initialize(sub, base, off + delta, bit, true)?;
-                i += 1;
-            }
-            if braces {
-                self.need("}")?;
-            }
-        } else {
-            self.f.ops.extend([base, Offset(off as i64)]);
-            let rhs = self.expr(1)?;
-            let actual = self.load(rhs)?;
-            self.convert(actual, ty)?;
-            self.store(Expr {
-                ty,
-                place: true,
-                bits,
-            })?;
-            self.emit(Pop);
-        }
-        self.depth -= 1;
-        Ok(())
     }
 }

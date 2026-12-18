@@ -7,7 +7,7 @@ use super::{
     pp::{self, Word},
     types::*,
 };
-use crate::{Diagnostic, Result, error};
+use crate::{Diagnostic, Dialect, Extensions, Feature, Result, Standard, error};
 use alloc::{
     borrow::ToOwned,
     collections::BTreeMap,
@@ -18,6 +18,7 @@ use alloc::{
 
 mod decl;
 mod expr;
+mod init;
 mod stmt;
 
 #[derive(Clone, Copy, Debug)]
@@ -66,10 +67,11 @@ struct Switch {
 }
 #[derive(Default)]
 pub struct Compiler {
+    func_name: Option<usize>,
     library_end: usize,
     readonly: bool,
     last_expr: T,
-    extensions: bool,
+    dialect: Dialect,
     ts: Vec<Word>,
     i: usize,
     depth: usize,
@@ -99,6 +101,9 @@ impl Compiler {
             .get(self.i)
             .or_else(|| self.ts.last())
             .map_or(0, |w| w.at)
+    }
+    fn feature(&mut self, f: Feature) -> Result<()> {
+        self.dialect.check(f, self.at(), &mut self.module.warnings)
     }
     fn warn(&mut self, msg: &str) {
         let at = self.at();
@@ -131,6 +136,7 @@ impl Compiler {
     }
     fn id(&mut self) -> Result<String> {
         if !pp::ident(self.s())
+            || self.dialect.standard.keyword(self.s())
             || matches!(
                 self.s(),
                 "int"
@@ -226,7 +232,7 @@ impl Compiler {
         Ok(())
     }
     pub fn unit(&mut self, ts: Vec<Word>) -> Result<()> {
-        self.extensions = ts.first().is_some_and(|w| w.extensions);
+        self.dialect = ts.first().map_or_else(Dialect::default, |w| w.dialect);
         self.ts = ts;
         self.i = 0;
         self.statics = Scope::default();

@@ -8,8 +8,8 @@ impl Compiler {
             if self.s().is_empty() {
                 return Err(self.err("unterminated block"));
             }
-            if self.extensions && self.is_type() && self.next() != ":" {
-                self.warn("declaration after a statement is an extension to C89");
+            if self.is_type() && self.next() != ":" {
+                self.feature(Feature::MixedDeclarations)?;
                 self.declare(false)?;
             } else {
                 self.statement()?;
@@ -107,7 +107,13 @@ impl Compiler {
         } else if self.eat("for") {
             let (head, body, step, end) = (self.label(), self.label(), self.label(), self.label());
             self.need("(")?;
-            self.discard(";")?;
+            self.scopes.push(Scope::default());
+            if self.is_type() {
+                self.feature(Feature::ForDeclaration)?;
+                self.declare(false)?;
+            } else {
+                self.discard(";")?;
+            }
             self.emit(Label(head));
             if !self.eat(";") {
                 let e = self.expr(0)?;
@@ -120,6 +126,7 @@ impl Compiler {
             self.f.ops.extend([Jump(head), Label(body)]);
             self.loop_body(end, step)?;
             self.f.ops.extend([Jump(step), Label(end)]);
+            self.scopes.pop();
         } else if self.eat("switch") {
             let (dispatch, end) = (self.label(), self.label());
             let tmp = self.slot(8)?;
@@ -128,7 +135,7 @@ impl Compiler {
             let e = self.expr(0)?;
             let ty = self.load(e)?;
             self.need(")")?;
-            if !(CHAR..=ULONG).contains(&ty) {
+            if !(BOOL..=ULLONG).contains(&ty) {
                 return Err(self.err("switch requires integer"));
             }
             self.f.ops.extend([Store(K::L), Pop, Jump(dispatch)]);
