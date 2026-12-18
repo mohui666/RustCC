@@ -3727,7 +3727,7 @@ FF21..FF3A Uppercase
 0DF2..0DF4 Graphic
 0E01..0E3A Graphic
 0E3F..0E5B Graphic
-0E81 Graphic
+0E81..0E82 Graphic
 0E84 Graphic
 0E86..0E8A Graphic
 0E8C..0EA3 Graphic

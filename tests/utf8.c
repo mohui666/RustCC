@@ -6,6 +6,7 @@
 #include <string.h>
 #include <uchar.h>
 #include <wchar.h>
+#include <wctype.h>
 
 int main(int argc, char **argv) {
     unsigned step = argc > 1 ? 1 : 997;
@@ -13,6 +14,8 @@ int main(int argc, char **argv) {
     if (MB_CUR_MAX != 1 || !setlocale(LC_ALL, "C.UTF-8") ||
         MB_CUR_MAX != 4 || MB_LEN_MAX < 4) return 1;
 
+    /* Hexadecimal range endpoints can look like decimal exponents to awk. */
+    if (!iswgraph(0xe82) || !iswgraph(0x1e959) || iswgraph(0x1e95a)) return 12;
     for (unsigned c = 0; c < 0x110000; c += step) {
         if (c >= 0xd800 && c <= 0xdfff) continue;
         mbstate_t decode = {}, in16 = {}, out16 = {}, in8 = {}, out8 = {};

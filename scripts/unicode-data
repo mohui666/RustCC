@@ -16,7 +16,9 @@ if [[ ${2:-} == wide ]]; then
             return n
         }
         function flush() {
-            if(kind!="") printf "%s %s\n", (first==last ? first : first ".." last),kind
+            # Some awk implementations convert 1E950 and 1E959 to the
+            # same floating-point infinity. Compare decoded code points.
+            if(kind!="") printf "%s %s\n", (number(first)==previous ? first : first ".." last),kind
         }
         /, First>;/ {start=$1;next}
         {
