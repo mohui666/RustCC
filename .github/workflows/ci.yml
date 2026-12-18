@@ -8,6 +8,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
+      - name: Check README
+        run: ./scripts/check-readme
       - name: Build and execute Linux ELF without external C tools
         env:
           RUSTCC_MATRIX_REPORT: ${{ github.workspace }}/target/standards.md
