@@ -624,6 +624,10 @@ impl Vm<'_> {
                 Ok(0)
             }
             Sys::Heap => Ok(self.heap as i64),
+            Sys::HeapExtent => {
+                self.pop()?;
+                Ok(524288)
+            }
             Sys::Map => {
                 let len = self.pop()?;
                 Ok(self.map(len as usize))

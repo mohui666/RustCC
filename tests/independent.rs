@@ -771,72 +771,87 @@ fn physical_locations_after_translation() {
 
 #[test]
 fn mach_images_and_relocations() -> Result {
-    let t = Target::AARCH64_MACOS;
-    let src = "#ifndef __APPLE__\n#error wrong platform\n#endif\nint n=17; int f(){return n;} int main(){return f()-17;}";
-    let mut pp = rustcc::Preprocessor::for_target(t).unwrap();
-    let unit = pp.process(src, "mac.c", 0).unwrap();
-    let obj = rustcc::relocatable(vec![unit], t, true, false).unwrap();
-    let word = |b: &[u8], i: usize| u32::from_le_bytes(b[i..i + 4].try_into().unwrap());
-    assert_eq!(word(&obj, 0), 0xfeedfacf);
-    assert_eq!(word(&obj, 4), 0x0100000c);
-    assert_eq!(word(&obj, 12), 1);
-    let exe = rustcc::link(std::slice::from_ref(&obj), vec![], t, true).unwrap();
-    assert_eq!(word(&exe, 12), 2);
-    assert_eq!(word(&exe, 4), 0x0100000c);
-    let mut p = 32;
-    let mut signed = false;
-    for _ in 0..word(&exe, 16) {
-        if word(&exe, p) == 0x1d {
-            let start = word(&exe, p + 8) as usize;
-            assert_eq!(start + word(&exe, p + 12) as usize, exe.len());
-            assert_eq!(word(&exe, start), 0xc00cdefa);
-            signed = true;
+    for (t, cpu, other_cpu) in [
+        (Target::AARCH64_MACOS, 0x0100000c, "__x86_64__"),
+        (Target::X86_64_MACOS, 0x01000007, "__arm64__"),
+    ] {
+        let source = format!(
+            "#if !defined(__APPLE__) || defined({other_cpu})\n#error target mismatch\n#endif\n"
+        );
+        let src = source
+            + "#ifndef __APPLE__\n#error wrong platform\n#endif\nint n=17; int f(){return n;} int main(){return f()-17;}";
+        let mut pp = rustcc::Preprocessor::for_target(t).unwrap();
+        let unit = pp.process(&src, "mac.c", 0).unwrap();
+        let obj = rustcc::relocatable(vec![unit], t, true, false).unwrap();
+        let word = |b: &[u8], i: usize| u32::from_le_bytes(b[i..i + 4].try_into().unwrap());
+        assert_eq!(word(&obj, 0), 0xfeedfacf);
+        assert_eq!(word(&obj, 4), cpu);
+        assert_eq!(word(&obj, 12), 1);
+        let exe = rustcc::link(std::slice::from_ref(&obj), vec![], t, true).unwrap();
+        assert_eq!(word(&exe, 12), 2);
+        assert_eq!(word(&exe, 4), cpu);
+        let mut p = 32;
+        let mut signed = false;
+        for _ in 0..word(&exe, 16) {
+            if word(&exe, p) == 0x1d {
+                let start = word(&exe, p + 8) as usize;
+                assert_eq!(start + word(&exe, p + 12) as usize, exe.len());
+                assert_eq!(word(&exe, start), 0xc00cdefa);
+                signed = true;
+            }
+            p += word(&exe, p + 4) as usize;
         }
-        p += word(&exe, p + 4) as usize;
-    }
-    assert!(signed);
-    for &other in Target::ALL {
-        if other != t {
-            assert!(rustcc::link(std::slice::from_ref(&obj), vec![], other, true).is_err());
+        assert!(signed);
+        for &other in Target::ALL {
+            if other != t {
+                assert!(rustcc::link(std::slice::from_ref(&obj), vec![], other, true).is_err());
+            }
         }
+        for cut in [0, 31, 200, 480, obj.len() - 1] {
+            assert!(rustcc::link(&[obj[..cut].to_vec()], vec![], t, true).is_err());
+        }
+        let mut corrupt = obj;
+        let reloc = word(&corrupt, 32 + 72 + 56) as usize;
+        corrupt[reloc + 7] ^= 0x40;
+        assert!(rustcc::link(&[corrupt], vec![], t, true).is_err());
     }
-    for cut in [0, 31, 200, 480, obj.len() - 1] {
-        assert!(rustcc::link(&[obj[..cut].to_vec()], vec![], t, true).is_err());
-    }
-    let mut corrupt = obj;
-    let reloc = word(&corrupt, 32 + 72 + 56) as usize;
-    corrupt[reloc + 7] ^= 0x40;
-    assert!(rustcc::link(&[corrupt], vec![], t, true).is_err());
     Ok(())
 }
 
 #[test]
 fn windows_image_and_objects() -> Result {
-    let target = Target::X86_64_WINDOWS;
-    let src = "#if !defined(_WIN64)||defined(__linux__)\n#error wrong OS\n#endif\nint x=42; int f(){return x;} int main(){return f()-42;}";
-    let unit = rustcc::Preprocessor::for_target(target)
-        .unwrap()
-        .process(src, "app.c", 0)
-        .unwrap();
-    let obj = rustcc::relocatable(vec![unit], target, true, false).unwrap();
-    assert_eq!(&obj[..4], &[0x64, 0x86, 4, 0]);
-    let exe = rustcc::link(std::slice::from_ref(&obj), vec![], target, true).unwrap();
-    assert_eq!(&exe[..2], b"MZ");
-    assert_eq!(&exe[128..134], b"PE\0\0\x64\x86");
-    assert_eq!(&exe[152..154], &[11, 2]);
-    assert!(exe.windows(13).any(|w| w == b"KERNEL32.dll\0"));
-    for &other in Target::ALL {
-        if other != target {
-            assert!(rustcc::link(std::slice::from_ref(&obj), vec![], other, true).is_err());
+    for (target, cpu, arch) in [
+        (Target::X86_64_WINDOWS, 0x8664u16, "_M_X64"),
+        (Target::AARCH64_WINDOWS, 0xaa64u16, "_M_ARM64"),
+    ] {
+        let src = format!("#ifndef {arch}\n#error wrong processor\n#endif\n")
+            + "#if !defined(_WIN64)||defined(__linux__)\n#error wrong OS\n#endif\nint x=42; int f(){return x;} int main(){return f()-42;}";
+        let unit = rustcc::Preprocessor::for_target(target)
+            .unwrap()
+            .process(&src, "app.c", 0)
+            .unwrap();
+        let obj = rustcc::relocatable(vec![unit], target, true, false).unwrap();
+        assert_eq!(obj[..2], cpu.to_le_bytes());
+        assert_eq!(&obj[2..4], &[4, 0]);
+        let exe = rustcc::link(std::slice::from_ref(&obj), vec![], target, true).unwrap();
+        assert_eq!(&exe[..2], b"MZ");
+        assert_eq!(&exe[128..132], b"PE\0\0");
+        assert_eq!(exe[132..134], cpu.to_le_bytes());
+        assert_eq!(&exe[152..154], &[11, 2]);
+        assert!(exe.windows(13).any(|w| w == b"KERNEL32.dll\0"));
+        for &other in Target::ALL {
+            if other != target {
+                assert!(rustcc::link(std::slice::from_ref(&obj), vec![], other, true).is_err());
+            }
         }
+        for cut in [0, 32, 192, obj.len() - 1] {
+            assert!(rustcc::link(&[obj[..cut].to_vec()], vec![], target, true).is_err());
+        }
+        let mut corrupt = obj;
+        let offset = u32::from_le_bytes(corrupt[44..48].try_into().unwrap()) as usize;
+        corrupt[offset + 8] = 0;
+        assert!(rustcc::link(&[corrupt], vec![], target, true).is_err());
     }
-    for cut in [0, 32, 192, obj.len() - 1] {
-        assert!(rustcc::link(&[obj[..cut].to_vec()], vec![], target, true).is_err());
-    }
-    let mut corrupt = obj;
-    let offset = u32::from_le_bytes(corrupt[44..48].try_into().unwrap()) as usize;
-    corrupt[offset + 8] = 0;
-    assert!(rustcc::link(&[corrupt], vec![], target, true).is_err());
     Ok(())
 }
 

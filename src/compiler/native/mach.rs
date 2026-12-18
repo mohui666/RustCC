@@ -5,7 +5,12 @@ use alloc::{collections::BTreeMap, string::String};
 mod sign;
 
 pub(super) const HEADER: usize = 1280;
-const PAGE: usize = 16384;
+pub(super) fn cpu(target: Target) -> (u32, u32) {
+    match target.arch {
+        Architecture::Aarch64 => (0x0100000c, 0),
+        Architecture::X86_64 => (0x01000007, 3),
+    }
+}
 const BASE: usize = 1 << 32;
 const MIN_OS: u32 = 12 << 16;
 fn words(out: &mut Vec<u8>, w: &[u32]) {
@@ -60,7 +65,7 @@ fn string_cmd(h: &mut Vec<u8>, cmd: u32, fields: &[u32], s: &str) {
     h.extend_from_slice(s.as_bytes());
     h.resize(end, 0);
 }
-fn fixups(imports: &[String], data_start: usize) -> Vec<u8> {
+fn fixups(imports: &[String], data_start: usize, page: usize) -> Vec<u8> {
     let n = imports.len() as u32;
     let mut out = Vec::new();
     // DYLD_CHAINED_PTR_64_OFFSET, library ordinal 1 (libSystem).
@@ -82,7 +87,7 @@ fn fixups(imports: &[String], data_start: usize) -> Vec<u8> {
             0,
             0,
             24,
-            PAGE as u32 | (6 << 16),
+            page as u32 | (6 << 16),
         ],
     );
     quad(&mut out, data_start);
@@ -121,8 +126,14 @@ fn symbols(out: &mut Vec<u8>, imports: &[String]) -> [u32; 4] {
     ]
 }
 pub(super) fn image(mut e: Encoder, data: &[u8]) -> Result<Vec<u8>> {
+    let (processor, subtype) = cpu(e.target);
+    let page = if e.target.arch == Architecture::X86_64 {
+        4096
+    } else {
+        16384
+    };
     let code = e.bytes.len();
-    let text = code.next_multiple_of(PAGE);
+    let text = code.next_multiple_of(page);
     let mut names = Vec::new();
     let mut indices = BTreeMap::new();
     for (at, name) in core::mem::take(&mut e.imports) {
@@ -132,7 +143,7 @@ pub(super) fn image(mut e: Encoder, data: &[u8]) -> Result<Vec<u8>> {
         });
         e.relocate(at, text + 8 * i)?;
     }
-    if names.is_empty() || names.len() > PAGE / 8 {
+    if names.is_empty() || names.len() > page / 8 {
         return Err(error(0, "invalid Mach-O binding table"));
     }
     let slots = (8 * names.len()).next_multiple_of(16);
@@ -149,12 +160,12 @@ pub(super) fn image(mut e: Encoder, data: &[u8]) -> Result<Vec<u8>> {
     out.resize(start, 0);
     let initialized = data.iter().rposition(|&b| b != 0).map_or(0, |n| n + 1);
     out.extend_from_slice(&data[..initialized]);
-    let file_data = (out.len() - text).next_multiple_of(PAGE);
+    let file_data = (out.len() - text).next_multiple_of(page);
     let mem = slots + e.heap + if e.needs_heap { 512 * 1024 } else { 0 };
-    let vm_data = mem.max(file_data).next_multiple_of(PAGE);
+    let vm_data = mem.max(file_data).next_multiple_of(page);
     let link = text + file_data;
     out.resize(link, 0);
-    let fix = fixups(&names, text);
+    let fix = fixups(&names, text, page);
     out.extend_from_slice(&fix);
     let syms = symbols(&mut out, &names);
     let limit = out.len();
@@ -209,7 +220,7 @@ pub(super) fn image(mut e: Encoder, data: &[u8]) -> Result<Vec<u8>> {
     segment(
         &mut h,
         "__LINKEDIT",
-        (BASE + text + vm_data, link_bytes.next_multiple_of(PAGE)),
+        (BASE + text + vm_data, link_bytes.next_multiple_of(page)),
         (link, link_bytes),
         1,
         &[],
@@ -236,8 +247,8 @@ pub(super) fn image(mut e: Encoder, data: &[u8]) -> Result<Vec<u8>> {
         &mut header,
         &[
             0xfeedfacf,
-            0x0100000c,
-            0,
+            processor,
+            subtype,
             2,
             13,
             (h.len() - 32) as u32,

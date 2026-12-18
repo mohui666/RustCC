@@ -1,5 +1,6 @@
-//! Microsoft COFF objects with AMD64_REL32 relocations. Program symbols
+//! Microsoft COFF objects with x64 and ARM64 relocations. Program symbols
 //! retain their ordinary C spelling. .rcc stores the RustCC ABI details.
+use super::super::pe;
 use super::*;
 const HEADER: usize = 192;
 const OVERFLOW: usize = 0x01000000;
@@ -14,10 +15,16 @@ fn half(b: &[u8], at: usize) -> Result<usize> {
 }
 pub(super) fn write(obj: &Object, target: Target) -> Result<Vec<u8>> {
     let mut out = vec![0; HEADER];
-    short(&mut out, 0, 0x8664);
+    short(&mut out, 0, pe::machine(target));
     short(&mut out, 2, 4);
     let meta = obj.details(target);
-    let overflow = obj.refs.len() >= 65535;
+    let mut count = obj.refs.len();
+    if target.arch == Architecture::Aarch64 {
+        for &(at, _) in &obj.refs {
+            count += usize::from(aarch64::word(&obj.text, at)? != 0x94000000);
+        }
+    }
+    let overflow = count >= 65535;
     let sections: [(&[u8], &[u8], usize); 4] = [
         (
             b".text",
@@ -47,15 +54,26 @@ pub(super) fn write(obj: &Object, target: Target) -> Result<Vec<u8>> {
     if !obj.refs.is_empty() {
         let at = out.len();
         int(&mut out, 44, at);
-        short(&mut out, 52, obj.refs.len().min(65535));
+        short(&mut out, 52, count.min(65535));
         if overflow {
-            push32(&mut out, obj.refs.len() + 1);
+            push32(&mut out, count + 1);
             out.extend_from_slice(&[0; 6]);
         }
         for &(offset, id) in &obj.refs {
             push32(&mut out, offset);
             push32(&mut out, id);
-            out.extend_from_slice(&[4, 0]);
+            if target.arch == Architecture::Aarch64 {
+                if aarch64::word(&obj.text, offset)? == 0x94000000 {
+                    out.extend_from_slice(&[3, 0]); // BRANCH26
+                } else {
+                    out.extend_from_slice(&[4, 0]); // PAGEBASE_REL21
+                    push32(&mut out, offset + 4);
+                    push32(&mut out, id);
+                    out.extend_from_slice(&[6, 0]); // PAGEOFFSET_12A
+                }
+            } else {
+                out.extend_from_slice(&[4, 0]); // AMD64_REL32
+            }
         }
     }
     let symbols = out.len();
@@ -92,7 +110,7 @@ pub(super) fn write(obj: &Object, target: Target) -> Result<Vec<u8>> {
 }
 pub(super) fn read(b: &[u8], target: Target) -> Result<Object> {
     slice(b, 0, HEADER)?;
-    if half(b, 0)? != 0x8664 || half(b, 2)? != 4 || half(b, 16)? != 0 {
+    if half(b, 0)? != pe::machine(target) || half(b, 2)? != 4 || half(b, 16)? != 0 {
         return Err(invalid());
     }
     let section = |i: usize| slice(b, 20 + i * 40, 40);
@@ -145,17 +163,39 @@ pub(super) fn read(b: &[u8], target: Target) -> Result<Object> {
     }
     let rel = slice(b, start, 10 * count)?;
     let mut end = 0;
-    for rec in rel.as_chunks::<10>().0 {
+    let mut records = rel.as_chunks::<10>().0.iter();
+    while let Some(rec) = records.next() {
         let at = u32_field(rec, 0)?;
         let id = u32_field(rec, 4)?;
-        if half(rec, 8)? != 4
-            || at < end
-            || id >= obj.symbols.len()
-            || u32_field(&obj.text, at)? != 0
-        {
+        if at < end || id >= obj.symbols.len() {
             return Err(invalid());
         }
+        let kind = half(rec, 8)?;
+        let word = u32_field(&obj.text, at)?;
         end = at + 4;
+        if target.arch == Architecture::Aarch64 {
+            if !at.is_multiple_of(4) {
+                return Err(invalid());
+            }
+            match kind {
+                3 if word == 0x94000000 && obj.symbols[id].code => {}
+                4 if word & !31 == 0x90000000 => {
+                    let low = records.next().ok_or_else(invalid)?;
+                    let r = word & 31;
+                    if u32_field(low, 0)? != end
+                        || u32_field(low, 4)? != id
+                        || half(low, 8)? != 6
+                        || u32_field(&obj.text, end)? != (0x91000000 | r << 5 | r)
+                    {
+                        return Err(invalid());
+                    }
+                    end += 4;
+                }
+                _ => return Err(invalid()),
+            }
+        } else if kind != 4 || word != 0 {
+            return Err(invalid());
+        }
         obj.refs.push((at, id));
     }
     Ok(obj)

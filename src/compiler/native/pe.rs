@@ -1,10 +1,42 @@
-//! Windows x64 executable writer. All program references are RIP relative.
+//! Windows PE executable writer. All program references are PC relative.
 //! The OS binds the kernel32 import address table. RustCC compiles the
 //! Windows adapter from C and only emits its reachable functions.
 use super::*;
 use crate::compiler::{parser::Compiler, pp::Preprocessor};
 use alloc::{collections::BTreeMap, string::String};
 
+pub(super) fn machine(t: Target) -> usize {
+    match t.arch {
+        Architecture::X86_64 => 0x8664,
+        Architecture::Aarch64 => 0xaa64,
+    }
+}
+pub(super) fn binding(s: Sys) -> (&'static str, u32) {
+    use Sys::*;
+    match s {
+        Spawn => ("win_spawn", 4),
+        ThreadExit => ("win_thread_exit", 0),
+        WaitThread | Yield => ("win_yield", 0),
+        Sleep => ("win_sleep", 2),
+        Map => ("win_map", 1),
+        Unmap => ("win_unmap", 2),
+        Read => ("win_read", 3),
+        Write => ("win_write", 3),
+        Open => ("win_open", 3),
+        Seek => ("win_seek", 3),
+        Close => ("win_close", 1),
+        Rename => ("win_rename", 2),
+        Delete => ("win_delete", 1),
+        Clock => ("win_clock", 0),
+        Time => ("win_time", 0),
+        Now => ("win_now", 1),
+        Resolution => ("win_res", 1),
+        Shell => ("win_shell", 1),
+        Exit => ("ExitProcess", 1),
+
+        _ => unreachable!(),
+    }
+}
 pub(super) fn startup(
     e: &mut Encoder,
     n: usize,
@@ -45,7 +77,9 @@ impl Encoder {
     pub(super) fn windows_trap(&mut self, s: Sys) -> bool {
         use Sys::*;
         let (name, n) = match s {
-            GetFp | SetFp | Argc | Argv | Env | Heap | Thread | Save | Restore => return false,
+            GetFp | SetFp | Argc | Argv | Env | Heap | HeapExtent | Thread | Save | Restore => {
+                return false;
+            }
             Parallel => {
                 self.raw(&[0xb8, 2, 0, 0, 0]);
                 return true;
@@ -60,29 +94,12 @@ impl Encoder {
                 self.raw(&[0x31, 0xc0]);
                 return true;
             }
-            Spawn => ("win_spawn", 4),
-            ThreadExit => ("win_thread_exit", 0),
-            WaitThread => {
-                self.pop_args(2);
-                ("win_yield", 0)
+            _ => {
+                if s == WaitThread {
+                    self.pop_args(2);
+                }
+                binding(s)
             }
-            Yield => ("win_yield", 0),
-            Sleep => ("win_sleep", 2),
-            Map => ("win_map", 1),
-            Unmap => ("win_unmap", 2),
-            Read => ("win_read", 3),
-            Write => ("win_write", 3),
-            Open => ("win_open", 3),
-            Seek => ("win_seek", 3),
-            Close => ("win_close", 1),
-            Rename => ("win_rename", 2),
-            Delete => ("win_delete", 1),
-            Clock => ("win_clock", 0),
-            Time => ("win_time", 0),
-            Now => ("win_now", 1),
-            Resolution => ("win_res", 1),
-            Shell => ("win_shell", 1),
-            Exit => ("ExitProcess", 1),
         };
         self.win_runtime(name, n);
         true
@@ -199,9 +216,18 @@ fn adapter(e: &mut Encoder) -> Result<Adapter> {
         if !f.ops.is_empty() {
             e.function(f)?;
         } else if f.name == "__entry" {
-            e.win_thread();
+            if e.target.arch == Architecture::Aarch64 {
+                aarch64::win_thread(e);
+            } else {
+                e.win_thread();
+            }
         } else {
-            imports.push((e.win_api(arity[i])?, f.name.clone()));
+            let at = if e.target.arch == Architecture::Aarch64 {
+                aarch64::win_api(e, arity[i])
+            } else {
+                e.win_api(arity[i])?
+            };
+            imports.push((at, f.name.clone()));
         }
     }
     uses.append(&mut e.functions);
@@ -300,7 +326,7 @@ pub(super) fn image(mut e: Encoder, data: &[u8]) -> Result<Vec<u8>> {
     out[..2].copy_from_slice(b"MZ");
     d(&mut out, 60, 128);
     out[128..132].copy_from_slice(b"PE\0\0");
-    w(&mut out, 132, 0x8664);
+    w(&mut out, 132, machine(e.target));
     w(&mut out, 134, 3);
     w(&mut out, 148, 240);
     w(&mut out, 150, 0x22);

@@ -5,11 +5,8 @@ extern crate alloc;
 use alloc::{ffi::CString, vec::Vec};
 use rustcc::{Preprocessor, Target, build_units};
 
-// Leave room for the freestanding compiler and embedded standard library
-// below the user stack guard in RustLinux's 2 MiB address space.
-const CAP: usize = 1152 * 1024;
 #[global_allocator]
-static HEAP: Arena<CAP> = Arena::new();
+static HEAP: Arena = Arena::new();
 
 fn syscall(op: usize, a: usize, b: usize, c: usize) -> isize {
     let result: isize;
@@ -77,6 +74,19 @@ fn read_file(path: &str, limit: usize) -> Option<Vec<u8>> {
 }
 #[unsafe(no_mangle)]
 extern "C" fn _start(argc: usize, argv: *const *const u8) -> ! {
+    let base = syscall(45, 0, 0, 0);
+    let end = Target::RUSTLINUX_HEAP_END;
+    if base <= 0 || base as usize >= end || syscall(45, end, 0, 0) != end as isize {
+        fail("rcc: no address space available above the compiler image");
+    }
+    // SAFETY: brk grants this process the page-aligned range above its ELF
+    // segments. No other allocator touches it. Pages are faulted in on demand.
+    unsafe {
+        HEAP.initialize(
+            core::ptr::with_exposed_provenance_mut(base as usize),
+            end - base as usize,
+        );
+    }
     let usage =
         "usage: rcc [-std=c23] [-pedantic-errors] [-O0|-O1|-O2] [-Idir] file.c -o executable";
     if argc < 4 {

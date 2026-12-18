@@ -2,6 +2,7 @@
 //! a single back edge and no calls, escaping local addresses or volatile
 //! accesses. Frame slots are loaded at entry and written back at exit.
 //! Ineligible code falls through to the ordinary stack encoder.
+use super::patterns::{Counted, Selection};
 use super::*;
 use crate::compiler::ir::Op;
 
@@ -40,49 +41,22 @@ impl Slots {
 }
 impl Encoder {
     pub(super) fn counted_loop(&mut self, ops: &[Op]) -> Option<usize> {
-        let [
-            Label(test),
-            Local(index, kind @ (K::U | K::I)),
-            Kst(bound),
-            Bin(B::Lt, k),
-            Jz(exit),
-            Jump(body),
-            Label(step),
-            Update(inc, t, 1),
-            Jump(head),
-            Label(entry),
-            rest @ ..,
-        ] = ops
-        else {
-            return None;
-        };
-        if k != kind || t != kind || test != head || body != entry || inc != index {
-            return None;
-        }
-        let bound = if *kind == K::U {
-            u32::try_from(*bound).ok()? as i32
-        } else {
-            i32::try_from(*bound).ok()?
-        };
-        let end = rest
-            .iter()
-            .take(128)
-            .position(|op| matches!(op,Label(l) if l==exit))?;
-        let [code @ .., Jump(next)] = &rest[..end] else {
-            return None;
-        };
-        if next != step || code.is_empty() {
-            return None;
-        }
-        if *kind == K::U && self.vector_update(code, *index, bound).is_some() {
-            return Some(10 + end + 1);
+        let Counted {
+            index,
+            kind,
+            bound,
+            code,
+            len,
+        } = Counted::parse(ops)?;
+        if kind == K::U && self.vector_update(code, index, bound).is_some() {
+            return Some(len);
         }
         let mut slots = Slots::default();
-        slots.add(*index, true)?;
+        slots.add(index, true)?;
         for op in code {
             match *op {
                 Local(n, K::I | K::U) => slots.add(n, false)?,
-                Addr(n) if n != *index => slots.add(n, true)?,
+                Addr(n) if n != index => slots.add(n, true)?,
                 Local(..) | Addr(_) | Call(_) | Direct(..) | Trap(_) | Ret | RetCopy(_)
                 | Update(..) => return None,
                 _ => {}
@@ -93,14 +67,14 @@ impl Encoder {
         let mark = self.bytes.len();
         let refs = self.globals.len();
         if self
-            .emit_counted(code, &slots, bound, *kind == K::U)
+            .emit_counted(code, &slots, bound, kind == K::U)
             .is_none()
         {
             self.bytes.truncate(mark);
             self.globals.truncate(refs);
             return None;
         }
-        Some(10 + end + 1)
+        Some(len)
     }
     fn emit_counted(
         &mut self,
@@ -325,40 +299,7 @@ impl Encoder {
         unsigned: bool,
         literal: Option<(u8, i32)>,
     ) -> Option<usize> {
-        let [
-            Jz(other),
-            Addr(dst),
-            Dup,
-            Load(a),
-            Local(rhs, b),
-            Bin(yes, c),
-            Store(d),
-            Pop,
-            Jump(end),
-            Label(alt),
-            Addr(out),
-            Dup,
-            Load(e),
-            Local(right, f),
-            Bin(no, g),
-            Store(h),
-            Pop,
-            Label(done),
-            ..,
-        ] = ops
-        else {
-            return None;
-        };
-        if other != alt
-            || end != done
-            || out != dst
-            || rhs != right
-            || ![a, b, c, d, e, f, g, h]
-                .iter()
-                .all(|k| matches!(k, K::U | K::I))
-        {
-            return None;
-        }
+        let Selection { dst, rhs, yes, no } = Selection::parse(ops)?;
         let mut cc = match cmp {
             B::Eq => 0x94,
             B::Ne => 0x95,
@@ -372,18 +313,18 @@ impl Encoder {
             B::Ge => 0x9d,
             _ => return None,
         };
-        let (dest, src) = (slots.reg(*dst)?, slots.reg(*rhs)?);
+        let (dest, src) = (slots.reg(dst)?, slots.reg(rhs)?);
         if literal.is_some_and(|(r, _)| r == dest) {
             self.reg_rr(0x89, 0, dest, false);
         }
-        if *yes == B::Add {
+        if yes == B::Add {
             // LEA evaluates the sum without clobbering its first input.
             self.raw(&[0x43, 0x8d, 0x14, ((src & 7) << 3) | (dest & 7)]);
         } else {
             self.reg_rr(0x89, 2, dest, false);
-            self.reg_bin(2, src, *yes)?;
+            self.reg_bin(2, src, yes)?;
         }
-        self.reg_bin(dest, src, *no)?;
+        self.reg_bin(dest, src, no)?;
         if let Some((r, n)) = literal {
             let r = if r == dest { 0 } else { r };
             let sign = match (unsigned, cmp, n) {
@@ -417,7 +358,7 @@ impl Encoder {
             self.raw(&[0x39, 0xc8]);
         }
         self.raw(&[0x44, 0x0f, cc - 0x50, 0xc2 | ((dest & 7) << 3)]);
-        Some(18)
+        Some(Selection::LEN)
     }
     fn var_frame(&mut self, reg: u8, slot: usize, store: bool) {
         self.raw(&[0x44, if store { 0x89 } else { 0x8b }]);

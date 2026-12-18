@@ -7,12 +7,18 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, windows-2025]
+        os: [macos-15, macos-15-intel, windows-2025, windows-11-arm]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v6
       - run: rustup show
+      - if: matrix.os == 'windows-11-arm'
+        shell: pwsh
+        run: |
+          rustup target add aarch64-pc-windows-msvc
+          "CARGO_BUILD_TARGET=aarch64-pc-windows-msvc" >> $env:GITHUB_ENV
+          "RCC=target/aarch64-pc-windows-msvc/release/rcc.exe" >> $env:GITHUB_ENV
       - run: cargo test --locked --offline
       - run: cargo run --locked --offline -- -O2 --run tests/current.c
       - if: runner.os == 'macOS'
@@ -20,13 +26,23 @@ jobs:
           ./scripts/c-testsuite
           ./scripts/lua-test
           codesign --verify --strict target/lua-macos
+          tar -czf target/rcc.tar.gz -C target/release rcc
       - if: runner.os == 'Windows'
         shell: bash
         run: |
           cargo build --release --locked --offline
-          export RCC=target/release/rcc.exe
+          export RCC="${RCC:-target/release/rcc.exe}"
+          "$RCC" --target native --print-target
           bash scripts/c-testsuite
           bash scripts/lua-test
+          cp "$RCC" target/rcc.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rcc-${{ matrix.os }}
+          path: |
+            target/rcc.tar.gz
+            target/rcc.exe
+          if-no-files-found: error
   arm:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 20
@@ -36,6 +52,7 @@ jobs:
       - run: cargo test --locked --offline -- --test-threads=1
       - run: ./scripts/c-testsuite
       - run: ./scripts/lua-test
+      - run: tar -czf target/rcc.tar.gz -C target/release rcc
       - run: ./scripts/benchmark | tee target/benchmark.csv
         shell: bash
       - uses: actions/upload-artifact@v4
@@ -43,6 +60,7 @@ jobs:
         with:
           name: arm64-linux
           path: |
+            target/rcc.tar.gz
             target/benchmark.csv
             target/benchmarks/
   compiler:
@@ -57,6 +75,7 @@ jobs:
           sudo apt-get install -y clang llvm lld qemu-system-x86 expect time
       - name: Check Linux and RustLinux
         run: ./scripts/certify
+      - run: tar -czf target/rcc.tar.gz -C target/release rcc
       - name: Compare verified executables on Linux
         run: ./scripts/benchmark | tee target/benchmark.csv
         shell: bash
@@ -77,6 +96,7 @@ jobs:
           name: rustcc-checks
           path: |
             target/certification/
+            target/rcc.tar.gz
             target/benchmark.csv
             target/benchmarks/
           if-no-files-found: warn

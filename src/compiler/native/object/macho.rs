@@ -1,6 +1,7 @@
 //! Relocatable Mach-O. The section contents, nlist entries and relocation
 //! records are ordinary Mach-O data. __rustcc adds type and size information
 //! for undefined declarations and the private C calling convention.
+use super::super::mach;
 use super::*;
 const SEG: usize = 32;
 const SECT: usize = SEG + 72;
@@ -17,6 +18,7 @@ fn words(out: &mut Vec<u8>, w: &[usize]) {
     }
 }
 pub(super) fn write(obj: &Object, target: Target) -> Result<Vec<u8>> {
+    let (processor, subtype) = mach::cpu(target);
     let meta = obj.details(target);
     let data = obj.text.len().next_multiple_of(16);
     let attr = (data + obj.data.len()).next_multiple_of(8);
@@ -33,7 +35,14 @@ pub(super) fn write(obj: &Object, target: Target) -> Result<Vec<u8>> {
         if id >= 1 << 24 {
             return Err(error(0, "too many Mach-O symbols"));
         }
-        if aarch64::word(&obj.text, at)? == 0x94000000 {
+        if target.arch == Architecture::X86_64 {
+            let rel = if at > 0 && obj.text[at - 1] == 0xe8 {
+                0x2d000000
+            } else {
+                0x1d000000
+            };
+            words(&mut out, &[at, rel | id]); // X86_64_RELOC_BRANCH or SIGNED
+        } else if aarch64::word(&obj.text, at)? == 0x94000000 {
             words(&mut out, &[at, 0x2d000000 | id]); // BRANCH26
         } else {
             words(&mut out, &[at + 4, 0x4c000000 | id, at, 0x3d000000 | id]); // PAGEOFF12, PAGE21
@@ -69,7 +78,16 @@ pub(super) fn write(obj: &Object, target: Target) -> Result<Vec<u8>> {
     let mut h = Vec::new();
     words(
         &mut h,
-        &[0xfeedfacf, 0x0100000c, 0, 1, 3, SYM + 48 - SEG, 0, 0],
+        &[
+            0xfeedfacf,
+            processor as usize,
+            subtype as usize,
+            1,
+            3,
+            SYM + 48 - SEG,
+            0,
+            0,
+        ],
     );
     words(&mut h, &[0x19, SYM - SEG]);
     fixed(&mut h, "");
@@ -127,9 +145,11 @@ pub(super) fn write(obj: &Object, target: Target) -> Result<Vec<u8>> {
     Ok(out)
 }
 pub(super) fn read(b: &[u8], target: Target) -> Result<Object> {
+    let (processor, subtype) = mach::cpu(target);
     slice(b, 0, HEAD)?;
     if u32_field(b, 0)? != 0xfeedfacf
-        || u32_field(b, 4)? != 0x0100000c
+        || u32_field(b, 4)? != processor as usize
+        || u32_field(b, 8)? != subtype as usize
         || u32_field(b, 12)? != 1
         || u32_field(b, SEG)? != 0x19
         || u32_field(b, SEG + 64)? != 4
@@ -179,7 +199,25 @@ pub(super) fn read(b: &[u8], target: Target) -> Result<Object> {
         let at = u32_field(rec, 0)?;
         let kind = u32_field(rec, 4)?;
         let id = kind & 0xffffff;
-        if !at.is_multiple_of(4) || at < end || id >= obj.symbols.len() {
+        if at < end || id >= obj.symbols.len() {
+            return Err(invalid());
+        }
+        if target.arch == Architecture::X86_64 {
+            if at == 0
+                || u32_field(&obj.text, at)? != 0
+                || match kind >> 24 {
+                    0x2d => obj.text[at - 1] != 0xe8 || !obj.symbols[id].code,
+                    0x1d => false,
+                    _ => true,
+                }
+            {
+                return Err(invalid());
+            }
+            end = at + 4;
+            obj.refs.push((at, id));
+            continue;
+        }
+        if !at.is_multiple_of(4) {
             return Err(invalid());
         }
         let op = aarch64::word(&obj.text, at)?;

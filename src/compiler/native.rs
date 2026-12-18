@@ -6,10 +6,12 @@ mod aarch64;
 mod atomic;
 mod bytes;
 mod compact;
+mod darwin;
 mod loops;
 mod mach;
 #[cfg(not(target_os = "none"))]
 pub mod object;
+mod patterns;
 #[cfg(not(target_os = "none"))]
 mod pe;
 mod registers;
@@ -148,7 +150,11 @@ fn startup(
         e.direct(f, 0);
     }
     e.raw(&[0x5f]);
-    e.syscall(231, 1);
+    if e.target.is_macos() {
+        e.mac_call("_exit");
+    } else {
+        e.syscall(231, 1);
+    }
     e.raw(&[0x0f, 0x0b]);
     Ok(())
 }
@@ -185,16 +191,12 @@ fn image(mut e: Encoder, data: &[u8]) -> Result<Vec<u8>> {
         e.relocate(pos, data_start + off)?;
     }
     let mem = e.heap
-        + if e.needs_heap {
-            if target == Target::RustLinux {
-                512 * 1024
-            } else {
-                8 * 1024 * 1024
-            }
+        + if e.needs_heap && target != Target::RustLinux {
+            8 * 1024 * 1024
         } else {
             0
         };
-    if target == Target::RustLinux && data_start + mem > 0x1cf000 {
+    if target == Target::RustLinux && data_start + mem > Target::RUSTLINUX_HEAP_END - BASE {
         return Err(error(0, "RustLinux image exceeds user memory"));
     }
     let out = &mut e.bytes;
@@ -882,9 +884,25 @@ impl Encoder {
             self.raw(&[0x50]);
             return;
         }
+        if self.target.is_macos() && self.darwin_trap(s) {
+            self.raw(&[0x50]);
+            return;
+        }
         match s {
             Thread | Parallel | Spawn | ThreadExit | Yield | Context | WaitThread | Now
             | Resolution | Sleep | Scheduler => self.thread_op(s),
+            HeapExtent => {
+                self.raw(&[0x5f]); // RDI = start of free space above globals
+                if self.target == Target::RustLinux {
+                    self.raw(&[0x57, 0xbf]);
+                    self.int(Target::RUSTLINUX_HEAP_END as i32);
+                    self.syscall(0, 45); // brk reserves up to the stack guard
+                    self.raw(&[0x59, 0x48, 0x29, 0xc8, 0x79, 2, 0x31, 0xc0]); // max(brk - start, 0)
+                } else {
+                    self.raw(&[0xb8]);
+                    self.int(524288);
+                }
+            }
             Heap => {
                 self.needs_heap = true;
                 self.global(self.heap);

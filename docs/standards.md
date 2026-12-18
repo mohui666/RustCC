@@ -431,5 +431,11 @@
 | coalescing live regions | 7.24.3.3 | run | PASS |
 | reallocate preservation | 7.24.3.7 | run | PASS |
 | allocation across threads | 7.24.3 | run | PASS |
+| repeated unsigned bit transforms | 6.5, 6.8.6 | run | PASS |
+| wide shifts and unsigned counts | 6.5.8, 6.8.6 | run | PASS |
+| strided fill and unsigned overshoot | 6.8.6.4 | run | PASS |
+| array arithmetic with mixed tails | 6.5, 6.8.6 | run | PASS |
+| deep argument evaluation and joins | 6.5.3.3 | run | PASS |
+| large region reclamation | 7.24.3 | run | PASS |
 
-429 / 429 matched expectations.
+435 / 435 matched expectations.

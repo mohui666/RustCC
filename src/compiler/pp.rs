@@ -319,13 +319,19 @@ impl Preprocessor {
         use crate::{Architecture, OperatingSystem};
         let mut pp = Self::default();
         let arch = match target.architecture() {
+            Architecture::Aarch64 if target.is_macos() => {
+                "#define __aarch64__ 1\n#define __arm64__ 1\n"
+            }
             Architecture::Aarch64 => "#define __aarch64__ 1\n",
             Architecture::X86_64 => "#define __x86_64__ 1\n#define __amd64__ 1\n",
         };
         let os = match target.operating_system() {
             OperatingSystem::Linux => "#define __linux__ 1\n#define __unix__ 1\n",
             OperatingSystem::MacOS => {
-                "#define __APPLE__ 1\n#define __MACH__ 1\n#define __unix__ 1\n#define __arm64__ 1\n"
+                "#define __APPLE__ 1\n#define __MACH__ 1\n#define __unix__ 1\n"
+            }
+            OperatingSystem::Windows if target.architecture() == Architecture::Aarch64 => {
+                "#define _WIN32 1\n#define _WIN64 1\n#define _M_ARM64 1\n"
             }
             OperatingSystem::Windows => "#define _WIN32 1\n#define _WIN64 1\n#define _M_X64 100\n",
             OperatingSystem::RustLinux => "#define __rustlinux__ 1\n",

@@ -5,44 +5,8 @@
 use super::*;
 use crate::compiler::ir::Op;
 
-struct Address<'a> {
-    base: usize,
-    terms: &'a [Op],
-}
-impl<'a> Address<'a> {
-    fn parse(input: &mut &'a [Op], index: usize, varying: bool) -> Option<Self> {
-        let [Global(base), rest @ ..] = *input else {
-            return None;
-        };
-        let mut tail = rest;
-        while let [
-            Local(n, K::U),
-            Immediate(B::Mul, K::L, scale),
-            Bin(B::Add, K::UL),
-            next @ ..,
-        ] = tail
-        {
-            if *n == index {
-                if !varying || *scale != 4 {
-                    return None;
-                }
-                *input = next;
-                return Some(Self {
-                    base: *base,
-                    terms: &rest[..rest.len() - tail.len()],
-                });
-            }
-            tail = next;
-        }
-        if varying {
-            return None;
-        }
-        *input = tail;
-        Some(Self {
-            base: *base,
-            terms: &rest[..rest.len() - tail.len()],
-        })
-    }
+use super::patterns::{Address, Scalar, VectorUpdate};
+impl Address<'_> {
     fn emit(&self, e: &mut Encoder) {
         e.global(self.base);
         for term in self.terms.as_chunks::<3>().0 {
@@ -56,33 +20,6 @@ impl<'a> Address<'a> {
             e.raw(&[0x48, 0x69, 0xc9]);
             e.int(*scale);
             e.raw(&[0x48, 0x01, 0xc8]);
-        }
-    }
-}
-enum Scalar<'a> {
-    Literal(i32),
-    Local(usize),
-    Element(Address<'a>),
-}
-impl<'a> Scalar<'a> {
-    fn parse(code: &mut &'a [Op], idx: usize) -> Option<Self> {
-        match *code {
-            [Kst(v), tail @ ..] => {
-                *code = tail;
-                Some(Self::Literal(*v as i32))
-            }
-            [Local(n, K::U | K::I), tail @ ..] if *n != idx => {
-                *code = tail;
-                Some(Self::Local(*n))
-            }
-            _ => {
-                let addr = Address::parse(code, idx, false)?;
-                let [Load(K::U | K::I), tail @ ..] = *code else {
-                    return None;
-                };
-                *code = tail;
-                Some(Self::Element(addr))
-            }
         }
     }
 }
@@ -141,27 +78,13 @@ impl Encoder {
         let again = self.hole();
         self.patch(again, start);
     }
-    pub(super) fn vector_update(&mut self, mut code: &[Op], idx: usize, bound: i32) -> Option<()> {
-        let out = Address::parse(&mut code, idx, true)?;
-        let [Dup, Load(K::U | K::I), rest @ ..] = code else {
-            return None;
-        };
-        let mut tail = rest;
-        let factor = Scalar::parse(&mut tail, idx)?;
-        let src = Address::parse(&mut tail, idx, true)?;
-        let [
-            Load(K::U | K::I),
-            Bin(B::Mul, K::I | K::U),
-            Bin(op, K::I | K::U),
-            Store(K::I | K::U),
-            Pop,
-        ] = tail
-        else {
-            return None;
-        };
-        if src.base == out.base || matches!(&factor, Scalar::Element(a) if a.base==out.base) {
-            return None;
-        }
+    pub(super) fn vector_update(&mut self, code: &[Op], idx: usize, bound: i32) -> Option<()> {
+        let VectorUpdate {
+            out,
+            src,
+            factor,
+            op,
+        } = VectorUpdate::parse(code, idx)?;
         let (scalar_op, vector_op) = match op {
             B::Add => (0x01, 0xfe),
             B::Sub => (0x29, 0xfa),

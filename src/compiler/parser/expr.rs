@@ -1253,6 +1253,7 @@ impl Compiler {
             "__time" => Some(Sys::Time),
             "__exit" => Some(Sys::Exit),
             "__heap" => Some(Sys::Heap),
+            "__rcc_heap_extent" if self.runtime => Some(Sys::HeapExtent),
             "__rcc_map" if self.runtime => Some(Sys::Map),
             "__rcc_unmap" if self.runtime => Some(Sys::Unmap),
             "__shell" => Some(Sys::Shell),

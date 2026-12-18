@@ -249,7 +249,6 @@ void *__rcc_allocate(size_t n,size_t align){
             return p+1;
         }
     }
-    if(need>524288){__rcc_errno=12;return 0;}
     if(__available){
         i=__rcc_bin(need);
         mask=__available>>i;
@@ -270,12 +269,19 @@ void *__rcc_allocate(size_t n,size_t align){
     }
     if(p)__rcc_pop_free(p);
     else {
-        if(!__arena)p=__arena=(struct __alloc *)__heap();
-        else p=(struct __alloc *)__rcc_map(524288);
-        if(!p){__rcc_errno=12;return 0;}
-        p->prev=0;p->n=524288|4;
+        if(!__arena){
+            p=(struct __alloc *)__heap();
+            total=__rcc_heap_extent(p);
+            if(!p||total<32){__rcc_errno=12;return 0;}
+            __arena=p;
+        }else{
+            total=524288;
+            p=(struct __alloc *)__rcc_map(total);
+            if(!p){__rcc_errno=12;return 0;}
+        }
+        p->prev=0;p->n=total|4;
         pad=align==16?0:__rcc_padding(p,align);
-        if(need+pad>524288){__rcc_release(p);__rcc_errno=12;return 0;}
+        if(need+pad>total){__rcc_release(p);__rcc_errno=12;return 0;}
     }
     if(pad){
         q=(struct __alloc *)((char *)p+pad);

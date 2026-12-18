@@ -1,6 +1,7 @@
 //! Each evaluation slot holds the object's raw bits, extended to 8 bytes.
 //! Only explicit casts and C's usual conversions change floating precision.
 //! Aggregates use addresses.
+mod linear;
 use alloc::{string::String, vec, vec::Vec};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum K {
@@ -218,6 +219,7 @@ pub enum Sys {
     Time,
     Exit,
     Heap,
+    HeapExtent,
     Map,
     Unmap,
     Shell,

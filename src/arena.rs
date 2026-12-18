@@ -2,13 +2,9 @@
 //! carry metadata, so small live token strings incur no header allocation.
 use core::{
     alloc::{GlobalAlloc, Layout},
-    cell::UnsafeCell,
     ptr,
-    sync::atomic::{AtomicUsize, Ordering},
+    sync::atomic::{AtomicPtr, AtomicUsize, Ordering},
 };
-// Keep the static arena zero-initialized so it occupies only ELF .bss.
-// A valid encoded head is its byte offset plus one.
-const FRESH: usize = 0;
 const BUSY: usize = usize::MAX;
 
 #[repr(C)]
@@ -18,35 +14,37 @@ struct Span {
     next: u32,
 }
 const UNIT: usize = size_of::<Span>();
-#[repr(C, align(16))]
-pub struct Arena<const N: usize> {
-    bytes: UnsafeCell<[u8; N]>,
+pub struct Arena {
+    bytes: AtomicPtr<u8>,
+    capacity: AtomicUsize,
     head: AtomicUsize,
 }
-// SAFETY: only the holder of the head lock touches free spans. Disjoint
-// allocated regions belong exclusively to the caller until deallocation.
-unsafe impl<const N: usize> Sync for Arena<N> {}
-
-impl<const N: usize> Arena<N> {
+impl Arena {
     pub const fn new() -> Self {
-        assert!(N >= UNIT && N.is_multiple_of(UNIT) && N <= u32::MAX as usize);
         Self {
-            bytes: UnsafeCell::new([0; N]),
-            head: AtomicUsize::new(FRESH),
+            bytes: AtomicPtr::new(ptr::null_mut()),
+            capacity: AtomicUsize::new(0),
+            head: AtomicUsize::new(0),
         }
     }
+    /// # Safety
+    /// Call once before use. The caller grants this allocator exclusive access
+    /// to the aligned writable range for its entire lifetime.
+    pub unsafe fn initialize(&self, start: *mut u8, len: usize) {
+        assert!(!start.is_null() && start.addr().is_multiple_of(UNIT));
+        assert!(len >= UNIT && len.is_multiple_of(UNIT) && len <= u32::MAX as usize);
+        self.bytes.store(start, Ordering::Relaxed);
+        self.put(0, len, len);
+        self.capacity.store(len, Ordering::Release);
+    }
     fn at(&self, pos: usize) -> *mut u8 {
-        self.bytes.get().cast::<u8>().wrapping_add(pos)
+        self.bytes.load(Ordering::Relaxed).wrapping_add(pos)
     }
     fn lock(&self) -> usize {
         loop {
             match self.head.swap(BUSY, Ordering::Acquire) {
                 BUSY => core::hint::spin_loop(),
-                FRESH => {
-                    self.put(0, N, N);
-                    return 0;
-                }
-                pos => return pos - 1,
+                pos => return pos,
             }
         }
     }
@@ -58,7 +56,7 @@ impl<const N: usize> Arena<N> {
     }
     fn put(&self, pos: usize, len: usize, next: usize) {
         // SAFETY: every inserted range is free, UNIT-aligned and at least
-        // UNIT bytes long. N is both the list terminator and the length cap.
+        // UNIT bytes long. The capacity is both the list terminator and the length cap.
         unsafe {
             self.at(pos).cast::<Span>().write(Span {
                 len: len as u32,
@@ -67,26 +65,27 @@ impl<const N: usize> Arena<N> {
         }
     }
     fn link(&self, head: usize, prev: usize, next: usize) {
-        let first = if prev == N {
+        let first = if prev == self.capacity.load(Ordering::Relaxed) {
             next
         } else {
             self.put(prev, self.get(prev).0, next);
             head
         };
-        self.head.store(first + 1, Ordering::Release);
+        self.head.store(first, Ordering::Release);
     }
 }
 // SAFETY: the allocator removes an aligned disjoint interval before returning
 // it. dealloc reconstructs the exact size from the original layout.
-unsafe impl<const N: usize> GlobalAlloc for Arena<N> {
+unsafe impl GlobalAlloc for Arena {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         let size = layout.size().next_multiple_of(UNIT);
-        if size > N {
+        let capacity = self.capacity.load(Ordering::Acquire);
+        if size > capacity {
             return ptr::null_mut();
         }
         let head = self.lock();
-        let (mut prev, mut pos) = (N, head);
-        while pos < N {
+        let (mut prev, mut pos) = (capacity, head);
+        while pos < capacity {
             let (len, next) = self.get(pos);
             let pad = self.at(pos).align_offset(layout.align());
             if pad <= len && size <= len - pad {
@@ -100,7 +99,7 @@ unsafe impl<const N: usize> GlobalAlloc for Arena<N> {
                 };
                 if pad != 0 {
                     self.put(pos, pad, after);
-                    self.head.store(head + 1, Ordering::Release);
+                    self.head.store(head, Ordering::Release);
                 } else {
                     self.link(head, prev, after);
                 }
@@ -109,26 +108,27 @@ unsafe impl<const N: usize> GlobalAlloc for Arena<N> {
             prev = pos;
             pos = next;
         }
-        self.head.store(head + 1, Ordering::Release);
+        self.head.store(head, Ordering::Release);
         ptr::null_mut()
     }
     unsafe fn dealloc(&self, p: *mut u8, layout: Layout) {
+        let capacity = self.capacity.load(Ordering::Acquire);
         let pos = p.addr() - self.at(0).addr();
         let mut len = layout.size().next_multiple_of(UNIT);
         let head = self.lock();
-        let (mut prev, mut next) = (N, head);
+        let (mut prev, mut next) = (capacity, head);
         while next < pos {
             prev = next;
             next = self.get(next).1;
         }
-        if pos + len == next && next < N {
+        if pos + len == next && next < capacity {
             let (right, after) = self.get(next);
             len += right;
             next = after;
         }
-        if prev < N && prev + self.get(prev).0 == pos {
+        if prev < capacity && prev + self.get(prev).0 == pos {
             self.put(prev, self.get(prev).0 + len, next);
-            self.head.store(head + 1, Ordering::Release);
+            self.head.store(head, Ordering::Release);
         } else {
             self.put(pos, len, next);
             self.link(head, prev, pos);
@@ -140,7 +140,12 @@ mod tests {
     use super::*;
     #[test]
     fn coalesce_after_alignment_gaps_and_oom() {
-        let arena = Arena::<4096>::new();
+        #[repr(align(16))]
+        struct Block([u8; 4096]);
+        let mut storage = Block([0; 4096]);
+        let arena = Arena::new();
+        // SAFETY: storage is aligned, live and exclusively owned by arena until drop.
+        unsafe { arena.initialize(storage.0.as_mut_ptr(), storage.0.len()) };
         let mut live = Vec::new();
         for i in 0..1000usize {
             let layout = Layout::from_size_align(1 + i * 71 % 191, 1 << (i % 8)).unwrap();

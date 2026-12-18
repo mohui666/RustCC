@@ -11,6 +11,10 @@ impl Arm<'_> {
         }
     }
     pub(super) fn trap(&mut self, s: Sys) {
+        #[cfg(not(target_os = "none"))]
+        if self.e.target.is_windows() && self.windows_trap(s) {
+            return;
+        }
         if self.e.target.is_macos() {
             return self.darwin(s);
         }
@@ -93,6 +97,10 @@ impl Arm<'_> {
             Close | Exit => {
                 self.pop(0);
                 self.syscall(if s == Close { 57 } else { 94 });
+            }
+            HeapExtent => {
+                self.pop(0);
+                self.imm(0, 524288);
             }
             Heap => {
                 self.e.needs_heap = true;

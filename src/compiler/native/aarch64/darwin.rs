@@ -100,6 +100,10 @@ impl Arm<'_> {
                     _ => "unlink",
                 });
             }
+            HeapExtent => {
+                self.pop(0);
+                self.imm(0, 524288);
+            }
             Heap => {
                 self.e.needs_heap = true;
                 self.address(0, self.e.heap, false);

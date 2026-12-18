@@ -3,8 +3,32 @@
 //! the frame use 16-byte stack slots so SP is always suitably aligned.
 use super::*;
 mod darwin;
+mod loops;
 mod memory;
+mod registers;
 mod system;
+#[cfg(not(target_os = "none"))]
+mod windows;
+#[cfg(not(target_os = "none"))]
+pub(super) use windows::{win_api, win_thread};
+fn condition(op: B, k: K) -> u32 {
+    use B::*;
+    // FCMP produces unordered NZCV=0011, so use MI and LS for < and <=.
+    match op {
+        Eq => 0,
+        Ne => 1,
+        Lt if k.real() => 4,
+        Lt if k.unsigned() => 3,
+        Lt => 11,
+        Le if k.unsigned() || k.real() => 9,
+        Le => 13,
+        Gt if k.unsigned() => 8,
+        Gt => 12,
+        Ge if k.unsigned() => 2,
+        Ge => 10,
+        _ => unreachable!(),
+    }
+}
 
 struct Arm<'a> {
     e: &'a mut Encoder,
@@ -195,66 +219,88 @@ impl Arm<'_> {
     fn float_out(&mut self, k: K) {
         self.emit(if k == K::F { 0x1e260000 } else { 0x9e660000 });
     }
-    fn binary(&mut self, op: B, k: K) {
+    fn binary(&mut self, op: B, k: K, d: u32, x: u32, y: u32, flags: bool) {
         use B::*;
         if k.real() {
-            self.float_in(k, 0);
-            self.float_in(k, 1);
             let prec = u32::from(k == K::D) << 22;
-            let word = match op {
-                Add => 0x1e212800,
-                Sub => 0x1e213800,
-                Mul => 0x1e210800,
-                Div => 0x1e211800,
-                _ => 0x1e212000,
-            };
-            self.emit(word | prec);
+            let mov = if k == K::F { 0x1e270000 } else { 0x9e670000 };
+            self.emit(mov | x << 5);
+            self.emit(mov | y << 5 | 1);
+            self.emit(
+                prec | match op {
+                    Add => 0x1e212800,
+                    Sub => 0x1e213800,
+                    Mul => 0x1e210800,
+                    Div => 0x1e211800,
+                    _ => 0x1e212000,
+                },
+            );
             if !op.comparison() {
-                self.float_out(k);
+                self.emit((if k == K::F { 0x1e260000 } else { 0x9e660000 }) | d);
                 return;
             }
         } else if !op.comparison() {
-            let div = if k.unsigned() { 0x9ac10800 } else { 0x9ac10c00 };
+            let div = if k.unsigned() { 0x9ac00800 } else { 0x9ac00c00 };
             let word = match op {
-                Add => 0x8b010000,
-                Sub => 0xcb010000,
-                Mul => 0x9b017c00,
-                MulHigh => 0x9bc17c00,
+                Add => 0x8b000000,
+                Sub => 0xcb000000,
+                Mul => 0x9b007c00,
+                MulHigh => 0x9bc07c00,
                 Div => div,
                 Rem => {
-                    self.emit(div | 2);
-                    0x9b018040
+                    self.emit(div | y << 16 | x << 5 | 2);
+                    self.emit(0x9b008040 | y << 16 | x << 10 | d);
+                    self.normalize(k, d);
+                    return;
                 }
-                And => 0x8a010000,
-                Or => 0xaa010000,
-                Xor => 0xca010000,
-                Shl => 0x9ac12000,
-                Shr if k.unsigned() => 0x9ac12400,
-                Shr => 0x9ac12800,
+                And => 0x8a000000,
+                Or => 0xaa000000,
+                Xor => 0xca000000,
+                Shl => 0x9ac02000,
+                Shr if k.unsigned() => 0x9ac02400,
+                Shr => 0x9ac02800,
                 _ => unreachable!(),
             };
-            self.emit(word);
-            self.normalize(k, 0);
+            let narrow = k == K::U && op != MulHigh;
+            let base = if narrow { word & 0x7fff_ffff } else { word };
+            self.emit(base | y << 16 | x << 5 | d);
+            if !narrow {
+                self.normalize(k, d);
+            }
             return;
         } else {
-            self.emit(0xeb01001f);
+            self.emit(0xeb00001f | y << 16 | x << 5);
         }
-        // FCMP produces unordered NZCV=0011, so use MI and LS for < and <=.
-        let cond = match op {
-            Eq => 0,
-            Ne => 1,
-            Lt if k.real() => 4,
-            Lt if k.unsigned() => 3,
-            Lt => 11,
-            Le if k.unsigned() || k.real() => 9,
-            Le => 13,
-            Gt if k.unsigned() => 8,
-            Gt => 12,
-            Ge if k.unsigned() => 2,
-            Ge => 10,
-            _ => unreachable!(),
-        };
-        self.emit(0x9a9f07e0 | ((cond ^ 1) << 12));
+        if !flags {
+            self.emit(0x9a9f07e0 | ((condition(op, k) ^ 1) << 12) | d);
+        }
+    }
+    fn immediate(&mut self, op: B, k: K, n: i32, d: u32, x: u32) {
+        match op {
+            B::Add | B::Sub if !k.real() => {
+                let v = if op == B::Add { n as i64 } else { -(n as i64) };
+                self.add(d, x, v);
+            }
+            B::Shl | B::Shr if (0..64).contains(&n) && !k.real() => {
+                let n = n as u32;
+                let op = if op == B::Shl {
+                    0xd3400000 | ((64 - n) & 63) << 16 | (63 - n) << 10
+                } else {
+                    (if k.unsigned() { 0xd340fc00 } else { 0x9340fc00 }) | n << 16
+                };
+                self.emit(op | x << 5 | d);
+            }
+            B::Mul if n > 0 && n.count_ones() == 1 && !k.real() => {
+                self.immediate(B::Shl, k, n.trailing_zeros() as i32, d, x);
+                return;
+            }
+            _ => {
+                self.imm(1, n as i64);
+                self.binary(op, k, d, x, 1, false);
+                return;
+            }
+        }
+        self.normalize(k, d);
     }
     fn prologue(&mut self, f: &Function) -> usize {
         self.code(&[0xa9bf7bfd, 0x910003fd]); // save FP and LR
@@ -312,13 +358,20 @@ pub(super) fn startup(
     let mut a = Arm { e, pushed: None };
     // Linux initial stack: argc, argv[], NULL, envp[]. x19 is the TLS token.
     a.imm(19, 16);
+    #[cfg(not(target_os = "none"))]
+    if a.e.target.is_windows() {
+        a.win_runtime("win_args", 0);
+        for i in 0..3 {
+            a.mem(true, K::UL, 20 + i, 0, 8 * i as i64);
+        }
+    }
     if a.e.target.is_macos() {
         // dyld calls the LC_MAIN entry point with argc, argv, envp.
         a.mov(20, 0);
         a.mov(21, 1);
         a.mov(22, 2);
         a.imm(23, 0);
-    } else {
+    } else if a.e.target.is_linux() {
         a.code(&[0xf94003f4, 0x910023f5, 0x8b140eb6, 0x910022d6]);
     }
     for id in 0..inits {
@@ -333,6 +386,13 @@ pub(super) fn startup(
         a.call(Some(id), 0);
         a.pop(0);
     }
+    #[cfg(not(target_os = "none"))]
+    if a.e.target.is_windows() {
+        a.push(0);
+        a.win_runtime("ExitProcess", 1);
+        a.emit(0xd4200000);
+        return Ok(());
+    }
     if a.e.target.is_macos() {
         a.import("_exit");
     } else {
@@ -340,133 +400,232 @@ pub(super) fn startup(
     }
     Ok(())
 }
+// The evaluation stack's top twelve values live in X4..X15 within
+// a basic block. Materialize them in source order at calls, control-flow
+// boundaries and before operations that can change SP (including VLAs).
+#[derive(Default)]
+struct Values(u32);
+impl Values {
+    fn flush(&mut self, a: &mut Arm<'_>) {
+        for i in 0..self.0 {
+            a.push(i + 4);
+        }
+        self.0 = 0;
+    }
+    fn next(&mut self, a: &mut Arm<'_>) -> u32 {
+        if self.0 == 12 {
+            self.flush(a);
+        }
+        self.0 += 1;
+        self.0 + 3
+    }
+    fn take(&mut self, a: &mut Arm<'_>, fallback: u32) -> u32 {
+        if self.0 == 0 {
+            a.pop(fallback);
+            fallback
+        } else {
+            self.0 -= 1;
+            self.0 + 4
+        }
+    }
+    fn save(&mut self, a: &mut Arm<'_>, reg: u32) {
+        let d = self.next(a);
+        a.mov(d, reg);
+    }
+}
+
 pub(super) fn function(e: &mut Encoder, f: &Function) -> Result<()> {
     let mut a = Arm { e, pushed: None };
     let size = a.prologue(f);
     let mut labels = vec![0; f.labels];
     let mut branches = Vec::new();
-    for &op in &f.ops {
+    let mut values = Values::default();
+    let mut pc = 0;
+    let mut destination = None;
+    while pc < f.ops.len() {
+        let op = f.ops[pc];
+        if let Some((end, slot, k)) = destination
+            && end == pc
+        {
+            let x = values.take(&mut a, 0);
+            a.mem(false, k, x, 29, -(slot as i64));
+            destination = None;
+            pc += 2;
+            continue;
+        }
+        if matches!(op, Label(_)) {
+            values.flush(&mut a);
+            a.pushed = None;
+            if !f.volatile
+                && let Some(n) = a.counted(&f.ops[pc..])
+            {
+                pc += n;
+                continue;
+            }
+        }
+        pc += 1;
         match op {
-            Kst(x) => {
-                a.imm(0, x);
-                a.push(0);
+            Kst(v) => {
+                let d = values.next(&mut a);
+                a.imm(d, v);
             }
             Addr(n) => {
-                a.add(0, 29, -(n as i64));
-                a.push(0);
+                if !f.volatile
+                    && destination.is_none()
+                    && let Some((off, k)) = Encoder::local_destination(&f.ops[pc..])
+                {
+                    destination = Some((pc + off, n, k));
+                } else {
+                    let d = values.next(&mut a);
+                    a.add(d, 29, -(n as i64));
+                }
             }
             Global(off) | Func(off) => {
-                a.address(0, off, matches!(op, Func(_)));
-                a.push(0);
+                let d = values.next(&mut a);
+                a.address(d, off, matches!(op, Func(_)));
             }
             Local(slot, k) => {
-                a.mem(true, k, 0, 29, -(slot as i64));
-                a.push(0);
+                let d = values.next(&mut a);
+                a.mem(true, k, d, 29, -(slot as i64));
             }
             Load(k) => {
-                a.pop(0);
-                a.mem(true, k, 0, 0, 0);
-                a.push(0);
+                let p = values.take(&mut a, 0);
+                let d = values.next(&mut a);
+                a.mem(true, k, d, p, 0);
             }
             Store(k) => {
-                a.pop(0);
-                a.pop(1);
-                a.mem(false, k, 0, 1, 0);
-                a.normalize(k, 0);
-                a.push(0);
+                let x = values.take(&mut a, 0);
+                let p = values.take(&mut a, 1);
+                a.mem(false, k, x, p, 0);
+                if matches!(f.ops.get(pc), Some(Pop)) {
+                    pc += 1;
+                } else {
+                    a.normalize(k, x);
+                    values.save(&mut a, x);
+                }
             }
             Pair(k, slot) => {
-                a.pop(2);
-                a.pop(1);
+                let y = values.take(&mut a, 2);
+                let x = values.take(&mut a, 1);
                 a.add(0, 29, -(slot as i64));
-                a.mem(false, k, 1, 0, 0);
-                a.mem(false, k, 2, 0, k.size() as i64);
-                a.push(0);
+                a.mem(false, k, x, 0, 0);
+                a.mem(false, k, y, 0, k.size() as i64);
+                values.save(&mut a, 0);
             }
             Offset(n) => {
-                a.pop(0);
-                a.add(0, 0, n);
-                a.push(0);
+                let x = values.take(&mut a, 0);
+                let d = values.next(&mut a);
+                a.add(d, x, n);
             }
             Dup => {
-                a.mem(true, K::UL, 0, 31, 0);
-                a.push(0);
+                let d = values.next(&mut a);
+                if d == 4 {
+                    a.mem(true, K::UL, d, 31, 0)
+                } else {
+                    a.mov(d, d - 1)
+                }
             }
-            Pop => a.pop(31),
+            Pop => {
+                values.take(&mut a, 31);
+            }
             Swap => {
+                values.flush(&mut a);
                 a.pop(0);
                 a.pop(1);
-                a.push(0);
-                a.push(1);
+                values.save(&mut a, 0);
+                values.save(&mut a, 1);
             }
             Rot => {
+                values.flush(&mut a);
                 a.pop(2);
                 a.pop(1);
                 a.pop(0);
-                a.push(1);
-                a.push(2);
-                a.push(0);
+                values.save(&mut a, 1);
+                values.save(&mut a, 2);
+                values.save(&mut a, 0);
             }
             Cast(from, to) => {
-                a.pop(0);
-                a.cast(from, to);
-                a.push(0);
+                if !Encoder::trivial_cast(from, to) {
+                    let x = values.take(&mut a, 0);
+                    if !from.real() && !to.real() {
+                        a.normalize(to, x);
+                        values.save(&mut a, x);
+                    } else {
+                        a.mov(0, x);
+                        a.cast(from, to);
+                        values.save(&mut a, 0);
+                    }
+                }
             }
             LeadingZeros => {
-                a.pop(0);
-                a.emit(0xdac01000);
-                a.push(0);
+                let x = values.take(&mut a, 0);
+                let d = values.next(&mut a);
+                a.emit(0xdac01000 | x << 5 | d);
             }
             SquareRoot => {
-                a.pop(0);
-                a.code(&[0x9e670000, 0x1e61c000, 0x9e660000]);
-                a.push(0);
+                let x = values.take(&mut a, 0);
+                let d = values.next(&mut a);
+                a.code(&[0x9e670000 | x << 5, 0x1e61c000, 0x9e660000 | d]);
             }
             Bin(b, k) => {
-                a.pop(1);
-                a.pop(0);
-                a.binary(b, k);
-                a.push(0);
+                let y = values.take(&mut a, 1);
+                let x = values.take(&mut a, 0);
+                if b.comparison()
+                    && let Some(&Jz(l)) = f.ops.get(pc)
+                {
+                    values.flush(&mut a);
+                    a.binary(b, k, 0, x, y, true);
+                    a.emit(0x54000040 | condition(b, k));
+                    branches.push((a.hole(0x14000000), l));
+                    pc += 1;
+                } else {
+                    let d = values.next(&mut a);
+                    a.binary(b, k, d, x, y, false);
+                }
             }
             Immediate(b, k, n) => {
-                a.pop(0);
-                a.imm(1, n as i64);
-                a.binary(b, k);
-                a.push(0);
+                let x = values.take(&mut a, 0);
+                let d = values.next(&mut a);
+                a.immediate(b, k, n, d, x);
             }
             Update(slot, k, n) => {
                 a.mem(true, k, 0, 29, -(slot as i64));
                 a.add(0, 0, n as i64);
                 a.mem(false, k, 0, 29, -(slot as i64));
             }
-            Label(l) => {
-                labels[l] = a.pos();
-                a.pushed = None;
-            }
+            Label(l) => labels[l] = a.pos(),
             Jump(l) | Jz(l) => {
                 if matches!(op, Jz(_)) {
-                    a.pop(0);
-                    a.emit(0xb5000040);
+                    let x = values.take(&mut a, 0);
+                    values.flush(&mut a);
+                    a.emit(0xb5000040 | x);
+                } else {
+                    values.flush(&mut a);
                 }
                 branches.push((a.hole(0x14000000), l));
             }
-            Direct(id, n) => {
-                a.call(Some(id), n as usize);
-                a.push(0);
-            }
-            Call(n) => {
-                a.call(None, n as usize);
-                a.push(0);
+            Direct(_, n) | Call(n) => {
+                values.flush(&mut a);
+                let id = if let Direct(id, _) = op {
+                    Some(id)
+                } else {
+                    None
+                };
+                a.call(id, n as usize);
+                values.save(&mut a, 0);
             }
             Va => {
-                a.mem(true, K::UL, 0, 29, -(size as i64));
-                a.push(0);
+                let d = values.next(&mut a);
+                a.mem(true, K::UL, d, 29, -(size as i64));
             }
             Ret => {
-                a.pop(0);
+                let x = values.take(&mut a, 0);
+                a.mov(0, x);
                 a.ret();
+                values.0 = 0;
             }
             RetCopy(n) | Copy(n) => {
+                values.flush(&mut a);
                 a.pop(1);
                 let ret = matches!(op, RetCopy(_));
                 if ret {
@@ -476,25 +635,35 @@ pub(super) fn function(e: &mut Encoder, f: &Function) -> Result<()> {
                 }
                 a.imm(2, n as i64);
                 a.move_bytes(false);
-                if ret {
-                    a.ret();
-                } else {
-                    a.push(0);
-                }
+                if ret { a.ret() } else { values.save(&mut a, 0) }
             }
             Clear(n) => {
+                values.flush(&mut a);
                 a.pop(0);
                 a.imm(1, 0);
                 a.imm(2, n as i64);
                 a.move_bytes(true);
             }
-            StackAlloc(slot) | StackFree(slot) | ZeroVla(slot) => a.vla(op, slot),
-            Memory(b) => a.bytes(b),
-            ThreadLocal(n) => a.tls(n),
-            Atomic(action) => a.atomic(action),
+            StackAlloc(slot) | StackFree(slot) | ZeroVla(slot) => {
+                values.flush(&mut a);
+                a.vla(op, slot)
+            }
+            Memory(b) => {
+                values.flush(&mut a);
+                a.bytes(b)
+            }
+            ThreadLocal(n) => {
+                values.flush(&mut a);
+                a.tls(n)
+            }
+            Atomic(action) => {
+                values.flush(&mut a);
+                a.atomic(action)
+            }
             Trap(s) => {
+                values.flush(&mut a);
                 a.trap(s);
-                a.push(0);
+                values.save(&mut a, 0);
             }
         }
     }

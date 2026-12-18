@@ -23,9 +23,19 @@ pub struct Target {
     pub(crate) os: OperatingSystem,
 }
 impl Target {
+    /// First byte of the unmapped guard below the RustLinux user stack.
+    pub const RUSTLINUX_HEAP_END: usize = 0x4000_0000 + (2 << 20) - (192 << 10) - 4096;
+    pub const AARCH64_WINDOWS: Self = Self {
+        arch: Architecture::Aarch64,
+        os: OperatingSystem::Windows,
+    };
     pub const X86_64_WINDOWS: Self = Self {
         arch: Architecture::X86_64,
         os: OperatingSystem::Windows,
+    };
+    pub const X86_64_MACOS: Self = Self {
+        arch: Architecture::X86_64,
+        os: OperatingSystem::MacOS,
     };
     pub const AARCH64_MACOS: Self = Self {
         arch: Architecture::Aarch64,
@@ -46,8 +56,12 @@ impl Target {
     };
     pub const NATIVE: Option<Self> = if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
         Some(Self::AARCH64_MACOS)
+    } else if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
+        Some(Self::X86_64_MACOS)
     } else if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
         Some(Self::X86_64_WINDOWS)
+    } else if cfg!(all(target_os = "windows", target_arch = "aarch64")) {
+        Some(Self::AARCH64_WINDOWS)
     } else if cfg!(all(target_os = "none", target_arch = "x86_64")) {
         Some(Self::RustLinux)
     } else if cfg!(all(
@@ -67,7 +81,9 @@ impl Target {
         Self::AARCH64_LINUX,
         Self::RustLinux,
         Self::AARCH64_MACOS,
+        Self::X86_64_MACOS,
         Self::X86_64_WINDOWS,
+        Self::AARCH64_WINDOWS,
     ];
     pub const fn linux(arch: Architecture) -> Self {
         Self {
@@ -85,8 +101,10 @@ impl Target {
         match (self.arch, self.os) {
             (Architecture::X86_64, OperatingSystem::Linux) => "x86_64-linux",
             (Architecture::Aarch64, OperatingSystem::Linux) => "aarch64-linux",
-            (_, OperatingSystem::Windows) => "x86_64-windows",
-            (_, OperatingSystem::MacOS) => "aarch64-macos",
+            (Architecture::Aarch64, OperatingSystem::Windows) => "aarch64-windows",
+            (Architecture::X86_64, OperatingSystem::Windows) => "x86_64-windows",
+            (Architecture::X86_64, OperatingSystem::MacOS) => "x86_64-macos",
+            (Architecture::Aarch64, OperatingSystem::MacOS) => "aarch64-macos",
             (_, OperatingSystem::RustLinux) => "x86_64-rustlinux",
         }
     }
@@ -96,10 +114,22 @@ impl Target {
                 .ok_or_else(|| error(0, "no native backend for this host, use --list-targets")),
             "linux" => Ok(Self::Linux),
             "rustlinux" => Ok(Self::RustLinux),
+            "x86_64-apple-darwin" => Ok(Self::X86_64_MACOS),
+            "macos" if cfg!(all(target_os = "macos", target_arch = "x86_64")) => {
+                Ok(Self::X86_64_MACOS)
+            }
             "arm64-macos" | "aarch64-apple-darwin" | "arm64-apple-darwin" | "macos" => {
                 Ok(Self::AARCH64_MACOS)
             }
-            "windows" | "win64" | "x86_64-pc-windows" => Ok(Self::X86_64_WINDOWS),
+            "arm64-windows" | "aarch64-pc-windows" | "aarch64-pc-windows-msvc" => {
+                Ok(Self::AARCH64_WINDOWS)
+            }
+            "windows" | "win64" if cfg!(all(target_os = "windows", target_arch = "aarch64")) => {
+                Ok(Self::AARCH64_WINDOWS)
+            }
+            "windows" | "win64" | "x86_64-pc-windows" | "x86_64-pc-windows-msvc" => {
+                Ok(Self::X86_64_WINDOWS)
+            }
             "arm64-linux" => Ok(Self::AARCH64_LINUX),
             _ => Self::ALL
                 .iter()

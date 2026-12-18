@@ -29,23 +29,89 @@ impl Arm<'_> {
     // x0 = original destination. Load both 128-bit vectors before either
     // store, including when the input and output overlap by a single byte.
     pub(super) fn move_bytes(&mut self, fill: bool) {
+        self.transfer(fill, false);
+    }
+    pub(super) fn transfer(&mut self, fill: bool, bulk: bool) {
         if fill {
             self.mov(3, 0);
             self.emit(0x4e010c20); // dup v0.16b,w1
-            self.block(true, false);
+            self.block(Bytes::Fill, false, bulk);
         } else {
             self.code(&[0xcb010003, 0xeb02007f]);
             let forward = self.hole(0x54000002);
             self.code(&[0x8b020003, 0x8b020021]);
-            self.block(false, true);
+            self.block(Bytes::Move, true, bulk);
             let done = self.hole(0x14000000);
             self.here(forward);
             self.mov(3, 0);
-            self.block(false, false);
+            self.block(Bytes::Move, false, bulk);
             self.here(done);
         }
     }
-    fn block(&mut self, fill: bool, backward: bool) {
+    fn block(&mut self, kind: Bytes, backward: bool, bulk: bool) {
+        let fill = kind == Bytes::Fill;
+        // Keep fixed-size structure copies compact. For the variable-size
+        // memory intrinsics, overlap cannot clobber a later source in this
+        // group: all eight vectors are loaded before the first store.
+        let mut bulk_done = None;
+        if bulk {
+            self.emit(if backward { 0xf102405f } else { 0xf102005f });
+            let short = self.hole(0x54000003);
+            if backward {
+                // Align the descending stores while preserving a short
+                // unaligned suffix. Delay its write until all loads finish.
+                self.mov(8, 3);
+                self.code(&[0x3cdf0038, 0x92400c69, 0xcb090042, 0xcb090021, 0xcb090063]);
+            }
+            // Preserve the final 128 bytes in registers. A partial block
+            // at the end may overlap the preceding store, including for
+            // memmove. Never read past either end of the source.
+            if backward {
+                self.code(&[0xcb020026, 0xcb020067]); // x6=src, x7=dst
+                self.add(2, 2, -128);
+            } else {
+                self.add(2, 2, -128);
+                if !fill {
+                    self.emit(0x8b020026);
+                }
+                self.emit(0x8b020067);
+            }
+            if kind == Bytes::Move {
+                self.code(&[0xad4044d0, 0xad414cd2, 0xad4254d4, 0xad435cd6]);
+            }
+            let last = self.hole(0xb4000002);
+            let start = self.pos();
+            if backward {
+                self.code(&[0xad7f1c26, 0xad7e1424, 0xad7d0c22, 0xadfc0420]);
+                self.code(&[0xad3f1c66, 0xad3e1464, 0xad3d0c62, 0xadbc0460]);
+            } else if fill {
+                self.code(&[0xad030060, 0xad020060, 0xad010060, 0xac840060]);
+            } else if kind == Bytes::Copy {
+                self.code(&[
+                    0xad431c26, 0xad421424, 0xad031c66, 0xad021464, 0xad410c22, 0xacc40420,
+                    0xad010c62, 0xac840460,
+                ]);
+            } else {
+                self.code(&[0xad431c26, 0xad421424, 0xad410c22, 0xacc40420]);
+                self.code(&[0xad031c66, 0xad021464, 0xad010c62, 0xac840460]);
+            }
+            self.emit(0xf1020042); // subs x2,x2,#128
+            self.back(0x54000008, start); // b.hi
+            self.here(last);
+            if fill {
+                self.code(&[0xad0000e0, 0xad0100e0, 0xad0200e0, 0xad0300e0]);
+            } else {
+                if kind == Bytes::Copy {
+                    self.code(&[0xad4044d0, 0xad414cd2, 0xad4254d4, 0xad435cd6]);
+                }
+                self.code(&[0xad0044f0, 0xad014cf2, 0xad0254f4, 0xad035cf6]);
+            }
+            if backward {
+                self.emit(0x3c9f0118);
+            }
+            bulk_done = Some(self.hole(0x14000000));
+            self.here(short);
+        }
         self.emit(0xf100805f); // cmp x2,#32
         let tail = self.hole(0x54000003);
         let start = self.pos();
@@ -59,6 +125,19 @@ impl Arm<'_> {
         self.code(&[0xd1008042, 0xf100805f]);
         self.back(0x54000002, start);
         self.here(tail);
+        if bulk {
+            self.emit(0xf100405f);
+            let small = self.hole(0x54000003);
+            if fill {
+                self.emit(0x3c810460);
+            } else if backward {
+                self.code(&[0x3cdf0c20, 0x3c9f0c60]);
+            } else {
+                self.code(&[0x3cc10420, 0x3c810460]);
+            }
+            self.add(2, 2, -16);
+            self.here(small);
+        }
         let done = self.hole(0xb4000002);
         let start = self.pos();
         if fill {
@@ -71,6 +150,9 @@ impl Arm<'_> {
         self.add(2, 2, -1);
         self.back(0xb5000002, start);
         self.here(done);
+        if let Some(p) = bulk_done {
+            self.here(p)
+        }
     }
     pub(super) fn bytes(&mut self, op: Bytes) {
         if op == Bytes::Length {
@@ -92,6 +174,48 @@ impl Arm<'_> {
                 if find {
                     self.emit(0x12001c21);
                 }
+                // Each byte of the reduction identifies one group of
+                // eight consecutive input bytes. Retain order so the
+                // lowest set bit locates the first nonempty group.
+                if find {
+                    self.emit(0x4e010c20);
+                } // dup v0.16b,w1
+                self.emit(0xf101005f);
+                let small = self.hole(0x54000003);
+                let block = self.pos();
+                self.code(&[0xad400861, 0xad411063]); // q1..q4
+                if find {
+                    self.code(&[0x6e208c21, 0x6e208c42, 0x6e208c63, 0x6e208c84]);
+                } else {
+                    self.code(&[0xad404430, 0xad414c32]); // q16..q19
+                    self.code(&[0x6e301c21, 0x6e311c42, 0x6e321c63, 0x6e331c84]);
+                }
+                self.code(&[0x6e22a421, 0x6e24a463, 0x6e23a421, 0x6e21a421, 0x9e660025]);
+                let hit = self.hole(0xb5000005);
+                if !find {
+                    self.add(1, 1, 64);
+                }
+                self.add(3, 3, 64);
+                self.code(&[0xd1010042, 0xf101005f]);
+                self.back(0x54000002, block);
+                self.here(small);
+                self.emit(0xf100205f);
+                let short = self.hole(0x54000003);
+                let chunk = self.pos();
+                if find {
+                    self.code(&[0xfd400061, 0x2e208c21, 0x9e660024]);
+                } else {
+                    self.code(&[0xf9400066, 0xf9400027, 0xca0700c4]);
+                }
+                let eight = self.hole(0xb5000004);
+                if !find {
+                    self.add(1, 1, 8);
+                }
+                self.add(3, 3, 8);
+                self.add(2, 2, -8);
+                self.emit(0xf100205f);
+                self.back(0x54000002, chunk);
+                self.here(short);
                 let empty = self.hole(0xb4000002);
                 let start = self.pos();
                 self.emit(0x38401465);
@@ -110,10 +234,31 @@ impl Arm<'_> {
                 } else {
                     self.emit(0xcb0400a0);
                 }
+                let end = self.hole(0x14000000);
+                self.here(hit);
+                self.code(&[0xdac000a5, 0xdac010a5, 0x927d08a5]); // ctz(x5) & 56
+                if find {
+                    self.code(&[0xfc656861, 0x2e208c21, 0x9e660024, 0x8b050063]);
+                } else {
+                    self.code(&[0xf8656866, 0xf8656827, 0xca0700c4]);
+                }
+                self.here(eight);
+                self.code(&[0xdac00084, 0xdac01084]); // ctz(x4)
+                if find {
+                    self.emit(0x8b440c60); // x0=x3+(x4>>3)
+                } else {
+                    self.code(&[
+                        0x927d0884, 0x9ac424c6, 0x9ac424e7, 0x92401cc6, 0x92401ce7, 0xcb0700c0,
+                    ]);
+                }
                 self.here(done);
                 self.here(empty);
+                self.here(end);
+            } else if op == Bytes::Copy {
+                self.mov(3, 0);
+                self.block(Bytes::Copy, false, true);
             } else {
-                self.move_bytes(op == Bytes::Fill);
+                self.transfer(op == Bytes::Fill, true);
             }
         }
         self.push(0);

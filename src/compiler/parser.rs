@@ -261,7 +261,12 @@ impl Compiler {
         if n == 0 || n > 32 * 1024 * 1024 || self.module.zero_size > 64 * 1024 * 1024 {
             return Err(self.err("invalid static object size"));
         }
-        let base = self.module.zero_size.next_multiple_of(8);
+        // Vector loads and stores can use their natural alignment for
+        // arrays and records without padding every small scalar.
+        let base = self
+            .module
+            .zero_size
+            .next_multiple_of(if n >= 16 { 16 } else { 8 });
         self.module.zero_size = base + n;
         Ok(base)
     }

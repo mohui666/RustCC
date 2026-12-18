@@ -27,9 +27,7 @@ else
 fi
 cd "$tmp"
 native=0
-case $(uname -sm) in
-    'Linux x86_64'|'Linux aarch64'|'Darwin arm64'|MINGW*' x86_64'|MSYS*' x86_64') native=1;;
-esac
+if "$bin" --target native --print-target >/dev/null 2>&1; then native=1; fi
 limit() {
     if command -v timeout >/dev/null; then timeout 30 "$@"
     elif command -v gtimeout >/dev/null; then gtimeout 30 "$@"
