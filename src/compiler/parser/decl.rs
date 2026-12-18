@@ -930,7 +930,7 @@ impl Compiler {
                 if !pp::ident(self.s()) {
                     return Err(self.err("expected attribute name"));
                 }
-                let name = self.s().trim_matches('_').to_string();
+                let name = crate::standard::attribute(self.s()).to_string();
                 self.i += 1;
                 let qualified = self.eat(":");
                 if qualified {

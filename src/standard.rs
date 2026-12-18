@@ -44,3 +44,28 @@ pub(crate) fn keyword(s: &str) -> bool {
             | "_BitInt"
     )
 }
+
+// Standard attribute tokens can be bracketed by two underscores.
+pub(crate) fn attribute(name: &str) -> &str {
+    let plain = name
+        .strip_prefix("__")
+        .and_then(|v| v.strip_suffix("__"))
+        .unwrap_or(name);
+    if plain == "_Noreturn" {
+        "noreturn"
+    } else {
+        plain
+    }
+}
+pub(crate) fn standard_attribute(name: &str) -> bool {
+    matches!(
+        attribute(name),
+        "deprecated"
+            | "fallthrough"
+            | "maybe_unused"
+            | "nodiscard"
+            | "noreturn"
+            | "unsequenced"
+            | "reproducible"
+    )
+}

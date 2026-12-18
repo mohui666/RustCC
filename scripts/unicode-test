@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Reproduce the identifier data and test NFC recognition with the pinned UCD.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export LC_ALL=C
+version=18.0.0
+mkdir -p target/ucd
+while read -r digest name; do
+    file="target/ucd/$name"
+    if [[ ! -f $file ]]; then
+        curl -fsSL --retry 3 "https://www.unicode.org/Public/$version/ucd/$name" -o "$file.part"
+        printf '%s  %s\n' "$digest" "$file.part" | shasum -a 256 -c -
+        mv "$file.part" "$file"
+    fi
+    printf '%s  %s\n' "$digest" "$file" | shasum -a 256 -c -
+done <<'FILES'
+09c928886a178fcafd93c29e4bd59073a058e5a100b716d425cb563ab50f68c9 DerivedCoreProperties.txt
+98ac7f67d985fe781e317f6182e885e94cabb0c314769e6dd73e48b226931ccd DerivedNormalizationProps.txt
+25a50d816764b04abfb4a646d3eb2b2a803284c3873d9a06757b94fe4513dde3 NormalizationTest.txt
+0736451de439ae7baf1425136617da495e09ee5afbe6e394374db7009ea08950 UnicodeData.txt
+FILES
+./scripts/unicode-data target/ucd | cmp - src/compiler/pp/unicode/Properties.txt
+RUSTCC_NFC_CORPUS="$PWD/target/ucd/NormalizationTest.txt" cargo test --locked --offline --lib nfc_vectors -- --nocapture

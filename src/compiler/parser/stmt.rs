@@ -142,9 +142,16 @@ impl Compiler {
                 self.emit(Label(alt));
             }
         } else if self.eat("return") {
-            if self.eat(";") {
+            if self.s() == ";" {
+                if self.ret != VOID {
+                    return Err(self.err("missing return value"));
+                }
+                self.i += 1;
                 self.emit(Kst(0));
             } else {
+                if self.ret == VOID {
+                    return Err(self.err("value returned from void function"));
+                }
                 let e = self.expr(0)?;
                 let t = self.load(e)?;
                 self.convert(t, self.ret)?;

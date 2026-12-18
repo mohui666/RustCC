@@ -84,7 +84,7 @@ shutdown
 
 ## 实现与验证
 
-[预处理器](../src/compiler/pp.rs)处理宏展开、条件指令和资源嵌入。[解析器](../src/compiler/parser.rs)生成类型化的栈式 IR，解释器和 x86-64 后端共用这一表示。[优化器](../src/compiler/ir.rs)处理常量折叠、立即数运算、局部加载、不可达基本块消除和部分定长循环。对适用的整数数组运算，后端会把局部变量放入寄存器并生成向量指令。Linux 按 CPU 与系统保存能力选择 SSE2、SSE4.1 或 AVX2，RustLinux 使用 SSE2。[后端](../src/compiler/native.rs)直接写机器码与 ELF，合并比较和分支，压缩近距离跳转。整程序编译会沿启动代码、主函数、终结函数和取址引用保留可达函数。未初始化的静态数据使用零填充空间。
+[预处理器](../src/compiler/pp.rs)处理宏展开、条件指令和资源嵌入。条件表达式按 `intmax_t` 和 `uintmax_t` 的宽度运算。源文件使用 UTF-8，标识符采用 [Unicode XID 属性](https://www.unicode.org/reports/tr31/)并检查 [NFC](https://www.unicode.org/reports/tr15/)。普通字符常量中的单字节按有符号 `char` 转换为 `int`，多字节取最后四个字节并从高位到低位排列。`u8`、`u` 和 `U` 字符常量必须分别能用一个目标编码单元表示。[解析器](../src/compiler/parser.rs)生成类型化的栈式 IR，解释器和 x86-64 后端共用这一表示。[优化器](../src/compiler/ir.rs)处理常量折叠、立即数运算、局部加载、不可达基本块消除和部分定长循环。对适用的整数数组运算，后端会把局部变量放入寄存器并生成向量指令。Linux 按 CPU 与系统保存能力选择 SSE2、SSE4.1 或 AVX2，RustLinux 使用 SSE2。[后端](../src/compiler/native.rs)直接写机器码与 ELF，合并比较和分支，压缩近距离跳转。整程序编译会沿启动代码、主函数、终结函数和取址引用保留可达函数。未初始化的静态数据使用零填充空间。
 
 [标准库导出表](../src/libc/exports.tsv)按头文件划分作用域。[构建脚本](../scripts/build.rs)生成函数依赖表、位操作函数和泛型数学分派。编译时只选取源文件提到的函数及其传递依赖。
 
@@ -94,7 +94,7 @@ cargo test --offline --locked
 ./scripts/benchmark
 ```
 
-完整验证在 Linux x86-64 上运行。首次需联网获取锁定的 [c-testsuite](https://github.com/c-testsuite/c-testsuite/tree/5c7275656d751de0e68b2d340a95b5681858ed07)、Lua 源码包和 RustLinux，并准备上述内核工具及 expect。在 macOS 上使用 `./scripts/certify --local` 生成仅含宿主与 RustLinux 的部分报告。已有可 SSH 登录的 Linux x86-64 时，先安装 Rust 构建目标 `rustup target add x86_64-unknown-linux-musl`，再执行 `./scripts/certify --linux 主机别名`。远端需要 Bash、tar、GNU coreutils 和 shasum。测试文件置于独立临时目录，结束时清理。
+完整验证在 Linux x86-64 上运行。首次需联网获取锁定的 [c-testsuite](https://github.com/c-testsuite/c-testsuite/tree/5c7275656d751de0e68b2d340a95b5681858ed07)、Lua 源码包、[Unicode 字符数据库](https://www.unicode.org/Public/18.0.0/ucd/)和 RustLinux，并准备上述内核工具及 expect。在 macOS 上使用 `./scripts/certify --local` 生成仅含宿主与 RustLinux 的部分报告。已有可 SSH 登录的 Linux x86-64 时，先安装 Rust 构建目标 `rustup target add x86_64-unknown-linux-musl`，再执行 `./scripts/certify --linux 主机别名`。远端需要 Bash、tar、GNU coreutils 和 shasum。测试文件置于独立临时目录，结束时清理。
 
 每次验证都会在 `target/certification/` 创建独立目录。查看 `status.tsv` 的最终 `result` 字段。只有全部步骤成功且源码哈希保持一致才会得到 `PASS`。该结果仅涵盖项目内的用例，不代表 ISO 全标准认证。
 
@@ -102,6 +102,7 @@ cargo test --offline --locked
 | --- | --- |
 | [语言和标准库](standards.md) | 正例核对各优化级别的退出码与输出，反例核对指定诊断。RustLinux 在系统内逐条编译。 |
 | [独立编译](../tests/independent.rs) | 在禁止查找外部工具的环境中执行编译、链接、目标格式、输出保护及运行结果检查。 |
+| [Unicode](../scripts/unicode-test) | 核对官方数据哈希，复现 XID 和规范化属性表，检查标准测试集每组的五个序列。 |
 | [上游语料](../scripts/c-testsuite) | 对所有单文件输入执行程序并逐字节比较输出，或核对指定的约束诊断。 |
 | [Lua](../scripts/lua-test) | 运行原始源码构建的解释器，在 Linux 上联合编译，在 RustLinux 上运行逐文件编译并链接的产物。 |
 

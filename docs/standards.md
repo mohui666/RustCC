@@ -193,5 +193,45 @@
 | variadic result object | 7.16 | run | PASS |
 | live static callback | 6.8.6.1 | run | PASS |
 | binary decimal round trip | 7.23.6 | run | PASS |
+| unsigned conditions | 6.10.2 | run | PASS |
+| conditional conversion | 6.10.2 | run | PASS |
+| condition short circuit | 6.10.2 | run | PASS |
+| condition zero division | 6.10.2 | reject `division by zero in #if` | PASS |
+| condition shift range | 6.10.2 | reject `invalid shift count` | PASS |
+| condition constant range | 6.10.2 | reject `signed overflow in #if` | PASS |
+| malformed defined | 6.10.2 | reject `expected identifier after defined` | PASS |
+| fraction separator | 6.4.4.2 | run | PASS |
+| encoded conditions | 6.10.2 | run | PASS |
+| wide numeric escapes | 6.4.4.5 | run | PASS |
+| utf8 multibyte constant | 6.4.4.5 | reject `expected one code unit` | PASS |
+| utf16 surrogate pair constant | 6.4.4.5 | reject `expected one code unit` | PASS |
+| wide escape overflow | 6.4.4.5 | reject `invalid numeric escape` | PASS |
+| identifier spelling | 6.4.2.1 | run | PASS |
+| XID continuation | 6.4.2.1 | run | PASS |
+| identifier outside BMP | 6.4.3 | run | PASS |
+| identifier normalization | 6.4.2.1 | reject `identifier is not in NFC` | PASS |
+| excluded Hangul sequence | 6.4.2.1 | reject `identifier is not in NFC` | PASS |
+| combining start | 6.4.2.1 | reject `invalid identifier character` | PASS |
+| invalid identifier escape | 6.4.3 | reject `invalid identifier character` | PASS |
+| invalid scalar | 6.4.3 | reject `invalid Unicode scalar` | PASS |
+| ordinary multibyte constant | 6.4.4.5 | run | PASS |
+| return without value | 6.8.7.5 | reject `missing return value` | PASS |
+| return from void | 6.8.7.5 | reject `value returned from void function` | PASS |
+| constant function name | 6.4.2.2 | reject `expected modifiable lvalue` | PASS |
+| attribute versions | 6.10.2 | run | PASS |
+| attribute probe syntax | 6.10.2 | reject `invalid attribute probe` | PASS |
+| literal encoding macros | 6.10.10.2 | run | PASS |
+| reserved macros | 6.10.10 | reject `reserved macro name` | PASS |
+| identical macro redefinition | 6.10.5 | run | PASS |
+| inconsistent macro definition | 6.10.5 | reject `incompatible redefinition` | PASS |
+| unbound parameter | 6.10.5.2 | reject `# requires macro parameter` | PASS |
+| misplaced argument pack | 6.10.5 | reject `__VA_ARGS__ outside` | PASS |
+| malformed optional pasting | 6.10.5.3 | reject `## at edge` | PASS |
+| optional pasting | 6.10.5.3 | run | PASS |
+| optional stringification | 6.10.5.2 | run | PASS |
+| pragma expansion | 6.10.11 | run | PASS |
+| pragma argument | 6.10.11 | reject `expected pragma string` | PASS |
+| conditional directive name | 6.10.2 | reject `expected one macro name` | PASS |
+| line operands | 6.10.6 | reject `bad #line` | PASS |
 
-191 / 191 matched expectations.
+231 / 231 matched expectations.

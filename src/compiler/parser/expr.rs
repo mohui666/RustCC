@@ -67,7 +67,7 @@ impl Compiler {
     }
     pub(super) fn string_data(&mut self) -> Result<(T, Vec<u8>)> {
         let mut ty = CHAR;
-        let mut bytes = Vec::new();
+        let start = self.i;
         while let Some(next) = self.string_type() {
             if next != CHAR {
                 if ty != CHAR && ty != next {
@@ -75,21 +75,17 @@ impl Compiler {
                 }
                 ty = next;
             }
-            bytes.extend(pp::decode(self.s(), self.at())?);
             self.i += 1;
         }
-        bytes.push(0);
-        if ty != CHAR && ty != UCHAR {
-            let text =
-                core::str::from_utf8(&bytes).map_err(|_| self.err("invalid UTF-8 string"))?;
-            bytes = if ty == USHORT {
-                text.encode_utf16().flat_map(u16::to_le_bytes).collect()
-            } else {
-                text.chars()
-                    .flat_map(|c| (c as u32).to_le_bytes())
-                    .collect()
-            };
+        let end = self.i;
+        let mut bytes = Vec::new();
+        let width = self.types.size(ty);
+        self.i = start;
+        while self.i < end {
+            pp::append_literal(self.s(), self.at(), width, &mut bytes)?;
+            self.i += 1;
         }
+        bytes.resize(bytes.len() + width, 0);
         Ok((ty, bytes))
     }
     pub(super) fn literal(&mut self) -> Result<Vec<u8>> {
@@ -935,7 +931,10 @@ impl Compiler {
                 n
             };
             self.emit(Global(addr));
-            return Ok(place(self.types.add(Type::Array(CHAR, len))));
+            return Ok(Expr {
+                readonly: true,
+                ..place(self.types.add(Type::Array(CHAR, len)))
+            });
         }
         let token = self.s();
         if self.string_type().is_some() {
@@ -948,30 +947,15 @@ impl Compiler {
         if let Some((prefix, _)) = token.split_once('\'')
             && matches!(prefix, "" | "L" | "u" | "U" | "u8")
         {
-            let bytes = pp::decode(token, self.at())?;
+            let n = pp::character(token, self.at())?;
             let ty = match prefix {
                 "u8" => UCHAR,
                 "u" => USHORT,
                 "U" => UINT,
                 _ => INT,
             };
-            let n = if matches!(prefix, "" | "u8") {
-                if bytes.len() != 1 {
-                    return Err(self.err("expected one byte"));
-                }
-                u32::from(bytes[0])
-            } else {
-                let mut chars = core::str::from_utf8(&bytes)
-                    .map_err(|_| self.err("invalid character"))?
-                    .chars();
-                let c = chars.next().ok_or_else(|| self.err("empty character"))? as u32;
-                if chars.next().is_some() || ty == USHORT && c > 65535 {
-                    return Err(self.err("expected one code unit"));
-                }
-                c
-            };
             self.i += 1;
-            self.emit(Kst(i64::from(n)));
+            self.emit(Kst(n));
             return Ok(val(ty));
         }
         if token.starts_with('.') || token.as_bytes().first().is_some_and(u8::is_ascii_digit) {

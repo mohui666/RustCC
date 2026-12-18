@@ -50,8 +50,8 @@ typedef unsigned long uint64_t,uint_least64_t,uint_fast64_t,uintmax_t,uintptr_t;
 #define SIG_ATOMIC_WIDTH 32
 #define SIG_ATOMIC_MIN INT_MIN
 #define SIG_ATOMIC_MAX INT_MAX
-#define WCHAR_MIN INT_MIN
-#define WCHAR_MAX INT_MAX
+#define WCHAR_MIN (-2147483647-1)
+#define WCHAR_MAX 2147483647
 #define WCHAR_WIDTH 32
 #define WINT_WIDTH 32
 #define WINT_MIN 0U

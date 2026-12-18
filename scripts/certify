@@ -53,6 +53,7 @@ step lint cargo clippy --offline --locked --all-targets -- -D warnings
 step guest-lint cargo clippy --offline --locked --profile guest --target x86_64-unknown-none --bin rcc -- -D warnings
 step compiler env RUST_TEST_THREADS=1 RUSTCC_MATRIX_REPORT="$report/standards.md" cargo test --locked --offline
 step matrix diff -u docs/standards.md "$report/standards.md"
+step unicode ./scripts/unicode-test
 step corpus ./scripts/c-testsuite
 step lua ./scripts/lua-test
 step guest ./scripts/guest-test --lua

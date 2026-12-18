@@ -75,7 +75,7 @@ fn reject_invalid_sources() {
         "#include <missing.h>\nint main(){return 0;}",
         "int main(){return 0;} /*",
         "int main(){return 1.5 & 3;}",
-        "int main(){return '中';}",
+        "int main(){return u8'中';}",
         "int main(){ return 0;",
     ] {
         assert!(analyze(src).is_err(), "accepted {src}");

@@ -1,7 +1,7 @@
 //! Balanced token groups shared by optional macro arguments and resource queries.
 use super::*;
 
-fn group<'a>(t: &'a [Word], i: &mut usize, at: usize) -> Result<&'a [Word]> {
+pub(super) fn group<'a>(t: &'a [Word], i: &mut usize, at: usize) -> Result<&'a [Word]> {
     if !t.get(*i).is_some_and(|w| w.s == "(") {
         return Err(error(at, "expected '('"));
     }
@@ -18,27 +18,6 @@ fn group<'a>(t: &'a [Word], i: &mut usize, at: usize) -> Result<&'a [Word]> {
         }
     }
     Err(error(at, "unterminated token group"))
-}
-pub(super) fn optional(t: &[Word], present: bool) -> Result<Vec<Word>> {
-    let mut out = Vec::new();
-    let mut i = 0;
-    while let Some(w) = t.get(i) {
-        i += 1;
-        if w.s != "__VA_OPT__" {
-            out.push(w.clone());
-            continue;
-        }
-        let part = group(t, &mut i, w.at)?;
-        if part.iter().any(|x| x.s == "__VA_OPT__") {
-            return Err(error(w.at, "nested __VA_OPT__"));
-        }
-        if present {
-            out.extend_from_slice(part);
-        } else if out.last().is_some_and(|x| x.s == "##") || t.get(i).is_some_and(|x| x.s == "##") {
-            out.push(Word::new("", w.at));
-        }
-    }
-    Ok(out)
 }
 impl Preprocessor {
     // Quoted names start relative to the including source. Both targets
@@ -88,16 +67,31 @@ impl Preprocessor {
         while let Some(w) = t.get(i) {
             i += 1;
             let n = match w.s.as_str() {
-                "__has_c_attribute" => match spelling(group(&t, &mut i, w.at)?).trim_matches('_') {
-                    "deprecated" | "fallthrough" | "maybe_unused" => 201904,
-                    "nodiscard" => 202003,
-                    "noreturn" => 202202,
-                    "unsequenced" | "reproducible" => 202207,
-                    _ => 0,
-                },
+                "__has_c_attribute" => {
+                    let attr = group(&t, &mut i, w.at)?;
+                    let available = match attr {
+                        [name] if token_name(&name.s) => {
+                            crate::standard::standard_attribute(&name.s)
+                        }
+                        [ns, a, b, name]
+                            if token_name(&ns.s)
+                                && a.s == ":"
+                                && b.s == ":"
+                                && token_name(&name.s) =>
+                        {
+                            false
+                        }
+                        _ => return Err(error(w.at, "invalid attribute probe")),
+                    };
+                    out.push(Word::new(
+                        if available { crate::VERSION } else { "0" },
+                        w.at,
+                    ));
+                    continue;
+                }
                 "__has_include" => {
                     let spec = spelling(group(&t, &mut i, w.at)?);
-                    let name = spec.trim_matches(['<', '>', '"']);
+                    let name = header_name(&spec, w.at)?;
                     let external = self
                         .external(name, spec.starts_with('"'), 0, w.at)?
                         .is_some();
@@ -147,12 +141,11 @@ impl Preprocessor {
             }
         }
         let limit = if let Some(v) = params.get("limit") {
-            let mut expr = IfExpr(v, 0);
-            let n = expr.eval(0, 0)?;
-            if n < 0 || expr.1 != v.len() {
+            let n = condition::evaluate(v)?;
+            if !n.unsigned && n.bits > i64::MAX as u64 {
                 return Err(error(at, "invalid embed limit"));
             }
-            n as usize
+            n.bits as usize
         } else {
             usize::MAX
         };

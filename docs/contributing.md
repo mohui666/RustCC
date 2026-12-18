@@ -6,7 +6,7 @@
 
 主线只有一个目标。ISO 正式发布新标准后，按最终文本更新 [标准标识](../src/standard.rs)、预定义宏、关键字、头文件、驱动帮助与预期行为。删除被废止的规则和选项，继续验证新标准保留的行为。开发中的提案和草案不作为可切换的编译模式。
 
-当前可对照 [WG14 N3096 工作草案](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n3096.pdf) 定位条款。最终出版文本优先。项目的验证报告只说明指定版本通过了哪些检查。
+可对照 [WG14 N3096 工作草案](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n3096.pdf) 和 [WG14 N3220 文本](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n3220.pdf) 定位条款。最终出版文本优先。项目的验证报告只说明指定版本通过了哪些检查。
 
 ## 添加规则或修复问题
 
@@ -20,6 +20,8 @@ RUSTCC_MATRIX_REPORT=docs/standards.md cargo test --locked --offline --test stan
 git diff -- docs/standards.md
 ./scripts/certify
 ```
+
+标识符扫描器使用仓库内的 [Unicode 属性数据](../src/compiler/pp/unicode/Properties.txt)，构建过程无需联网。升级 Unicode 时，用 [提取脚本](../scripts/unicode-data) 读取同版本 UCD 目录，将输出保存为该数据文件。同步更新[授权说明](../src/compiler/pp/unicode/LICENSE)和[测试脚本](../scripts/unicode-test)中的版本及哈希，复核 NFC 识别结果。
 
 ## 验证记录
 

@@ -25,10 +25,44 @@ impl Word {
         }
     }
 }
+mod unicode;
+fn token_name(s: &str) -> bool {
+    ident(s) && !s.contains(['"', '\''])
+}
+fn header_name(s: &str, at: usize) -> Result<&str> {
+    let inner = s
+        .strip_prefix('"')
+        .and_then(|v| v.strip_suffix('"'))
+        .filter(|name| !name.contains('"'))
+        .or_else(|| {
+            s.strip_prefix('<')
+                .and_then(|v| v.strip_suffix('>'))
+                .filter(|name| !name.contains('>'))
+        });
+    inner
+        .filter(|name| !name.is_empty())
+        .ok_or_else(|| error(at, "invalid header name"))
+}
+fn fixed_macro(s: &str) -> bool {
+    matches!(
+        s,
+        "__STDC_VERSION__"
+            | "__STDC_HOSTED__"
+            | "__STDC__"
+            | "__FILE__"
+            | "__LINE__"
+            | "__DATE__"
+            | "__TIME__"
+            | "__STDC_UTF_16__"
+            | "__STDC_UTF_32__"
+            | "__has_include"
+            | "__has_embed"
+            | "__has_c_attribute"
+    )
+}
+
 pub fn ident(s: &str) -> bool {
-    s.chars()
-        .next()
-        .is_some_and(|x| x.is_alphabetic() || x == '_')
+    s.chars().next().is_some_and(unicode::start)
 }
 fn translate(src: &str) -> Result<String> {
     let mut bytes = Vec::with_capacity(src.len());
@@ -116,13 +150,16 @@ pub fn tokens(line: &str, offset: usize) -> Result<Vec<Word>> {
                     i += 1;
                 }
             }
-        } else if ident(rest) {
-            for c in rest
-                .chars()
-                .take_while(|c| c.is_alphanumeric() || *c == '_')
-            {
-                i += c.len_utf8();
-            }
+        } else if ident(rest) || rest.starts_with("\\u") || rest.starts_with("\\U") {
+            let (s, len) = unicode::identifier(rest, offset + start)?;
+            out.push(Word {
+                s,
+                at: offset + start,
+                space,
+            });
+            space = false;
+            i += len;
+            continue;
         } else if b[i].is_ascii_digit()
             || b[i] == b'.' && b.get(i + 1).is_some_and(u8::is_ascii_digit)
         {
@@ -147,7 +184,7 @@ pub fn tokens(line: &str, offset: usize) -> Result<Vec<Word>> {
         } else if b[i].is_ascii() {
             i += 1;
         } else {
-            return Err(error(offset + start, "unexpected character"));
+            return Err(error(offset + start, "invalid identifier character"));
         }
         out.push(Word {
             s: match &line[start..i] {
@@ -168,66 +205,8 @@ pub fn tokens(line: &str, offset: usize) -> Result<Vec<Word>> {
     }
     Ok(out)
 }
-pub fn decode(s: &str, at: usize) -> Result<Vec<u8>> {
-    let s = s
-        .strip_prefix("u8")
-        .or_else(|| s.strip_prefix(['L', 'u', 'U']))
-        .unwrap_or(s);
-    if s.len() < 2 {
-        return Err(error(at, "invalid literal"));
-    }
-    let mut out = Vec::new();
-    let mut it = s[1..s.len() - 1].bytes().peekable();
-    while let Some(b) = it.next() {
-        if b != b'\\' {
-            out.push(b);
-            continue;
-        }
-        let x = it.next().ok_or_else(|| error(at, "missing escape"))?;
-        if matches!(x, b'u' | b'U') {
-            let mut n = 0u32;
-            for _ in 0..if x == b'u' { 4 } else { 8 } {
-                n = (n << 4)
-                    | it.next()
-                        .and_then(|b| char::from(b).to_digit(16))
-                        .ok_or_else(|| error(at, "invalid universal character name"))?;
-            }
-            let ch = char::from_u32(n).ok_or_else(|| error(at, "invalid Unicode scalar"))?;
-            out.extend_from_slice(ch.encode_utf8(&mut [0; 4]).as_bytes());
-            continue;
-        }
-        out.push(match x {
-            b'n' => 10,
-            b't' => 9,
-            b'r' => 13,
-            b'a' => 7,
-            b'b' => 8,
-            b'f' => 12,
-            b'v' => 11,
-            b'\\' | b'?' | b'\'' | b'"' => x,
-            b'x' | b'0'..=b'7' => {
-                let hex = x == b'x';
-                let base = if hex { 16 } else { 8 };
-                let mut n = if hex { 0 } else { u32::from(x - b'0') };
-                let mut count = 0;
-                while let Some(d) = it.peek().and_then(|c| char::from(*c).to_digit(base)) {
-                    n = n.saturating_mul(base).saturating_add(d);
-                    it.next();
-                    count += 1;
-                    if !hex && count == 2 {
-                        break;
-                    }
-                }
-                if n > 255 || hex && count == 0 {
-                    return Err(error(at, "invalid numeric escape"));
-                }
-                n as u8
-            }
-            _ => return Err(error(at, "unknown escape")),
-        });
-    }
-    Ok(out)
-}
+mod escape;
+pub(crate) use escape::{append_literal, character};
 
 #[derive(Clone)]
 struct Definition {
@@ -283,6 +262,7 @@ fn split_args(t: &[Word], i: &mut usize, at: usize) -> Result<Vec<Vec<Word>>> {
     }
     Err(error(at, "unterminated macro invocation"))
 }
+mod macros;
 mod resource;
 impl Preprocessor {
     pub fn new() -> Result<Self> {
@@ -345,7 +325,7 @@ impl Preprocessor {
                 "__FILE__" => Some(quote(&self.path)),
                 "__STDC_VERSION__" => Some(crate::VERSION.into()),
                 "__STDC_HOSTED__" => Some("1".into()),
-                "__STDC__" | "__LP64__" => Some("1".into()),
+                "__STDC__" | "__LP64__" | "__STDC_UTF_16__" | "__STDC_UTF_32__" => Some("1".into()),
                 "__DATE__" => Some(self.stamp(true)),
                 "__TIME__" => Some(self.stamp(false)),
                 _ => None,
@@ -358,8 +338,7 @@ impl Preprocessor {
                 out.push(tok.to_owned());
                 continue;
             };
-            let mut replacements = Vec::new();
-            if let Some(params) = &def.args {
+            let raw = if let Some(params) = &def.args {
                 if !t.get(i).is_some_and(|w| w.s == "(") {
                     out.push(tok.to_owned());
                     continue;
@@ -382,65 +361,19 @@ impl Preprocessor {
                 if args.len() != params.len() {
                     return Err(error(at, "macro argument count mismatch"));
                 }
-                let selected;
-                let body = if def.variadic && def.body.iter().any(|w| w.s == "__VA_OPT__") {
-                    selected = resource::optional(
-                        &def.body,
-                        !self.expand(args.last().unwrap(), blocked)?.is_empty(),
-                    )?;
-                    &selected
-                } else {
-                    &def.body
-                };
-                let param = |w: &Word| params.iter().position(|n| *n == w.s);
-                let mut k = 0;
-                while let Some(w) = body.get(k) {
-                    k += 1;
-                    if w.s == "#" {
-                        let j = body
-                            .get(k)
-                            .and_then(param)
-                            .ok_or_else(|| error(at, "# requires macro parameter"))?;
-                        replacements.push(Word::new(quote(&spelling(&args[j])), at));
-                        k += 1;
-                    } else if let Some(j) = param(w) {
-                        if k > 1 && body[k - 2].s == "##"
-                            || body.get(k).is_some_and(|x| x.s == "##")
-                        {
-                            if args[j].is_empty() {
-                                replacements.push(Word::new("", at));
-                            } else {
-                                replacements.extend_from_slice(&args[j]);
-                            }
-                        } else {
-                            replacements.extend(self.expand(&args[j], blocked)?);
-                        }
-                    } else {
-                        replacements.push(w.to_owned());
-                    }
-                }
+                args
             } else {
-                replacements.extend_from_slice(&def.body);
-            }
-            let mut pasted: Vec<Word> = Vec::new();
-            let mut join = false;
-            for mut w in replacements {
-                w.at = at;
-                if w.s == "##" {
-                    join = true;
-                    continue;
+                Vec::new()
+            };
+            let pasted = if def.args.is_none() && !def.body.iter().any(|w| w.s == "##") {
+                let mut words = def.body.clone();
+                for w in &mut words {
+                    w.at = at;
                 }
-                if join && let Some(last) = pasted.last_mut() {
-                    last.s.push_str(&w.s);
-                    if !last.s.is_empty() && tokens(&last.s, at)?.len() != 1 {
-                        return Err(error(at, "invalid pasted token"));
-                    }
-                } else {
-                    pasted.push(w);
-                }
-                join = false;
-            }
-            pasted.retain(|w| !w.s.is_empty());
+                words
+            } else {
+                self.replace(def, raw, blocked, at)?
+            };
             blocked.push(name.to_owned());
             let mut expanded = self.expand(&pasted, blocked)?;
             blocked.pop();
@@ -460,6 +393,9 @@ impl Preprocessor {
                 call.extend_from_slice(&t[start..i]);
                 expanded.extend(self.expand(&call, blocked)?);
             }
+            if let Some(first) = expanded.first_mut() {
+                first.space = tok.space;
+            }
             out.extend(expanded);
             if out.len() > 500_000 {
                 return Err(error(at, "macro expansion limit exceeded"));
@@ -469,7 +405,9 @@ impl Preprocessor {
     }
     fn numbers(&mut self, words: &mut [Word]) -> Result<()> {
         for w in words {
-            if !w.s.as_bytes().first().is_some_and(u8::is_ascii_digit) {
+            if !(w.s.as_bytes().first().is_some_and(u8::is_ascii_digit)
+                || w.s.starts_with('.') && w.s.as_bytes().get(1).is_some_and(u8::is_ascii_digit))
+            {
                 continue;
             }
             if w.s.contains('\'') {
@@ -504,6 +442,9 @@ impl Preprocessor {
             let paren = t.get(i).is_some_and(|x| x.s == "(");
             i += usize::from(paren);
             let n = t.get(i).ok_or_else(|| error(w.at, "missing name"))?;
+            if !token_name(&n.s) {
+                return Err(error(n.at, "expected identifier after defined"));
+            }
             ts.push(Word::new(if self.defined(&n.s) { "1" } else { "0" }, w.at));
             i += 1;
             if paren {
@@ -518,34 +459,32 @@ impl Preprocessor {
             expanded = self.probes(expanded)?;
         }
         self.numbers(&mut expanded)?;
-        {
-            for w in &mut expanded {
-                if w.s == "true" {
-                    w.s = "1".into();
-                }
-            }
-        }
-        let mut expr = IfExpr(&expanded, 0);
-        let v = expr.eval(0, 0)?;
-        if expr.1 != expanded.len() {
-            return Err(error(expanded[expr.1].at, "invalid #if expression"));
-        }
-        Ok(v != 0)
+        Ok(condition::evaluate(&expanded)?.bits != 0)
     }
     fn defined(&self, n: &str) -> bool {
-        self.defs.contains_key(n)
-            || matches!(n, "__has_include" | "__has_embed" | "__has_c_attribute")
-            || (matches!(n, "__STDC_VERSION__" | "__STDC_HOSTED__"))
-            || matches!(
-                n,
-                "__LP64__" | "__STDC__" | "__FILE__" | "__LINE__" | "__DATE__" | "__TIME__"
-            )
+        self.defs.contains_key(n) || n == "__LP64__" || fixed_macro(n)
     }
     fn flush(&mut self, pending: &mut Vec<Word>, out: &mut Vec<Word>) -> Result<()> {
         if !pending.is_empty() {
             let mut words = self.expand(pending, &mut Vec::new())?;
             self.numbers(&mut words)?;
-            out.extend(words);
+            if words.iter().any(|w| w.s == "_Pragma") {
+                let mut i = 0;
+                while let Some(w) = words.get(i) {
+                    i += 1;
+                    if w.s != "_Pragma" {
+                        out.push(w.clone());
+                        continue;
+                    }
+                    let [literal] = resource::group(&words, &mut i, w.at)? else {
+                        return Err(error(w.at, "expected pragma string"));
+                    };
+                    let text = destringize(&literal.s, literal.at)?;
+                    self.pragma(&tokens(&text, w.at)?)?;
+                }
+            } else {
+                out.extend(words);
+            }
             pending.clear();
         }
         self.lines.clear();
@@ -591,6 +530,31 @@ impl Preprocessor {
                 };
                 let arg = t.first().map_or("", |w| w.s.as_str());
                 let cmd = first.s.as_str();
+                let checking = active
+                    || levels.last().is_some_and(|&(parent, taken, _)| {
+                        parent
+                            && (matches!(cmd, "else" | "endif")
+                                || !taken && matches!(cmd, "elifdef" | "elifndef"))
+                    });
+                if checking {
+                    match cmd {
+                        "ifdef" | "ifndef" | "elifdef" | "elifndef" | "undef"
+                            if t.len() != 1 || !token_name(arg) =>
+                        {
+                            return Err(error(pos, "expected one macro name"));
+                        }
+                        "else" | "endif" if !t.is_empty() => {
+                            return Err(error(pos, "unexpected directive operands"));
+                        }
+                        "define" | "undef"
+                            if fixed_macro(arg)
+                                || matches!(arg, "defined" | "__VA_ARGS__" | "__VA_OPT__") =>
+                        {
+                            return Err(error(pos, "reserved macro name"));
+                        }
+                        _ => {}
+                    }
+                }
                 match cmd {
                     "if" | "ifdef" | "ifndef" => {
                         let pass = active
@@ -628,7 +592,7 @@ impl Preprocessor {
                     }
                     _ if !active => {}
                     "define" => {
-                        if !ident(arg) {
+                        if !token_name(arg) {
                             return Err(error(pos, "invalid macro name"));
                         }
                         let mut i = 1;
@@ -650,7 +614,10 @@ impl Preprocessor {
                                     i += 1;
                                     break;
                                 }
-                                let Some(w) = t.get(i).filter(|w| ident(&w.s)) else {
+                                let Some(w) = t.get(i).filter(|w| {
+                                    token_name(&w.s)
+                                        && !matches!(w.s.as_str(), "__VA_ARGS__" | "__VA_OPT__")
+                                }) else {
                                     return Err(error(pos, "invalid macro parameter"));
                                 };
                                 if params.contains(&w.s) {
@@ -675,20 +642,15 @@ impl Preprocessor {
                         } else {
                             None
                         };
-                        if t[i..].iter().any(|w| w.s == "__VA_OPT__") {
-                            if !variadic {
-                                return Err(error(pos, "__VA_OPT__ outside variadic macro"));
-                            }
-                            resource::optional(&t[i..], false)?;
-                        }
-                        self.defs.insert(
-                            arg.into(),
+                        self.define(
+                            arg,
+                            pos,
                             Definition {
                                 args,
                                 variadic,
                                 body: t[i..].to_vec(),
                             },
-                        );
+                        )?;
                     }
                     "undef" => {
                         self.defs.remove(arg);
@@ -697,31 +659,21 @@ impl Preprocessor {
                         self.warnings.push(error(pos, spelling(t)));
                     }
                     "error" => return Err(error(pos, spelling(t))),
-                    "pragma" if matches!(arg, "push_macro" | "pop_macro") => {
-                        if let Some(w) = t.get(2) {
-                            let name = w.s.trim_matches('"');
-                            let stack = self.saved.entry(name.into()).or_default();
-                            if arg == "push_macro" {
-                                stack.push(self.defs.get(name).cloned());
-                            } else if let Some(d) = stack.pop() {
-                                if let Some(v) = d {
-                                    self.defs.insert(name.into(), v);
-                                } else {
-                                    self.defs.remove(name);
-                                }
-                            }
-                        }
-                    }
-                    "pragma" => {}
+                    "pragma" => self.pragma(t)?,
                     "line" => {
                         let t = self.expand(t, &mut Vec::new())?;
                         let arg = t.first().map_or("", |w| &w.s);
+                        if t.len() > 2 || !arg.bytes().all(|b| b.is_ascii_digit()) {
+                            return Err(error(pos, "bad #line"));
+                        }
                         self.line = arg
                             .parse::<usize>()
-                            .map_err(|_| error(pos, "bad #line"))?
-                            .saturating_sub(1);
+                            .ok()
+                            .filter(|n| (1..=2147483647).contains(n))
+                            .ok_or_else(|| error(pos, "bad #line"))?
+                            - 1;
                         if let Some(file) = t.get(1) {
-                            self.path = file.s.trim_matches('"').into();
+                            self.path = destringize(&file.s, pos)?;
                         }
                     }
                     "embed" => {
@@ -730,13 +682,7 @@ impl Preprocessor {
                     }
                     "include" => {
                         let spec = spelling(&self.expand(t, &mut Vec::new())?);
-                        let name = spec.trim_matches(['<', '>', '"']);
-                        if !(spec.starts_with('"') && spec.ends_with('"')
-                            || spec.starts_with('<') && spec.ends_with('>'))
-                            || name.is_empty()
-                        {
-                            return Err(error(pos, "invalid header name"));
-                        }
+                        let name = header_name(&spec, pos)?;
                         if let Some((file, bytes)) =
                             self.external(name, spec.starts_with('"'), usize::MAX, pos)?
                         {
@@ -771,77 +717,61 @@ impl Preprocessor {
         Ok(out)
     }
 }
-struct IfExpr<'a>(&'a [Word], usize);
-impl IfExpr<'_> {
-    fn eval(&mut self, min: u8, depth: usize) -> Result<i64> {
-        if depth > 100 {
-            return Err(error(0, "#if nesting too deep"));
+fn destringize(token: &str, at: usize) -> Result<String> {
+    let s = token
+        .strip_prefix("u8")
+        .or_else(|| token.strip_prefix(['u', 'U', 'L']))
+        .unwrap_or(token);
+    let body = s
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .ok_or_else(|| error(at, "expected pragma string"))?;
+    let mut chars = body.chars().peekable();
+    let mut out = String::new();
+    while let Some(c) = chars.next() {
+        if c == '\\' && matches!(chars.peek(), Some('"' | '\\')) {
+            out.push(chars.next().unwrap());
+        } else {
+            out.push(c);
         }
-        let w = self
-            .0
-            .get(self.1)
-            .ok_or_else(|| error(0, "incomplete #if"))?;
-        self.1 += 1;
-        let mut a = match w.s.as_str() {
-            "(" => {
-                let x = self.eval(0, depth + 1)?;
-                self.require_token(")")?;
-                x
-            }
-            "-" => self.eval(13, depth + 1)?.wrapping_neg(),
-            "+" => self.eval(13, depth + 1)?,
-            "!" => i64::from(self.eval(13, depth + 1)? == 0),
-            "~" => !self.eval(13, depth + 1)?,
-            s if ident(s) => 0,
-            s if s.starts_with('\'') => i64::from(decode(s, w.at)?.first().copied().unwrap_or(0)),
-            s => number(s).ok_or_else(|| error(w.at, "invalid integer"))? as i64,
-        };
-        while let Some(op) = self.0.get(self.1) {
-            let p = precedence(&op.s);
-            if p == 0 || p < min {
-                break;
-            }
-            self.1 += 1;
-            if op.s == "?" {
-                let yes = self.eval(0, depth + 1)?;
-                self.require_token(":")?;
-                let no = self.eval(p, depth + 1)?;
-                a = if a != 0 { yes } else { no };
-                continue;
-            }
-            let b = self.eval(p + 1, depth + 1)?;
-            a = match op.s.as_str() {
-                "+" => a.wrapping_add(b),
-                "-" => a.wrapping_sub(b),
-                "*" => a.wrapping_mul(b),
-                "/" => a.checked_div(b).unwrap_or(0),
-                "%" => a.checked_rem(b).unwrap_or(0),
-                "<<" => a.wrapping_shl(b as u32),
-                ">>" => a.wrapping_shr(b as u32),
-                "&" => a & b,
-                "|" => a | b,
-                "^" => a ^ b,
-                "&&" => i64::from(a != 0 && b != 0),
-                "||" => i64::from(a != 0 || b != 0),
-                "==" => i64::from(a == b),
-                "!=" => i64::from(a != b),
-                "<" => i64::from(a < b),
-                ">" => i64::from(a > b),
-                "<=" => i64::from(a <= b),
-                ">=" => i64::from(a >= b),
-                _ => return Err(error(op.at, "bad operator")),
-            };
-        }
-        Ok(a)
     }
-    fn require_token(&mut self, s: &str) -> Result<()> {
-        if !self.0.get(self.1).is_some_and(|w| w.s == s) {
-            return Err(error(0, "incomplete #if"));
+    Ok(out)
+}
+impl Preprocessor {
+    fn pragma(&mut self, t: &[Word]) -> Result<()> {
+        let Some(first) = t.first() else {
+            return Ok(());
+        };
+        match first.s.as_str() {
+            "push_macro" | "pop_macro" if t.len() == 4 && t[1].s == "(" && t[3].s == ")" => {
+                let name = destringize(&t[2].s, first.at)?;
+                let stack = self.saved.entry(name.clone()).or_default();
+                if first.s == "push_macro" {
+                    stack.push(self.defs.get(&name).cloned());
+                } else if let Some(def) = stack.pop() {
+                    if let Some(v) = def {
+                        self.defs.insert(name, v);
+                    } else {
+                        self.defs.remove(&name);
+                    }
+                }
+            }
+            "STDC"
+                if t.get(1).is_some_and(|p| {
+                    matches!(
+                        p.s.as_str(),
+                        "FENV_ACCESS" | "FP_CONTRACT" | "CX_LIMITED_RANGE"
+                    )
+                }) && (t.len() != 3 || !matches!(t[2].s.as_str(), "ON" | "OFF" | "DEFAULT")) =>
+            {
+                return Err(error(first.at, "invalid STDC pragma switch"));
+            }
+            _ => {}
         }
-        self.1 += 1;
         Ok(())
     }
 }
+mod condition;
 pub fn number(s: &str) -> Option<u64> {
     let digits = s.trim_end_matches(['l', 'L', 'u', 'U']);
     let suffix = &s[digits.len()..];

@@ -190,3 +190,43 @@ fixed and indirect calls	6.5.2.2	run	struct P{int i;double f;};struct P call(sho
 variadic result object	7.16	run	#include <stdarg.h>\nstruct P{long a,b;};struct P f(int n,...){va_list p;va_start(p);long x=va_arg(p,long);double y=va_arg(p,double);va_end(p);return (struct P){x+n,(long)y};}int main(){struct P o=f(4,38L,7.5);return o.a!=42||o.b!=7;}
 live static callback	6.8.6.1	run	static int f(int i){return i-4;}int (*callback)(int)=f;int main(){int n=4;goto start;again:return callback(n);start:goto again;}
 binary decimal round trip	7.23.6	run	#include <stdio.h>\n#include <stdlib.h>\n#include <math.h>\nint main(){union D{double d;unsigned long u;}x,y;union F{float f;unsigned u;}a,b;unsigned long s=0x511ca32821ad6923UL;char t[64],*e;for(int i=0;i<64;i++){s^=s<<13;s^=s>>7;s^=s<<17;x.u=s;if(!isfinite(x.d))continue;snprintf(t,64,"%.17g",x.d);y.d=strtod(t,&e);if(y.u!=x.u||*e)return 1;snprintf(t,64,"%a",x.d);y.d=strtod(t,&e);if(y.u!=x.u||*e)return 2;a.u=(unsigned)s;if(!isfinite(a.f))continue;snprintf(t,64,"%.9g",a.f);b.f=strtof(t,&e);if(a.u!=b.u||*e)return 3;}return 0;}
+unsigned conditions	6.10.2	run	#if -1 < 1u || 0x80000000 < 0 || 0xffffffffffffffffU / 3 != 6148914691236517205 || (1u << 63) >> 63 != 1\n#error wrong arithmetic\n#endif\nint main(){return 0;}
+conditional conversion	6.10.2	run	#if (1 ? -2 : 1U) < 0 || (0 ? 1U : -1) != 0xffffffffffffffff || (0U - 1) % 16 != 15\n#error signed\n#endif\nint main(){return 0;}
+condition short circuit	6.10.2	run	#if (false && 1/0) || !(true || 1%0) || (1 ? 42wb : (0,1<<99)) != 42 || (1uwb-2)<0\n#error evaluation\n#endif\nint main(){return 0;}
+condition zero division	6.10.2	reject	#if 1/0\n#endif\nint main(){return 0;}	division by zero in #if
+condition shift range	6.10.2	reject	#if 2>>-1\n#endif\nint main(){return 0;}	invalid shift count
+condition constant range	6.10.2	reject	#if 9223372036854775807+1\n#endif\nint main(){return 0;}	signed overflow in #if
+malformed defined	6.10.2	reject	#if defined(17)\n#endif\nint main(){return 0;}	expected identifier after defined
+fraction separator	6.4.4.2	run	int main(){return .1'2'5!=0.125||0x1.0'8p+0!=1.03125;}
+encoded conditions	6.10.2	run	#if u'\u4E2D' != 20013 || U'\U0001F642' != 0x1f642 || u8'\xff' != 255 || '\377'!=-1\n#error character\n#endif\nint main(){return 'ab'!=0x6162;}
+wide numeric escapes	6.4.4.5	run	int main(){return u"\xd800\xFFFF"[1]!=65535||U"\xffffffff"[0]!=0xffffffffU||L'\x1FFFF'!=131071||u"\U0001f600"[1]!=0xde00||'\xff'!=-1;}
+utf8 multibyte constant	6.4.4.5	reject	int main(){return u8'\u00E9';}	expected one code unit
+utf16 surrogate pair constant	6.4.4.5	reject	int main(){return u'\U00010000';}	expected one code unit
+wide escape overflow	6.4.4.5	reject	int main(){return U'\x100000000';}	invalid numeric escape
+identifier spelling	6.4.2.1	run	#define \u03b1 9\nint main(){int 变量=4;int café=29;return α+\u53D8量+caf\u00e9-42;}
+XID continuation	6.4.2.1	run	int main(){int \u2118=6;int x\u0301=7;return ℘*x́-42;}
+identifier outside BMP	6.4.3	run	int \U00010400(int i){return i;}int main(){return 𐐀(42)-42;}
+identifier normalization	6.4.2.1	reject	int main(){int e\u0301=0;return 0;}	identifier is not in NFC
+excluded Hangul sequence	6.4.2.1	reject	int main(){int \u1100\u1161=1;return 0;}	identifier is not in NFC
+combining start	6.4.2.1	reject	int \u0301x;int main(){return 0;}	invalid identifier character
+invalid identifier escape	6.4.3	reject	int \u0041;int main(){return 0;}	invalid identifier character
+invalid scalar	6.4.3	reject	int main(){return U'\U00110000';}	invalid Unicode scalar
+ordinary multibyte constant	6.4.4.5	run	int main(){return '中'!=0xe4b8ad||'ab'!=0x6162;}
+return without value	6.8.7.5	reject	int main(){return;}	missing return value
+return from void	6.8.7.5	reject	void f(){return 1;}int main(){f();return 0;}	value returned from void function
+constant function name	6.4.2.2	reject	int main(){__func__[0]='M';return 0;}	expected modifiable lvalue
+attribute versions	6.10.2	run	#if __has_c_attribute(deprecated)!=202311L || __has_c_attribute(__nodiscard__)!=202311L || __has_c_attribute(vendor::x) || __has_c_attribute(_maybe_unused)\n#error attribute versions\n#endif\nint main(){return 0;}
+attribute probe syntax	6.10.2	reject	#if __has_c_attribute(nodiscard(1))\n#endif\nint main(){return 0;}	invalid attribute probe
+literal encoding macros	6.10.10.2	run	#if __STDC_UTF_16__!=1 || __STDC_UTF_32__!=1\n#error encoding\n#endif\nint main(){return 0;}
+reserved macros	6.10.10	reject	#undef __STDC_VERSION__\nint main(){return 0;}	reserved macro name
+identical macro redefinition	6.10.5	run	#define ADD(a,b) a + b\n#define ADD(a,b) a   +   b\nint main(){return ADD(3,4)-7;}
+inconsistent macro definition	6.10.5	reject	#define X 1\n#define X 2\nint main(){return 0;}	incompatible redefinition
+unbound parameter	6.10.5.2	reject	#define BAD(x) #y\nint main(){return 0;}	# requires macro parameter
+misplaced argument pack	6.10.5	reject	#define F(x) __VA_ARGS__\nint main(){return 0;}	__VA_ARGS__ outside
+malformed optional pasting	6.10.5.3	reject	#define F(x,...) x __VA_OPT__(##) __VA_ARGS__\nint main(){return 0;}	## at edge
+optional pasting	6.10.5.3	run	#define F(x,...) __VA_OPT__(a x ## x) ## b\n#define a 6*\nint main(){int b=7;return F(,3)-42;}
+optional stringification	6.10.5.2	run	#include <string.h>\n#define F(x,...) #__VA_OPT__(x##x x##x)\nint main(){return strcmp(F(,0),"")||strcmp(F(a),"")||strcmp(F(a,3),"aa aa");}
+pragma expansion	6.10.11	run	#define PRAGMA(x) _Pragma(#x)\nPRAGMA(STDC FP_CONTRACT OFF)\nint main(){_Pragma(L"STDC FENV_ACCESS ON")return 0;}
+pragma argument	6.10.11	reject	_Pragma(4) int main(){return 0;}	expected pragma string
+conditional directive name	6.10.2	reject	#ifdef 5\n#endif\nint main(){return 0;}	expected one macro name
+line operands	6.10.6	reject	#line 12 "sample.c" garbage\nint main(){return 0;}	bad #line

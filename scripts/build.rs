@@ -26,6 +26,7 @@ fn main() {
         }
     }
     let dest = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+    unicode_tables(&dest);
     std::fs::write(dest.join("powers.bin"), decimal_powers()).unwrap();
     let mut cases = String::new();
     for line in include_str!("../tests/standards.tsv")
@@ -305,4 +306,54 @@ fn decimal_powers() -> Vec<u8> {
         assert!(restored <= original && original - restored <= 4);
     }
     compact.into_iter().flat_map(u64::to_le_bytes).collect()
+}
+
+// One sorted entry per property change. For normalization use two indices
+// into the same canonical, non-excluded set of composition pairs.
+fn unicode_tables(dest: &std::path::Path) {
+    let mut props = vec![0u32; 0x110000];
+    let mut pairs = Vec::new();
+    let hex = |s: &str| u32::from_str_radix(s, 16).unwrap();
+    let input = include_str!("../src/compiler/pp/unicode/Properties.txt");
+    for row in input.lines().filter(|s| !s.starts_with('#')) {
+        let mut fields = row.split_ascii_whitespace();
+        let range = fields.next().unwrap();
+        let (a, b) = range.split_once("..").unwrap_or((range, range));
+        let value = match fields.next().unwrap() {
+            "XID_Start" => 1,
+            "XID_Continue" => 2,
+            "NFC_N" => 4,
+            "NFC_M" => 8,
+            "CCC" => u32::from(fields.next().unwrap().parse::<u8>().unwrap()) << 4,
+            "Pair" => {
+                pairs.push((
+                    hex(a),
+                    hex(fields.next().unwrap()),
+                    hex(fields.next().unwrap()),
+                ));
+                continue;
+            }
+            _ => panic!("unknown Unicode field"),
+        };
+        for p in &mut props[hex(a) as usize..=hex(b) as usize] {
+            *p |= value;
+        }
+    }
+    pairs.retain(|&(cp, _, _)| props[cp as usize] & 4 == 0);
+    let mut compose: Vec<u16> = (0..u16::try_from(pairs.len()).unwrap()).collect();
+    compose.sort_unstable_by_key(|&i| {
+        let (_, a, b) = pairs[usize::from(i)];
+        (a, b)
+    });
+    let mut ranges = Vec::new();
+    for (cp, &bits) in props.iter().enumerate() {
+        if cp == 0 || props[cp - 1] != bits {
+            assert!(cp < 1 << 20);
+            ranges.push((cp as u32) << 12 | bits);
+        }
+    }
+    let source = format!(
+        "static PROPS:&[u32]=&{ranges:?};\nstatic PAIRS:&[(u32,u32,u32)]=&{pairs:?};\nstatic COMPOSE:&[u16]=&{compose:?};\n"
+    );
+    std::fs::write(dest.join("unicode.rs"), source).unwrap();
 }
