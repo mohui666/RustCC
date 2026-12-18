@@ -116,6 +116,7 @@ pub fn select(units: &[Vec<Word>]) -> Result<(Vec<Word>, Vec<Cow<'static, str>>)
     };
     let (mut complex, mut product, mut quotient) = (false, false, false);
     let mut threads = false;
+    let mut wide = false;
     let mut console = true;
     let mut plain = true;
     let mut identical = true;
@@ -129,6 +130,19 @@ pub fn select(units: &[Vec<Word>]) -> Result<(Vec<Word>, Vec<Cow<'static, str>>)
                     complex = true
                 }
                 "__out" | "__in" | "__err" | "__read" | "__write" | "__close" => console = false,
+                "_BitInt" => {
+                    wide |= !matches!(unit.get(i+1..i+4),Some([left,n,right]) if left.s=="(" && right.s==")" && super::pp::number(&n.s).is_some_and(|v|v<=64));
+                }
+                lit if lit.as_bytes().first().is_some_and(u8::is_ascii_digit)
+                    && ["wb", "WB"]
+                        .iter()
+                        .any(|s| lit.trim_end_matches(['u', 'U']).ends_with(s)) =>
+                {
+                    let end = lit.trim_end_matches(['u', 'U']);
+                    let digits = end[..end.len() - 2].trim_end_matches(['u', 'U']);
+                    wide |= super::pp::number(digits)
+                        .is_none_or(|v| v > i64::MAX as u64 && lit.len() == digits.len() + 2);
+                }
                 "*" | "*=" => product = true,
                 "/" | "/=" => quotient = true,
                 _ => {}
@@ -163,6 +177,20 @@ pub fn select(units: &[Vec<Word>]) -> Result<(Vec<Word>, Vec<Cow<'static, str>>)
                     name => request(name),
                 }
             }
+        }
+    }
+    if wide {
+        for name in [
+            "__rcc_wide_cast",
+            "__rcc_wide_cmp",
+            "__rcc_wide_truth",
+            "__rcc_wide_eval",
+            "__rcc_wide_float",
+            "__rcc_wide_field",
+            "__rcc_wide_store",
+            "__rcc_wide_bits_op",
+        ] {
+            request(name);
         }
     }
     if complex {

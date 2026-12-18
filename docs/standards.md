@@ -457,5 +457,31 @@
 | quick exit callback growth and separation | 7.24.4.3, 7.24.4.7 | run | PASS |
 | concurrent formatted writes hold the stream lock | 7.23.2, 7.23.6.1 | run | PASS |
 | input request flushes pending prompts | 7.23.3 | run | PASS |
+| bit precision limits | 6.7.3, 7.10 | run | PASS |
+| excess bit precision | 6.7.3 | reject `invalid _BitInt width` | PASS |
+| wide literal types | 6.4.4.2 | run | PASS |
+| bit precise conversion rank | 6.3.1.8 | run | PASS |
+| wide unsigned carry | 6.5.7 | run | PASS |
+| wide signed arithmetic | 6.5.6, 6.5.8 | run | PASS |
+| wide division quotient correction | 6.5.6 | run | PASS |
+| wide constant rounding constraint | 6.7.2 | reject `not exactly representable` | PASS |
+| wide constexpr members | 6.6, 6.7.2 | run | PASS |
+| wide conditional arithmetic | 6.5.16 | run | PASS |
+| wide null pointer constant | 6.3.2.3, 6.5.10 | run | PASS |
+| nonzero wide pointer initializer | 6.5.17.2 | reject `pointer requires an address or null` | PASS |
+| wide indexes and shifts | 6.5.3.2, 6.5.8 | run | PASS |
+| wide case labels | 6.8.5.3 | run | PASS |
+| wide converted duplicate case | 6.8.5.3 | reject `duplicate case` | PASS |
+| wide packed fields | 6.7.3.2 | run | PASS |
+| wide atomics | 7.17 | run | PASS |
+| wide stdbit counts | 7.18 | run | PASS |
+| wide stdbit powers | 7.18 | run | PASS |
+| wide real conversions | 6.3.1.4 | run | PASS |
+| wide directed rounding | 6.3.1.4, 7.6 | run | PASS |
+| wide constant division | 6.6, 6.5.6 | run | PASS |
+| wide signed constant overflow | 6.6 | reject `not a constant expression` | PASS |
+| wide negative unsigned constexpr | 6.7.2 | reject `not exactly representable` | PASS |
+| wide explicit real range | 6.3.1.4 | reject `not a constant expression` | PASS |
+| wide null initializer | 6.7.2 | run | PASS |
 
-455 / 455 matched expectations.
+481 / 481 matched expectations.

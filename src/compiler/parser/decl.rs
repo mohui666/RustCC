@@ -283,7 +283,10 @@ impl Compiler {
         }
         let ty = match base.unwrap_or(INT) {
             INT if let Some(n) = width => {
-                if long || short || !(if unsigned { 1 } else { 2 }..=64).contains(&n) {
+                if long
+                    || short
+                    || !(if unsigned { 1 } else { 2 }..=MAX_PRECISION as i64).contains(&n)
+                {
                     return Err(self.err("invalid _BitInt width"));
                 }
                 bit_type(n as usize, unsigned)
@@ -563,8 +566,8 @@ impl Compiler {
                         size = off;
                     }
                     let b = Bits {
-                        shift: packed as u8,
-                        width: w as u8,
+                        shift: packed as u32,
+                        width: w as u32,
                     };
                     packed = (packed + w as usize) % (bytes * 8);
                     Some(b)
@@ -719,6 +722,9 @@ impl Compiler {
                             let ty = self.load(expr)?;
                             if !integral(ty) {
                                 return Err(self.err("array bound must be integral"));
+                            }
+                            if wide(ty) {
+                                self.wide_convert(ty, ULONG)?;
                             }
                             self.need("]")?;
                             if self.in_parameter && chain.is_empty() {
@@ -1116,7 +1122,9 @@ impl Compiler {
             } else {
                 let n = self.const_scalar(mark, actual, ty, None)?;
                 self.constants.push(BTreeMap::from([((0, 0), n)]));
-                self.f.ops.extend([addr, Kst(n)]);
+                self.f
+                    .ops
+                    .extend([addr, if wide(ty) { Global(n as usize) } else { Kst(n) }]);
             }
             Loc::Frozen(addr, index)
         } else {
@@ -1187,7 +1195,13 @@ impl Compiler {
             prefix.check(0, self)?;
             self.i += 1;
             self.need("(")?;
-            let v = self.constant()?;
+            let mark = self.f.ops.len();
+            let e = self.expr(2)?;
+            if !integral(e.ty) {
+                return Err(self.err("expected integer constant expression"));
+            }
+            self.truth(e)?;
+            let v = self.fold(mark)?;
             let message = if self.eat(",") {
                 if !self.s().starts_with('"') {
                     return Err(self.err("expected assertion message"));

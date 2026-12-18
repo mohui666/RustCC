@@ -13,7 +13,7 @@ impl Compiler {
         src: Frozen,
         off: usize,
         ty: T,
-    ) -> BTreeMap<(usize, u8), i64> {
+    ) -> BTreeMap<(usize, u32), i64> {
         let mut values = BTreeMap::new();
         for (&(pos, shift), &value) in &self.constants[src.object] {
             if pos >= src.offset && pos - src.offset < self.types.size(ty) {
@@ -29,6 +29,9 @@ impl Compiler {
         ty: T,
         bits: Option<Bits>,
     ) -> Result<i64> {
+        if wide(src) || wide(ty) {
+            return self.const_integer(mark, src, ty, bits);
+        }
         let n = self.fold(mark)?;
         let from = self.types.kind(src);
         let to = self.types.kind(ty);
@@ -41,7 +44,7 @@ impl Compiler {
             let width = if underlying(ty) == BOOL {
                 1
             } else {
-                bits.map(|b| usize::from(b.width))
+                bits.map(|b| b.width as usize)
                     .or_else(|| precision(ty))
                     .unwrap_or(to.size() * 8)
             };
@@ -204,7 +207,11 @@ impl Compiler {
                 } else {
                     let value = self.const_scalar(mark, actual, ty, bits)?;
                     self.constants[id].insert((off, bits.map_or(0, |b| b.shift)), value);
-                    self.emit(Kst(value));
+                    self.emit(if wide(ty) {
+                        Global(value as usize)
+                    } else {
+                        Kst(value)
+                    });
                 }
             } else {
                 self.convert(actual, ty)?;

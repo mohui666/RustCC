@@ -29,7 +29,10 @@ mod decl;
 mod enumeration;
 mod expr;
 mod init;
+mod integer;
+use integer::Integer;
 mod stmt;
+mod wide;
 
 #[derive(Clone, Copy, Debug)]
 enum Loc {
@@ -97,6 +100,7 @@ struct Switch {
     fallthrough: bool,
     ty: T,
     values: BTreeMap<i64, usize>,
+    wide_values: BTreeMap<Integer, usize>,
     default: Option<usize>,
 }
 struct VariableScope {
@@ -111,8 +115,9 @@ pub struct Compiler {
     builtin_count: usize,
     variable_scopes: Vec<VariableScope>,
     func_name: Option<usize>,
-    constants: Vec<BTreeMap<(usize, u8), i64>>,
+    constants: Vec<BTreeMap<(usize, u32), i64>>,
     constant_init: Option<usize>,
+    wide_literals: BTreeMap<usize, Integer>,
 
     readonly: bool,
     in_parameter: bool,
@@ -334,7 +339,7 @@ impl Compiler {
                 }
                 Loc::Global(pos) | Loc::Thread(pos) => {
                     links.objects.insert(
-                        pos + self.module.zero_base(),
+                        pos,
                         (
                             name.clone(),
                             self.defined.contains_key(name),
@@ -359,7 +364,7 @@ impl Compiler {
             ..
         }) = self.globals.names.get("__rcc_tls_register")
         {
-            for (base, (size, align)) in self.tls {
+            for (base, (size, align)) in core::mem::take(&mut self.tls) {
                 self.init.ops.extend([
                     Global(base),
                     Kst(size as i64),
@@ -370,7 +375,8 @@ impl Compiler {
             }
         }
         self.init.ops.extend([Kst(0), Ret]);
-        self.module.funcs[0] = self.init;
+        self.module.funcs[0] = core::mem::take(&mut self.init);
+        self.materialize_wide();
         self.module.layout();
         if let Some(Symbol {
             loc: Loc::Function(id),

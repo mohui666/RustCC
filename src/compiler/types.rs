@@ -31,16 +31,20 @@ pub fn component(t: T) -> T {
 pub fn arithmetic(t: T) -> bool {
     integral(t) || (FLOAT..=LDOUBLE).contains(&t) || complex(t)
 }
-// Reserve a stable pair of scalar IDs per precision. The storage kind is
-// distinct from the arithmetic width for non-power-of-two integers.
-const BIT_BASE: T = CLDOUBLE + 1;
+// Encode the precision in the ID. Even a very wide _BitInt does not
+// allocate a type table entry, nor a pointer cache per smaller width.
+const BIT_BASE: T = 1 << (ENUM_SHIFT - 1);
+pub const MAX_PRECISION: usize = i32::MAX as usize;
 pub fn bit_type(width: usize, unsigned: bool) -> T {
     BIT_BASE + 2 * (width - 1) + usize::from(unsigned)
 }
 pub fn precision(t: T) -> Option<usize> {
-    (BIT_BASE..BIT_BASE + 128)
+    (BIT_BASE..2 * BIT_BASE)
         .contains(&t)
         .then(|| 1 + (t - BIT_BASE) / 2)
+}
+pub fn wide(t: T) -> bool {
+    precision(t).is_some_and(|n| n > 64)
 }
 // The low bits still index the type table. C23 enumerations carry the ID
 // of their compatible integer type in the high byte so arithmetic and
@@ -60,8 +64,8 @@ pub fn integral(t: T) -> bool {
 
 #[derive(Debug, Clone, Copy)]
 pub struct Bits {
-    pub shift: u8,
-    pub width: u8,
+    pub shift: u32,
+    pub width: u32,
 }
 #[derive(Debug, Clone)]
 pub struct Field {
@@ -112,12 +116,13 @@ pub enum Type {
 pub struct Types {
     pub entries: Vec<Type>,
     pointers: Vec<[T; 2]>,
+    bit_pointers: BTreeMap<(T, bool), T>,
     units: Vec<usize>,
 }
 impl Default for Types {
     fn default() -> Self {
         use Type::*;
-        let mut entries = vec![
+        let entries = vec![
             Void,
             Scalar(K::U8),
             Scalar(K::I8),
@@ -139,16 +144,8 @@ impl Default for Types {
             Complex(DOUBLE),
             Complex(LDOUBLE),
         ];
-        for width in 1..=64 {
-            let (a, b) = match width {
-                1..=8 => (K::I8, K::U8),
-                9..=16 => (K::I16, K::U16),
-                17..=32 => (K::I, K::U),
-                _ => (K::L, K::UL),
-            };
-            entries.extend([Scalar(a), Scalar(b)]);
-        }
         Self {
+            bit_pointers: BTreeMap::new(),
             entries,
             pointers: Vec::new(),
             units: Vec::new(),
@@ -158,7 +155,17 @@ impl Default for Types {
 impl core::ops::Index<T> for Types {
     type Output = Type;
     fn index(&self, i: T) -> &Type {
-        &self.entries[type_index(i)]
+        if let Some(n) = precision(i) {
+            let base = match n {
+                1..=8 => SCHAR,
+                9..=16 => SHORT,
+                17..=32 => INT,
+                _ => LONG,
+            };
+            &self.entries[base + (i & 1)]
+        } else {
+            &self.entries[type_index(i)]
+        }
     }
 }
 impl Types {
@@ -214,6 +221,14 @@ impl Types {
         self.pointer(t, false)
     }
     pub fn pointer(&mut self, t: T, readonly: bool) -> T {
+        if precision(t).is_some() {
+            if let Some(&id) = self.bit_pointers.get(&(t, readonly)) {
+                return id;
+            }
+            let id = self.add(Type::Ptr(t, readonly));
+            self.bit_pointers.insert((t, readonly), id);
+            return id;
+        }
         let index = usize::from(readonly);
         let i = type_index(t);
         if self.pointers.len() <= i {
@@ -234,6 +249,11 @@ impl Types {
         }
     }
     pub fn size(&self, t: T) -> usize {
+        if let Some(bits) = precision(t)
+            && bits > 64
+        {
+            return bits.div_ceil(64) * 8;
+        }
         match self[t] {
             Type::Atomic(x) => self.size(x),
             Type::Complex(real) => 2 * self.size(real),
@@ -244,6 +264,9 @@ impl Types {
         }
     }
     pub fn align(&self, t: T) -> usize {
+        if wide(t) {
+            return 8;
+        }
         match self[t] {
             Type::Atomic(elem)
             | Type::Complex(elem)
@@ -312,7 +335,7 @@ impl Types {
         None
     }
     pub fn indirect(&self, t: T) -> bool {
-        complex(t) || self.record(t)
+        complex(t) || wide(t) || self.record(t)
     }
     pub fn flexible(&self, t: T) -> bool {
         match &self[t] {
@@ -479,16 +502,25 @@ pub fn common(a: T, b: T) -> T {
         let a = promote(a);
         let b = promote(b);
         let rank = |t| match t {
-            FLOAT | DOUBLE | LDOUBLE => 200 + t,
+            FLOAT | DOUBLE | LDOUBLE => usize::MAX - (LDOUBLE - t),
             INT | UINT => 65,
             LONG | ULONG | LLONG | ULLONG => 129,
             _ => 2 * precision(t).unwrap_or(0),
         };
-        return match rank(a).cmp(&rank(b)) {
-            core::cmp::Ordering::Less => b,
-            core::cmp::Ordering::Greater => a,
-            _ => a.max(b),
+        let (higher, lower) = if rank(a) > rank(b) {
+            (a, b)
+        } else if rank(a) == rank(b) {
+            return a.max(b);
+        } else {
+            (b, a)
         };
+        // A higher-ranked signed standard type of the same width
+        // cannot represent the unsigned bit-precise operand.
+        if matches!(higher, INT | LONG | LLONG) && lower & 1 != 0 && rank(higher) == rank(lower) + 1
+        {
+            return higher + 1;
+        }
+        return higher;
     }
     if matches!((a, b), (ULONG, LLONG) | (LLONG, ULONG)) {
         ULLONG

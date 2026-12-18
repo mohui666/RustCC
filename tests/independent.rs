@@ -589,6 +589,40 @@ fn thread_local_linkage() -> Result {
 }
 
 #[test]
+fn bit_precise_linkage() -> Result {
+    let types = "typedef unsigned _BitInt(257) U;struct Pair{U x,y;};";
+    let a = r#"
+        #include <stdarg.h>
+        U sum(int n,...){
+            va_list ap;
+            va_start(ap);
+            U total=0;
+            for(int i=0;i<n;i++)total+=va_arg(ap,U);
+            va_end(ap);
+            return total;
+        }
+        U product(U x,U y){x*=y;return x;}
+        U apply(U (*f)(U,U),struct Pair p){return f(p.x,p.y);}
+    "#;
+    let b = r#"
+        U sum(int,...);
+        U product(U,U);
+        U apply(U (*)(U,U),struct Pair);
+        int main(){
+            U high=(U)1<<179, low=(U)1<<66;
+            struct Pair p={high,low};
+            if(apply(product,p)!=((U)1<<245)||p.x!=high)return 1;
+            return sum(3,p.x,p.y,(U)15)!=high+low+15;
+        }
+    "#;
+    cross_unit_test(
+        "bit-precise",
+        &format!("{types}\n{a}"),
+        &format!("{types}\n{b}"),
+    )
+}
+
+#[test]
 fn complex_linkage() -> Result {
     cross_unit_test(
         "complex",

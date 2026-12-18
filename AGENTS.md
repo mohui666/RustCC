@@ -40,7 +40,7 @@
 本地额外允许 Git 元数据、`.DS_Store`、`.ohmyrust/` 和 `target/`。这些条目禁止加入 Git 索引。
 
 - 语言版本规则放在 `src/standard.rs`，编译核心放在 `src/compiler/`。
-- 头文件放在 `src/libc/include/`，通用运行库放在 `src/libc/runtime.c`，系统接口适配按平台放在 `src/libc/`（如 `windows.c`），客体链接脚本放在 `src/guest.ld`。构建脚本由清单指定为 `scripts/build.rs`。
+- 头文件放在 `src/libc/include/`，通用运行库放在 `src/libc/runtime.c`，独立的数值实现按功能放在同目录（如位精确整数 `wide.c`），系统接口适配按平台放在 `src/libc/`（如 `windows.c`），客体链接脚本放在 `src/guest.ld`。构建脚本由清单指定为 `scripts/build.rs`。
 - 标准测试写入 `tests/standards.tsv`，按[贡献指南](docs/contributing.md)生成 `docs/standards.md`。C89 归档使用 `c89` 标签及其对应 Release。
 - 从项目根目录运行编译器时用 `-o target/文件名` 指定产物位置。不要把目标文件、汇编清单或可执行文件放在源码旁。
 - 缓存、下载内容、日志、临时报告与测试输出只放在本地 `target/` 或系统临时目录。禁止提交生成物，禁止用宽泛的忽略规则隐藏散文件。

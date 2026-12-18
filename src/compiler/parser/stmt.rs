@@ -152,27 +152,38 @@ impl Compiler {
     // Keep short switches linear. With more cases, split by the median
     // of the stored i64 patterns. Ordering by those same bits also works
     // for unsigned 64-bit selectors, including values above INT64_MAX.
-    fn dispatch(&mut self, tmp: usize, cases: &[(i64, usize)], fallback: usize) {
+    fn dispatch(
+        &mut self,
+        tmp: usize,
+        ty: T,
+        cases: &[(i64, usize)],
+        fallback: usize,
+    ) -> Result<()> {
+        let branch = |c: &mut Self, v: i64, op: B, id: usize| -> Result<()> {
+            c.emit(Local(tmp, K::L));
+            if wide(ty) {
+                c.emit(Global(v as usize));
+                c.wide_compare(ty, op)?;
+            } else {
+                c.f.ops.extend([Kst(v), Bin(op, K::L)]);
+            }
+            c.emit(Jz(id));
+            Ok(())
+        };
         if cases.len() <= 6 {
             for &(v, id) in cases {
-                self.f
-                    .ops
-                    .extend([Local(tmp, K::L), Kst(v), Bin(B::Ne, K::L), Jz(id)]);
+                branch(self, v, B::Ne, id)?;
             }
             self.emit(Jump(fallback));
         } else {
             let (left, right) = cases.split_at(cases.len() / 2);
             let upper = self.label();
-            self.f.ops.extend([
-                Local(tmp, K::L),
-                Kst(right[0].0),
-                Bin(B::Lt, K::L),
-                Jz(upper),
-            ]);
-            self.dispatch(tmp, left, fallback);
+            branch(self, right[0].0, B::Lt, upper)?;
+            self.dispatch(tmp, ty, left, fallback)?;
             self.emit(Label(upper));
-            self.dispatch(tmp, right, fallback);
+            self.dispatch(tmp, ty, right, fallback)?;
         }
+        Ok(())
     }
     fn inner(&mut self, block_item: bool) -> Result<()> {
         if self.eat("{") {
@@ -278,33 +289,42 @@ impl Compiler {
                 .pop()
                 .ok_or_else(|| self.err("missing switch"))?;
             self.f.ops.extend([Jump(end), Label(dispatch)]);
-            self.dispatch(
-                tmp,
-                &switch.values.into_iter().collect::<Vec<_>>(),
-                switch.default.unwrap_or(end),
-            );
+            let cases = if wide(switch.ty) {
+                let desc = self.descriptor(switch.ty);
+                let mut values = switch.wide_values.into_iter().collect::<Vec<_>>();
+                values.sort_unstable_by(|(a, _), (b, _)| a.cmp_signed(b, desc).cmp(&0));
+                values
+                    .into_iter()
+                    .map(|(v, id)| (self.big_data(v) as i64, id))
+                    .collect::<Vec<_>>()
+            } else {
+                switch.values.into_iter().collect::<Vec<_>>()
+            };
+            self.dispatch(tmp, switch.ty, &cases, switch.default.unwrap_or(end))?;
             self.emit(Label(end));
         } else if self.eat("case") {
-            let n = self.constant()?;
-            self.need(":")?;
-            let id = self.label();
-            let Some(sw) = self.switches.last_mut() else {
+            let Some(ty) = self.switches.last().map(|s| s.ty) else {
                 return Err(self.err("case outside switch"));
             };
-            // Case labels are compared after conversion to the promoted
-            // controlling type. Narrow non-power-of-two precisions too.
-            let kind = self.types.kind(sw.ty);
-            let n = if let Some(width) = precision(sw.ty) {
-                let shift = 64 - width;
-                if kind.unsigned() {
-                    ((n as u64) << shift >> shift) as i64
-                } else {
-                    n << shift >> shift
-                }
+            let mark = self.f.ops.len();
+            let e = self.expr(2)?;
+            let src = self.load(e)?;
+            if !integral(src) {
+                return Err(self.err("expected integer constant expression"));
+            }
+            self.convert(src, ty)?;
+            self.need(":")?;
+            let id = self.label();
+            // Match case labels after conversion to the promoted type,
+            // retaining all precision bits for duplicate detection.
+            let duplicate = if wide(ty) {
+                let n = self.fold_wide(mark)?;
+                self.switches.last_mut().unwrap().wide_values.insert(n, id)
             } else {
-                kind.normalize(n)
+                let n = self.fold(mark)?;
+                self.switches.last_mut().unwrap().values.insert(n, id)
             };
-            if sw.values.insert(n, id).is_some() {
+            if duplicate.is_some() {
                 return Err(self.err("duplicate case"));
             }
             self.emit(Label(id));

@@ -113,7 +113,7 @@ impl Compiler {
             self.emit(Atomic(A::FetchAdd(k, post)));
             return Ok(val(ty));
         }
-        if complex(ty) {
+        if complex(ty) || wide(ty) {
             let arg = self.save_word()?;
             let object = self.save_word()?;
             self.emit(Local(object, K::UL));
@@ -133,7 +133,10 @@ impl Compiler {
             self.emit(Dup);
             let desired = self.save_word()?;
             self.atomic_compare(ty)?;
-            self.f.ops.extend([Jz(retry), Local(desired, K::UL)]);
+            self.f.ops.extend([
+                Jz(retry),
+                Local(if post { expected } else { desired }, K::UL),
+            ]);
             return Ok(val(ty));
         }
         if self.types.record(ty) || ty == NULLPTR || self.types.record(rhs) || rhs == VOID {

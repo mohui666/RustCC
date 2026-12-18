@@ -2,6 +2,12 @@ fn main() {
     // Generate the 70 addressable functions from the same operation table
     // used by the type-generic macros. Keep on-demand runtime selection.
     let mut runtime = String::from(include_str!("../src/libc/runtime.c"));
+    runtime.push_str(
+        include_str!("../src/libc/wide.c")
+            .split_once("*/")
+            .unwrap()
+            .1,
+    );
     for line in include_str!("../src/libc/include/stdbit.h").lines() {
         let Some(def) = line.strip_prefix("#define stdc_") else {
             continue;

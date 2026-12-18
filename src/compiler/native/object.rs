@@ -141,11 +141,12 @@ fn compile(
     }
     let mut data = BTreeMap::new();
     for (pos, (name, defined, size)) in bindings.objects {
-        data.insert(pos, obj.symbols.len());
+        // Literal pooling in finish determines the final base of .bss.
+        data.insert(zero_base + pos, obj.symbols.len());
         obj.symbols.push(Symbol {
             name,
             section: if defined { 7 } else { 0 },
-            value: if defined { pos - zero_base } else { 0 },
+            value: if defined { pos } else { 0 },
             size: if defined { size } else { 0 },
             public: true,
             code: false,

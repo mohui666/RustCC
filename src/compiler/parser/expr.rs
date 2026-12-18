@@ -19,6 +19,21 @@ impl Compiler {
         if e.place && e.frozen.is_none() || !integral(e.ty) {
             return Err(self.err("expected integer constant expression"));
         }
+        if wide(e.ty) {
+            let n = self.fold_wide(start)?;
+            let desc = self.descriptor(e.ty);
+            if !n.fits(desc, if n.negative(desc) { -64 } else { 64 }) {
+                return Err(self.err("integer constant out of range"));
+            }
+            return Ok((
+                n.low(),
+                if n.negative(desc) || n.low() >= 0 {
+                    LLONG
+                } else {
+                    ULLONG
+                },
+            ));
+        }
         Ok((self.fold(start)?, e.ty))
     }
     pub(super) fn string_type(&self) -> Option<T> {
@@ -64,6 +79,9 @@ impl Compiler {
                 self.atomic_load(base)?;
             }
             return Ok(base);
+        }
+        if wide(e.ty) {
+            return self.wide_load(e);
         }
         match self.types[e.ty] {
             Type::Vla(t, _) | Type::Array(t, _) => return Ok(self.types.pointer(t, e.readonly)),
@@ -119,6 +137,11 @@ impl Compiler {
             self.atomic_write(base, false)?;
             return Ok(());
         }
+        if wide(e.ty)
+            && let Some(bits) = e.bits
+        {
+            return self.wide_store(e.ty, bits);
+        }
         if self.types.indirect(e.ty) {
             self.emit(Copy(self.types.size(e.ty)));
             return Ok(());
@@ -157,8 +180,10 @@ impl Compiler {
         }
         Ok(())
     }
-    fn narrow(&mut self, t: T) {
-        if let Some(width) = precision(t) {
+    pub(super) fn narrow(&mut self, t: T) {
+        if let Some(width) = precision(t)
+            && width <= 64
+        {
             let k = self.types.kind(t);
             let shift = (k.size() * 8 - width) as i64;
             if shift != 0 {
@@ -181,21 +206,18 @@ impl Compiler {
         if !integral(t) && !matches!(self.types[t], Type::Ptr(VOID, false)) {
             return false;
         }
-        fn eval(ops: &mut core::iter::Rev<core::slice::Iter<'_, Op>>, depth: usize) -> Option<i64> {
-            if depth > 80 {
-                return None;
-            }
-            match *ops.next()? {
-                Kst(v) => Some(v),
-                Cast(a, b) if !a.real() && !b.real() => Some(a.cast(eval(ops, depth + 1)?, b)),
-                Bin(op, k) if !k.real() => {
-                    let r = eval(ops, depth + 1)?;
-                    op.eval(k, eval(ops, depth + 1)?, r)
-                }
-                _ => None,
-            }
+        let ops = &self.f.ops[..end];
+        if wide(t) {
+            return matches!(ops.last(), Some(Global(k)) if self.wide_literals.get(k).is_some_and(|n|n.bit_len()==0));
         }
-        eval(&mut self.f.ops[..end].iter().rev(), 0) == Some(0)
+        self.constant_word(end).is_some_and(|(_, n)| n == 0)
+    }
+    // A wide literal is represented by an address. A null pointer uses
+    // the value zero, never the address of the all-zero literal.
+    fn lower_null(&mut self, t: T, end: usize) {
+        if wide(t) {
+            self.f.ops[end - 1] = Kst(0);
+        }
     }
     pub(super) fn convert(&mut self, from: T, to: T) -> Result<()> {
         let to = self.types.unqualified(to);
@@ -209,16 +231,19 @@ impl Compiler {
         if from == VOID || self.types.record(from) || self.types.record(to) {
             return Err(self.err("incompatible value"));
         }
+        if (wide(from) || wide(to)) && arithmetic(from) && arithmetic(to) {
+            return self.wide_convert(from, to);
+        }
         if underlying(to) == BOOL {
             self.f
                 .ops
                 .extend([Kst(0), Bin(B::Ne, self.types.kind(from))]);
             return Ok(());
         }
-        if self.types.element(to).is_some() && self.null_constant(from, self.f.ops.len()) {
-            return Ok(());
-        }
-        if to == NULLPTR && self.null_constant(from, self.f.ops.len()) {
+        if (self.types.element(to).is_some() || to == NULLPTR)
+            && self.null_constant(from, self.f.ops.len())
+        {
+            self.lower_null(from, self.f.ops.len());
             return Ok(());
         }
         if from == NULLPTR || to == NULLPTR {
@@ -252,6 +277,9 @@ impl Compiler {
         let t = self.load(e)?;
         if t == VOID || self.types.record(t) {
             return Err(self.err("condition needs a scalar"));
+        }
+        if wide(t) {
+            return self.wide_convert(t, BOOL);
         }
         if complex(t) {
             return self.convert_complex(t, BOOL);
@@ -332,12 +360,17 @@ impl Compiler {
                     _ if arithmetic(yes) && arithmetic(no) => common(yes, no),
                     _ => return Err(self.err("invalid conditional operands")),
                 };
+                if matches!(self.types[ty], Type::Ptr(..)) {
+                    self.lower_null(yes, patch);
+                    self.lower_null(no, self.f.ops.len());
+                }
                 if arithmetic(ty) {
                     self.convert(no, ty)?;
-                    let end_no = self.f.ops.len();
-                    self.convert(yes, ty)?;
-                    let extra = self.f.ops.len() - end_no;
-                    self.f.ops[patch..].rotate_right(extra);
+                    if yes != ty {
+                        let rest = self.f.ops.split_off(patch);
+                        self.convert(yes, ty)?;
+                        self.f.ops.extend(rest);
+                    }
                 }
                 self.emit(Label(end));
                 lhs = val(ty);
@@ -389,6 +422,8 @@ impl Compiler {
             {
                 return Err(self.err("invalid nullptr operands"));
             }
+            self.lower_null(a, mark);
+            self.lower_null(b, self.f.ops.len());
             self.emit(Bin(op, K::UL));
             return Ok(INT);
         }
@@ -399,10 +434,13 @@ impl Compiler {
                     (eq || !self.types.function(x)) || eq && (x==VOID && !self.types.function(y) || y==VOID && !self.types.function(x)));
                 if !compatible
                     && !(eq
-                        && (self.null_constant(a, mark) || self.null_constant(b, self.f.ops.len())))
+                        && ((pb.is_some() && self.null_constant(a, mark))
+                            || (pa.is_some() && self.null_constant(b, self.f.ops.len()))))
                 {
                     return Err(self.err("incompatible pointer comparison"));
                 }
+                self.lower_null(a, mark);
+                self.lower_null(b, self.f.ops.len());
                 self.emit(Bin(op, K::UL));
                 return Ok(INT);
             }
@@ -428,6 +466,9 @@ impl Compiler {
             if size == 0 {
                 return Err(self.err("pointer to incomplete type"));
             }
+            if wide(a) || wide(b) {
+                self.emit(Load(K::UL));
+            }
             if size > 1 {
                 self.byte_count(elem);
                 self.emit(Bin(B::Mul, K::L));
@@ -444,6 +485,12 @@ impl Compiler {
         if k.real() && !op.comparison() && !matches!(op, B::Add | B::Sub | B::Mul | B::Div) {
             return Err(self.err("integer operands required"));
         }
+        if matches!(op, B::Shl | B::Shr) && !integral(b) {
+            return Err(self.err("integer operands required"));
+        }
+        if wide(a) || wide(b) {
+            return self.wide_binary(a, b, ty, op, mark);
+        }
         if a != ty {
             self.f.ops.insert(mark, Cast(self.types.kind(a), k));
         }
@@ -457,7 +504,8 @@ impl Compiler {
         Ok(if op.comparison() { INT } else { ty })
     }
     fn update(&mut self, e: Expr, inc: bool, post: bool) -> Result<Expr> {
-        if self.types.indirect(self.types.unqualified(e.ty)) {
+        if self.types.indirect(self.types.unqualified(e.ty)) && !wide(self.types.unqualified(e.ty))
+        {
             return Err(self.err("increment requires a real or pointer operand"));
         }
         if matches!(self.types[e.ty], Type::Atomic(_)) {
@@ -482,7 +530,12 @@ impl Compiler {
         } else {
             self.emit(Kst(1));
         }
-        self.emit(Bin(if inc { B::Add } else { B::Sub }, self.types.kind(ty)));
+        if wide(ty) {
+            self.convert(INT, ty)?;
+            self.wide_eval(ty, i64::from(!inc))?;
+        } else {
+            self.emit(Bin(if inc { B::Add } else { B::Sub }, self.types.kind(ty)));
+        }
         if underlying(ty) == BOOL {
             self.f.ops.extend([Kst(0), Bin(B::Ne, K::U8)]);
         }
@@ -588,6 +641,11 @@ impl Compiler {
                     || complex(t)
                 {
                     self.convert(from, t)?;
+                } else if t != VOID && (wide(t) || wide(from)) {
+                    if self.types.record(from) || self.types.record(t) || from == VOID {
+                        return Err(self.err("invalid scalar cast"));
+                    }
+                    self.wide_convert(from, t)?;
                 } else if t != VOID {
                     self.emit(Cast(self.types.kind(from), self.types.kind(t)));
                     self.narrow(t);
@@ -632,6 +690,13 @@ impl Compiler {
                         }
                         if op == "-" {
                             self.negate_complex(ty)?;
+                        }
+                        return Ok(val(ty));
+                    }
+                    if wide(ty) {
+                        if op != "+" {
+                            self.emit(Kst(0));
+                            self.wide_eval(ty, if op == "-" { 10 } else { 11 })?;
                         }
                         return Ok(val(ty));
                     }
@@ -832,6 +897,9 @@ impl Compiler {
             let width = precision(t).unwrap_or(self.types.size(t) * 8);
             let op = self.constant()?;
             self.need(")")?;
+            if wide(t) {
+                return self.wide_bitop(t, op);
+            }
             self.f
                 .ops
                 .extend([Kst(width as i64), Kst(op), Direct(id, 3)]);
@@ -1022,12 +1090,20 @@ impl Compiler {
                 {
                     return Err(self.err("invalid bit-precise suffix"));
                 }
-                let n = pp::number(raw).ok_or_else(|| self.err("invalid bit-precise literal"))?;
-                let width = (64 - n.leading_zeros() as usize).max(1) + usize::from(!unsigned);
-                if width > 64 {
+                let n =
+                    Integer::literal(raw).ok_or_else(|| self.err("invalid bit-precise literal"))?;
+                let width = n.bit_len().max(1) + usize::from(!unsigned);
+                if width > MAX_PRECISION {
                     return Err(self.err("bit-precise literal too large"));
                 }
-                (bit_type(width, unsigned), n as i64)
+                let ty = bit_type(width, unsigned);
+                if width > 64 {
+                    let base = self.big_data(n.resize(1, self.descriptor(ty)));
+                    self.i += 1;
+                    self.emit(Global(base));
+                    return Ok(val(ty));
+                }
+                (ty, n.low())
             } else if let Some(v) = pp::number(token) {
                 let long = token.contains(['l', 'L']);
                 let unsigned = token.contains(['u', 'U']);
