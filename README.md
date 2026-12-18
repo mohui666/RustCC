@@ -1,10 +1,10 @@
 ![RustCC · 用 Rust 编写的 C 编译器](docs/hero.svg)
 
 <p align="center">
-  <a href="docs/guide.md"><b>编译指南</b></a>　·　
-  <a href="docs/standards.md"><b>标准矩阵</b></a>　·　
-  <a href="https://github.com/mohui666/RustCC/actions/workflows/ci.yml">持续集成</a>　·　
-  <a href="https://github.com/mohui666/RustCC/releases">发布记录</a>　·　
+  <a href="docs/guide.md"><b>编译指南</b></a> ·
+  <a href="docs/standards.md"><b>标准矩阵</b></a> ·
+  <a href="https://github.com/mohui666/RustCC/actions/workflows/ci.yml">持续集成</a> ·
+  <a href="https://github.com/mohui666/RustCC/releases">发布记录</a> ·
   <a href="LICENSE">MIT</a>
 </p>
 
@@ -29,12 +29,14 @@ Hello from RustCC! fib(20) = 6765
 
 | 想看什么 | 在仓库根目录运行 |
 | --- | --- |
-| 预处理后的 C 源码 | `target/release/rcc -E examples/hello.c` |
-| 优化后的中间表示 | `target/release/rcc --emit-ir examples/hello.c` |
-| Linux 静态可执行文件 | `target/release/rcc --target linux examples/hello.c -o target/hello` |
-| 支持的语言特性与标准差异 | `target/release/rcc --list-features` |
+| 预处理结果 | `target/release/rcc -E examples/hello.c` |
+| 优化后的 IR | `target/release/rcc --emit-ir examples/hello.c` |
+| Linux 静态 ELF | `target/release/rcc --target linux examples/hello.c -o target/hello` |
+| 语言特性对照 | `target/release/rcc --list-features` |
 
-**在内核里试编译器。** 准备好[客体环境](docs/guide.md#在-rustlinux-里编译)后，运行 `./scripts/guest` 进入 [RustLinux](https://github.com/mohui666/RustLinux)。在 Shell 内执行以下命令，编译器和生成的程序都会在虚拟机里运行。
+## 在 RustLinux 里编译
+
+按[指南](docs/guide.md#在-rustlinux-里编译)准备好 QEMU 和构建工具，运行 `./scripts/guest` 启动 [RustLinux](https://github.com/mohui666/RustLinux)。在 Shell 中输入以下命令，编译器和生成的程序都会在虚拟机的用户态运行。
 
 ```sh
 cd /home
@@ -53,6 +55,6 @@ shutdown
 
 `cargo test --locked --offline` 检查诊断、运行结果、分离编译和跨标准行为。Linux 持续集成还会执行生成的 ELF，编译上游 Lua 源码，并在 QEMU 里运行客体测试。
 
-各语言模式都在完善中。[标准矩阵](docs/standards.md)逐项展示已验证的接受与拒绝行为，完整性限制见[编译指南](docs/guide.md#仍有限制)。新增规则请参考[如何扩展标准支持](docs/contributing.md)。
+各语言模式都在完善中。[标准矩阵](docs/standards.md)逐项展示已验证的接受与拒绝行为，已知限制见[编译指南](docs/guide.md#仍有限制)。新增规则请参考[如何扩展标准支持](docs/contributing.md)。
 
 [历史驱动与基准](reference/)　·　[报告问题](https://github.com/mohui666/RustCC/issues)　·　[许可证](LICENSE)
