@@ -1,6 +1,6 @@
 use super::{
     ir::{
-        A, B, Bytes, Function, K, Module,
+        A, B, Bytes, Function, K, Layout, Module,
         Op::{self, *},
         Sys,
     },
@@ -141,6 +141,7 @@ pub struct Compiler {
     scopes: Vec<Scope>,
     statics: Scope,
     module: Module,
+    layout: Layout,
     f: Function,
     ret: T,
     init: Function,
@@ -334,6 +335,7 @@ impl Compiler {
         }
         self.module.zero_align = self.module.zero_align.max(align);
         self.module.zero_size = base + n;
+        self.layout.allocate(base, n, align);
         Ok(base)
     }
     pub fn prelude(&mut self, ts: Vec<Word>) -> Result<()> {
@@ -375,6 +377,7 @@ impl Compiler {
     #[cfg(not(target_os = "none"))]
     pub fn imports_only(&mut self) {
         self.init = Function::default();
+        self.layout.initializers.clear();
         self.objects.imports_only();
         self.tls.clear();
     }
@@ -405,7 +408,10 @@ impl Compiler {
         }
         links
     }
-    pub fn finish(mut self, check: bool) -> Result<Module> {
+    pub fn finish(self, check: bool) -> Result<Module> {
+        Ok(self.finish_mapped(check)?.0)
+    }
+    pub fn finish_mapped(mut self, check: bool) -> Result<(Module, Layout)> {
         // Register TLS after all initializers, before main can create
         // workers. The main thread always uses the original object.
         if let Some(Symbol {
@@ -426,7 +432,7 @@ impl Compiler {
         self.init.ops.extend([Kst(0), Ret]);
         self.module.funcs[0] = core::mem::take(&mut self.init);
         self.materialize_wide();
-        self.module.layout();
+        self.module.layout(&mut self.layout);
         if let Some(Symbol {
             loc: Loc::Function(id),
             ..
@@ -435,7 +441,7 @@ impl Compiler {
             self.module.main = *id;
         }
         if check {
-            return Ok(self.module);
+            return Ok((self.module, self.layout));
         }
         if self.module.main == 0 {
             return Err(error(0, "missing main function"));
@@ -467,6 +473,6 @@ impl Compiler {
                 None
             }
         });
-        Ok(self.module)
+        Ok((self.module, self.layout))
     }
 }

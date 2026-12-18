@@ -231,12 +231,22 @@ fn large_static_storage_stays_virtual() -> Result {
     };
     fs::write(
         dir.join("a.c"),
-        "alignas(4096) unsigned char buffer[201326592];int n=42;",
+        format!(
+            "alignas(4096) unsigned char buffer[201326592]={{[47000000]=19}};int n=42;
+        alignas(4096) unsigned short table[]={{{}}};unsigned short *p=table+1023;",
+            (0..2048)
+                .map(|v| v.to_string())
+                .collect::<Vec<_>>()
+                .join(",")
+        ),
     )?;
     fs::write(
         dir.join("b.c"),
         r#"extern unsigned char buffer[];extern int n;static alignas(256) int v[8192];
-        int main(){ if (buffer[201326591] || v[8191] || (unsigned long)buffer%4096 || (unsigned long)v%256) return 1;
+        extern unsigned short table[], *p;
+        int main(){ if (buffer[47000000]!=19 || buffer[201326591] || v[8191] || (unsigned long)buffer%4096 || (unsigned long)v%256) return 1;
+        if((unsigned long)table%4096||p!=table+1023||*p!=1023||table[2047]!=2047)return 2;
+        table[1023]=42; if(*p!=42)return 3;
         buffer[201326591]=n;v[8191]=buffer[201326591];return v[8191]-42;}"#,
     )?;
     for args in [
@@ -467,6 +477,26 @@ fn fused_oracle() -> Result {
 }
 
 #[test]
+fn literals_in_alignment_padding() -> Result {
+    let mut expected = 1u32;
+    for _ in 0..1000 {
+        expected ^= expected << 13;
+        expected ^= expected >> 17;
+        expected ^= expected << 5;
+    }
+    let source = format!(
+        "alignas(4096) int guard; int main(int argc,char **argv){{
+        unsigned x=argc;for(unsigned i=0;i<1000;++i){{x^=x<<13;x^=x>>17;x^=x<<5;}}
+        return x!={expected}u||guard;
+    }}"
+    );
+    let mut program = analyze(&source).map_err(|e| e.message)?;
+    program.optimize_size_and_calls();
+    assert_eq!(program.run().map_err(|e| e.message)?.0, 0);
+    Ok(())
+}
+
+#[test]
 fn discard_unreachable_code_and_keep_callbacks() -> Result {
     let baseline = compile("int main(){return 0;}", Target::Linux).map_err(|e| e.message)?;
     let with_dead = compile(
@@ -484,6 +514,27 @@ fn discard_unreachable_code_and_keep_callbacks() -> Result {
     let elf = program.executable(Target::Linux).map_err(|e| e.message)?;
     assert!(elf.len() > baseline.len());
     Ok(())
+}
+
+#[test]
+fn static_relocations_and_overrides() -> Result {
+    cross_unit_test(
+        "initialized",
+        r#"int next(int n){return n+1;}
+        int z=12;
+        struct Entry { int x; int *ref; int (*op)(int); unsigned char key[6]; };
+        struct Entry items[]={{5,&z,next,"first"},{-12,&z,next,"last"}};
+        struct Entry overwrite={.x=1,.ref=&z,.op=next,.ref=nullptr,.x=3};"#,
+        r#"extern int z;
+        struct Entry { int x; int *ref; int (*op)(int); unsigned char key[6]; };
+        extern struct Entry items[],overwrite;
+        int main(){
+            if(overwrite.ref || overwrite.op(overwrite.x)!=4)return 1;
+            if(items[1].x!=-12||items[0].x!=5||items[1].key[2]!='s'||items[0].key[4]!='t')return 2;
+            *items[1].ref=items[0].op(z);
+            return z!=13||items[0].ref!=&z;
+        }"#,
+    )
 }
 
 fn cross_unit_test(tag: &str, a: &str, b: &str) -> Result {

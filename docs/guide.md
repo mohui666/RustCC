@@ -77,7 +77,7 @@ rcc=target/release/rcc
 
 对象、成员、数组和多级指针逐层记录 `const`、`volatile` 和 `restrict`。`typeof_unqual` 去除外层限定，指针转换检查指向对象的限定符。通过 `volatile` 左值访问的读写在 IR 中有专门标记，局部变量提升和循环合并必须保留这些访问。
 
-对象和结构体成员的 `alignas` 支持从 1 到 4096 的二次幂，指定 0 忽略该要求。局部对象在为其保留的栈区内对齐。静态对象的对齐要求写入目标文件，链接器逐个对齐零初始化区。可寻址静态区和单个栈帧受有符号 32 位位移范围限制，大数组在可执行文件内只占用必要的初始化数据和代码空间。
+对象和结构体成员的 `alignas` 支持从 1 到 4096 的二次幂，指定 0 忽略该要求。局部对象在为其保留的栈区内对齐。静态对象的对齐要求写入目标文件，链接器分别对齐各单元的已初始化区和零初始化区。[静态布局](../src/compiler/ir/data.rs)把密集的数值常量直接写入可修改的数据段，未指定的元素保持为零。稀疏大数组只保留非零初值所需的操作。可寻址静态区和单个栈帧受有符号 32 位位移范围限制，大数组在可执行文件内只占用必要的初始化数据和代码空间。
 
 [`auto` 对象和未知长度数组](../src/compiler/parser/init.rs)只解析一次初始化式，确定类型或最大元素下标后再分配空间。推导出的对象使用普通声明的链接、对齐和线程存储规则。复合字面量支持推导数组长度、扩展对齐、静态和线程存储期。`register` 对象及其子对象不能取地址。
 
@@ -166,7 +166,7 @@ cargo test --offline --locked
 ./scripts/benchmark --sqlite
 ```
 
-完整验证包括 Linux 原生测试和 QEMU 中的 x86-64 RustLinux。首次需联网获取锁定的 [c-testsuite](https://github.com/c-testsuite/c-testsuite/tree/5c7275656d751de0e68b2d340a95b5681858ed07)、[Lua 源码包](https://www.lua.org/ftp/)、[SQLite 合并源码](https://www.sqlite.org/download.html)、[Unicode 字符数据库](https://www.unicode.org/Public/18.0.0/ucd/)和 RustLinux，并准备上述内核工具、unzip 和 expect。在 macOS 上使用 `./scripts/certify --local` 生成仅含宿主与 RustLinux 的部分报告。有可通过 SSH 登录的 Linux 时，按远端处理器运行 `rustup target add x86_64-unknown-linux-musl`、`rustup target add aarch64-unknown-linux-musl` 或 `rustup target add riscv64gc-unknown-linux-musl`，再执行 `./scripts/certify --linux 主机别名`。远端需要 Bash、tar、GNU coreutils 和 sha256sum 或 shasum。测试文件置于独立临时目录，结束时清理。
+完整验证包括 Linux 原生测试和 QEMU 中的 x86-64 RustLinux。首次需联网获取锁定的 [c-testsuite](https://github.com/c-testsuite/c-testsuite/tree/5c7275656d751de0e68b2d340a95b5681858ed07)、[Lua 源码包](https://www.lua.org/ftp/)、[SQLite 合并源码](https://www.sqlite.org/download.html)、[Unicode 字符数据库](https://www.unicode.org/Public/18.0.0/ucd/)和 RustLinux，并准备上述内核工具、unzip（Windows 用系统 tar.exe）和 expect。在 macOS 上使用 `./scripts/certify --local` 生成仅含宿主与 RustLinux 的部分报告。有可通过 SSH 登录的 Linux 时，按远端处理器运行 `rustup target add x86_64-unknown-linux-musl`、`rustup target add aarch64-unknown-linux-musl` 或 `rustup target add riscv64gc-unknown-linux-musl`，再执行 `./scripts/certify --linux 主机别名`。远端需要 Bash、tar、GNU coreutils 和 sha256sum 或 shasum。测试文件置于独立临时目录，结束时清理。
 
 宿主测试按可用处理器数量并行检查标准矩阵，每个工作线程使用独立的临时目录。设置 `RUSTCC_TEST_JOBS=1` 可串行复现，生成的报告始终按用例清单排列。
 

@@ -1,6 +1,8 @@
 //! Each evaluation slot holds the object's raw bits, extended to 8 bytes.
 //! Only explicit casts and C's usual conversions change floating precision.
 //! Aggregates use addresses.
+mod data;
+pub(crate) use data::Layout;
 mod linear;
 use alloc::{string::String, vec, vec::Vec};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -858,7 +860,8 @@ impl Module {
     pub fn memory_size(&self) -> usize {
         self.zero_base() + self.zero_size
     }
-    pub fn layout(&mut self) {
+    pub fn layout(&mut self, layout: &mut Layout) {
+        layout.place(self);
         // Keep zero-filled storage virtual until execution. Encoding a large
         // array must not allocate that array in the compiler's address space.
         let base = self.zero_base();
@@ -887,7 +890,7 @@ impl Module {
         }
         for op in self.funcs.iter_mut().flat_map(|f| &mut f.ops) {
             if let Op::Global(p) = op {
-                *p = if *p > usize::MAX / 2 { !*p } else { base + *p };
+                *p = layout.address(*p, base);
             }
         }
     }

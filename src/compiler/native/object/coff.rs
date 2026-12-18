@@ -31,7 +31,11 @@ pub(super) fn write(obj: &Object, target: Target) -> Result<Vec<u8>> {
             &obj.text,
             0x60500020 | if overflow { OVERFLOW } else { 0 },
         ),
-        (b".data", &obj.data, 0xc0500040),
+        (
+            b".data",
+            &obj.data,
+            0xc0000040 | ((obj.alignment.trailing_zeros() as usize + 1) << 20),
+        ),
         (
             b".bss",
             &[],

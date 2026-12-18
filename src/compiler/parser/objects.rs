@@ -155,7 +155,7 @@ impl Compiler {
         self.module.zero_align = self.module.zero_align.max(align);
         let loc = if let Some(sym) = previous {
             let old = sym.loc.address().unwrap();
-            if n > info.bytes || !old.is_multiple_of(align) {
+            if n > info.bytes || self.layout.alignment(old) < align {
                 let loc = self.static_slot(n, align, d.thread)?;
                 self.relocate_static(old, loc);
                 loc

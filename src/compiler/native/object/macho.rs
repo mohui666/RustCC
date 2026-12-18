@@ -20,7 +20,7 @@ fn words(out: &mut Vec<u8>, w: &[usize]) {
 pub(super) fn write(obj: &Object, target: Target) -> Result<Vec<u8>> {
     let (processor, subtype) = mach::cpu(target);
     let meta = obj.details(target);
-    let data = obj.text.len().next_multiple_of(16);
+    let data = obj.text.len().next_multiple_of(obj.alignment);
     let attr = (data + obj.data.len()).next_multiple_of(8);
     let bss = (attr + meta.len()).next_multiple_of(obj.alignment);
     let reloc = HEAD + bss;
@@ -116,7 +116,7 @@ pub(super) fn write(obj: &Object, target: Target) -> Result<Vec<u8>> {
                 if flags == 1 { 0 } else { HEAD + addr },
                 if section == "__rustcc" {
                     3
-                } else if section == "__bss" {
+                } else if matches!(section, "__data" | "__bss") {
                     obj.alignment.trailing_zeros() as usize
                 } else {
                     4

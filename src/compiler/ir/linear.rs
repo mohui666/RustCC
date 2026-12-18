@@ -114,6 +114,7 @@ impl Transform {
 impl Module {
     pub fn fold_bit_loops(&mut self) {
         let old_base = self.zero_base();
+        let old_len = self.data.len();
         for f in &mut self.funcs {
             if f.volatile || f.labels == 0 {
                 continue;
@@ -225,7 +226,7 @@ impl Module {
             }
         }
         let growth = self.zero_base() - old_base;
-        if growth != 0 {
+        if old_len != self.data.len() {
             for op in self.funcs.iter_mut().flat_map(|f| &mut f.ops) {
                 if let Global(p) = op {
                     if *p > usize::MAX / 2 {

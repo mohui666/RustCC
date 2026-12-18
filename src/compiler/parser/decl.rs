@@ -1565,6 +1565,7 @@ impl Compiler {
                         Loc::Global(n) | Loc::Thread(n) => Global(n),
                         _ => return Err(self.err("invalid object")),
                     };
+                    let start = pending.as_ref().map_or(self.f.ops.len(), |p| p.start);
                     let object = if let Some(p) = pending {
                         p.resolve(self, addr, n)
                     } else {
@@ -1582,6 +1583,9 @@ impl Compiler {
                         self.scope().names.get_mut(&name).unwrap().loc = Loc::Frozen(addr, id);
                     }
                     if persistent {
+                        if matches!(loc, Loc::Global(_)) {
+                            self.layout.initializers.push(start..self.f.ops.len());
+                        }
                         core::mem::swap(&mut self.f, &mut self.init);
                     }
                 }

@@ -86,7 +86,7 @@ fn compile(
         }
     }
     let bindings = c.linkage();
-    let mut m = c.finish(true)?;
+    let (mut m, layout) = c.finish_mapped(true)?;
     warnings.append(&mut m.warnings);
     let zero_base = m.zero_base();
     let mut e = encoder(target, m.memory_size().next_multiple_of(16));
@@ -142,11 +142,19 @@ fn compile(
     let mut data = BTreeMap::new();
     for (pos, (name, defined, size)) in bindings.objects {
         // Literal pooling in finish determines the final base of .bss.
-        data.insert(zero_base + pos, obj.symbols.len());
+        let addr = layout.address(pos, zero_base);
+        let section = if addr >= zero_base { 7 } else { 2 };
+        data.insert(addr, obj.symbols.len());
         obj.symbols.push(Symbol {
             name,
-            section: if defined { 7 } else { 0 },
-            value: if defined { pos } else { 0 },
+            section: if defined { section } else { 0 },
+            value: if !defined {
+                0
+            } else if section == 7 {
+                addr - zero_base
+            } else {
+                addr
+            },
             size: if defined { size } else { 0 },
             public: true,
             code: false,
@@ -287,6 +295,9 @@ impl Object {
         }
         for (sec, bytes) in [(1, &self.text), (2, &self.data)] {
             line(if sec == 1 { ".text" } else { ".data" })?;
+            if sec == 2 {
+                line(&format!(".balign {}", self.alignment))?;
+            }
             let mut labels = BTreeMap::<usize, Vec<&Symbol>>::new();
             for s in self.symbols.iter().filter(|s| s.section == sec) {
                 labels.entry(s.value).or_default().push(s);
@@ -459,14 +470,19 @@ impl Object {
         let mut section = |name: &str, ty, flags, bytes: &[u8], link, info, stride| {
             push32(&mut headers, strtab(&mut names, name));
             push32(&mut headers, ty);
-            out.resize(out.len().next_multiple_of(8), 0);
+            let align = if name == ".data" || ty == 8 {
+                self.alignment
+            } else {
+                8
+            };
+            out.resize(out.len().next_multiple_of(align), 0);
             let size = if ty == 8 { self.bss } else { bytes.len() };
             for v in [flags, 0, out.len(), size] {
                 push64(&mut headers, v);
             }
             push32(&mut headers, link);
             push32(&mut headers, info);
-            push64(&mut headers, if ty == 8 { self.alignment } else { 8 });
+            push64(&mut headers, align);
             push64(&mut headers, stride);
             out.extend_from_slice(bytes);
         };
@@ -688,8 +704,12 @@ pub fn link_with_warnings(
     let mut argc = 0;
     let mut zero = objects
         .iter()
-        .map(|o| o.data.len().next_multiple_of(16))
-        .sum::<usize>();
+        .try_fold(0usize, |n, o| {
+            n.checked_next_multiple_of(o.alignment)?
+                .checked_add(o.data.len())
+        })
+        .filter(|&n| n <= i32::MAX as usize)
+        .ok_or_else(invalid)?;
     for obj in &objects {
         zero = zero.next_multiple_of(obj.alignment);
         let bss_base = zero;
@@ -699,7 +719,7 @@ pub fn link_with_warnings(
             .ok_or_else(invalid)?;
         let code = e.bytes.len();
         e.raw(&obj.text);
-        let base = data.len().next_multiple_of(16);
+        let base = data.len().next_multiple_of(obj.alignment);
         data.resize(base, 0);
         data.extend_from_slice(&obj.data);
         offsets.push((code, base, bss_base));

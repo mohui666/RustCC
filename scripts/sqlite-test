@@ -15,7 +15,15 @@ prepare_sqlite() {
             mv "$zip.part" "$zip"
         fi
         echo "c3408626159420e3096ff78825648787eb92e3e1250ecbae1ea096cfeb1fd782  $zip" | "${check[@]}" -c - >&2
-        unzip -qjo "$zip" "$name/sqlite3.c" "$name/sqlite3.h" -d target/sqlite
+        case $(uname -s) in
+            MINGW*|MSYS*)
+                # Git Bash does not always ship unzip. Use the Windows
+                # libarchive executable, distinct from Git's GNU tar.
+                "$SYSTEMROOT/System32/tar.exe" -xf "$zip" -C target/sqlite \
+                    --strip-components 1 "$name/sqlite3.c" "$name/sqlite3.h"
+                ;;
+            *) unzip -qjo "$zip" "$name/sqlite3.c" "$name/sqlite3.h" -d target/sqlite ;;
+        esac
     fi
     "${check[@]}" -c - >&2 <<'SHA'
 d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a  target/sqlite/sqlite3.c
