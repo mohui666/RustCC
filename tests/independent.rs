@@ -484,6 +484,29 @@ fn cross_unit_test(tag: &str, a: &str, b: &str) -> Result {
 }
 
 #[test]
+fn allocation_and_fragmentation() -> Result {
+    let source = include_str!("allocator.c");
+    let mut p = analyze(source).map_err(|e| e.render("allocator.c", source))?;
+    for level in [0, 2] {
+        if level == 2 {
+            p.optimize_size_and_calls();
+        }
+        assert_eq!(
+            p.run().map_err(|e| e.message)?,
+            (0, b"heap pass\n".to_vec())
+        );
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        {
+            let elf = p.executable(Target::Linux).map_err(|e| e.message)?;
+            let out = run_native("allocator", &elf, &["full"])?;
+            assert_eq!(out.status.code(), Some(0), "{out:?}");
+            assert_eq!(out.stdout, b"heap pass\n");
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn compatible_tags_across_units() -> Result {
     cross_unit_test("tags",
         "enum E{A,B};union U{int v;long n;};typedef struct{int a;} T;struct S{struct S *p;T x;};

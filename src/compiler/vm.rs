@@ -32,6 +32,8 @@ struct Vm<'a> {
     calls: Vec<Frame>,
     out: Vec<u8>,
     heap: usize,
+    maps: BTreeMap<usize, usize>,
+    map_base: usize,
     fds: BTreeMap<i64, (Vec<u8>, usize)>,
     files: BTreeMap<Vec<u8>, Vec<u8>>,
     jumps: BTreeMap<usize, Task>,
@@ -88,7 +90,14 @@ pub fn run(m: &Module, argv: &[String]) -> Result<(i32, Vec<u8>)> {
         ),
     ];
     let heap = mem.len().next_multiple_of(16);
-    mem.resize(heap + 2 * 1024 * 1024, 0);
+    if m.funcs
+        .iter()
+        .any(|f| f.ops.iter().any(|op| matches!(op, Trap(Sys::Heap))))
+    {
+        mem.resize(heap + 512 * 1024, 0);
+    } else {
+        mem.resize(heap, 0);
+    }
     let mut vm = Vm {
         module: m,
         process,
@@ -101,6 +110,8 @@ pub fn run(m: &Module, argv: &[String]) -> Result<(i32, Vec<u8>)> {
         stack: Vec::new(),
         calls: Vec::new(),
         heap,
+        maps: BTreeMap::new(),
+        map_base: 0,
         out: Vec::new(),
         fds: BTreeMap::new(),
         files: BTreeMap::new(),
@@ -165,7 +176,10 @@ impl Vm<'_> {
     // All stacks share one address space. Worker stacks live in their
     // reserved ranges in the arena and must not truncate another stack.
     fn grow_stack(&mut self, end: usize) -> Result<()> {
-        if end > self.limit {
+        if self.map_base != 0 && end > self.map_base && self.maps.is_empty() {
+            self.map_base = 0;
+        }
+        if end > self.limit || self.map_base != 0 && end > self.map_base {
             return Err(error(0, "interpreter stack exhausted"));
         }
         if self.mem.len() < end {
@@ -540,6 +554,42 @@ impl Vm<'_> {
             }
         }
     }
+    // Mappings live above the interpreter's stacks and use offsets, so
+    // growing the backing vector never changes a C pointer. The gap is
+    // reserved only on demand. Free ranges can be reused without growing.
+    fn map(&mut self, bytes: usize) -> i64 {
+        const LIMIT: usize = 128 * 1024 * 1024;
+        if bytes == 0 || bytes > LIMIT {
+            return 0;
+        }
+        let n = bytes.next_multiple_of(4096);
+        let base = if self.map_base != 0 {
+            self.map_base
+        } else {
+            (self.mem.len() + 8 * 1024 * 1024).next_multiple_of(4096)
+        };
+        let mut start = base;
+        for (&addr, &len) in &self.maps {
+            if start + n <= addr {
+                break;
+            }
+            start = addr + len;
+        }
+        let end = start + n;
+        if end > LIMIT {
+            return 0;
+        }
+        if end > self.mem.len() {
+            if self.mem.try_reserve(end - self.mem.len()).is_err() {
+                return 0;
+            }
+            self.mem.resize(end, 0);
+        }
+        self.mem[start..end].fill(0);
+        self.map_base = base;
+        self.maps.insert(start, n);
+        start as i64
+    }
     fn trap(&mut self, sys: Sys) -> Result<i64> {
         match sys {
             Sys::Scheduler => {
@@ -574,6 +624,23 @@ impl Vm<'_> {
                 Ok(0)
             }
             Sys::Heap => Ok(self.heap as i64),
+            Sys::Map => {
+                let len = self.pop()?;
+                Ok(self.map(len as usize))
+            }
+            Sys::Unmap => {
+                let len = self.ptr()?;
+                let addr = self.ptr()?;
+                if self.maps.remove(&addr)
+                    != Some(len.checked_next_multiple_of(4096).ok_or_else(fault)?)
+                {
+                    return Err(fault());
+                }
+                if self.maps.is_empty() {
+                    self.mem.truncate(self.map_base);
+                }
+                Ok(0)
+            }
             Sys::Clock => Ok(self.started.elapsed().as_micros() as i64),
             Sys::Time => Ok(std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

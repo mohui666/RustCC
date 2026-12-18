@@ -218,6 +218,8 @@ pub enum Sys {
     Time,
     Exit,
     Heap,
+    Map,
+    Unmap,
     Shell,
     Save,
     Restore,

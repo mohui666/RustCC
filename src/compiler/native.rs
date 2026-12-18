@@ -160,7 +160,7 @@ fn image(mut e: Encoder, data: &[u8]) -> Result<Vec<u8>> {
             if target == Target::RustLinux {
                 512 * 1024
             } else {
-                16 * 1024 * 1024
+                8 * 1024 * 1024
             }
         } else {
             0
@@ -838,6 +838,29 @@ impl Encoder {
             Heap => {
                 self.needs_heap = true;
                 self.global(self.heap);
+            }
+            Map => {
+                self.raw(&[0x5e]); // RSI = length
+                if self.target == Target::Linux {
+                    // mmap(NULL, length, PROT_READ|PROT_WRITE,
+                    //      MAP_PRIVATE|MAP_ANONYMOUS, -1, 0)
+                    self.raw(&[
+                        0x31, 0xff, 0xba, 3, 0, 0, 0, 0x41, 0xba, 0x22, 0, 0, 0, 0x49, 0xc7, 0xc0,
+                        0xff, 0xff, 0xff, 0xff, 0x45, 0x31, 0xc9,
+                    ]);
+                    self.syscall(9, 0);
+                    self.raw(&[0x48, 0x85, 0xc0, 0x79, 2, 0x31, 0xc0]);
+                } else {
+                    self.raw(&[0x31, 0xc0]);
+                }
+            }
+            Unmap => {
+                self.raw(&[0x5e, 0x5f]);
+                if self.target == Target::Linux {
+                    self.syscall(11, 0);
+                } else {
+                    self.raw(&[0x31, 0xc0]);
+                }
             }
             // stmxcsr / ldmxcsr. Mask all traps and reserved bits even
             // when the input came from an arbitrary user-provided fenv_t.

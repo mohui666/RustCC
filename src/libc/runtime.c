@@ -1,5 +1,8 @@
 /* RustCC runtime. Each marked function is compiled on demand.
-   OS calls, stack argument traversal and nonlocal jumps use compiler primitives. */
+   OS calls, stack argument traversal and nonlocal jumps use compiler primitives.
+   Allocator headers hold a 16-byte multiple with three low flags (live,
+   independently mapped, last in pool) and the distance to the previous
+   header. A free fragment also needs room for two list pointers. */
 typedef unsigned long size_t;
 typedef long double max_align_t;
 typedef float float_t;
@@ -48,10 +51,10 @@ __callback __callbacks[32];
 int __count;
 __callback __quick[32];
 int __nquick;
-char *__arena;
-unsigned long __used;
-struct __alloc { size_t n; struct __alloc *next; };
-struct __alloc *__free;
+struct __alloc { size_t n,prev; };
+struct __links { struct __alloc *prev,*next; };
+struct __alloc *__arena,*__top,*__bins[32];
+unsigned __available;
 struct tm __calendar;
 struct lconv __locale;
 int __tmpnum;
@@ -159,47 +162,178 @@ char *strtok(char *s,const char *sep){
 /*@*/
 char *strerror(int n){if(n==0)return "Success";if(n==33)return "Domain error";if(n==34)return "Range error";if(n==2)return "No such file";return "Unknown error";}
 /*@*/
-void *__rcc_allocate(size_t n){
-    struct __alloc *p,**link=&__free;
-    if(!__arena)__arena=(char *)__heap();
-    if(n>524272UL){__rcc_errno=12;return 0;}
-    n=(n+15UL)&~15UL;
-    while(*link){
-        p=*link;
-        if(p->n>=n){*link=p->next;return p+1;}
-        link=&p->next;
+unsigned __rcc_bin(size_t n){
+    unsigned b;
+    if(n<=256)return (unsigned)(n>>4)-2;
+    b=15;
+    if(n>=65536){n>>=8;b+=8;}
+    if(n>=4096){n>>=4;b+=4;}
+    if(n>=1024){n>>=2;b+=2;}
+    return b+(n>=512);
+}
+/*@*/
+void __rcc_push_free(struct __alloc *p){
+    struct __links *links=(struct __links *)(p+1);
+    unsigned i;
+    if((p->n&4)&&!__top){__top=p;return;}
+    i=__rcc_bin(p->n&~15UL);
+    links->prev=0;
+    links->next=__bins[i];
+    if(links->next)((struct __links *)(links->next+1))->prev=p;
+    __bins[i]=p;
+    __available|=1U<<i;
+}
+/*@*/
+void __rcc_pop_free(struct __alloc *p){
+    struct __links *links=(struct __links *)(p+1);
+    unsigned i;
+    if(p==__top){__top=0;return;}
+    if(links->next)((struct __links *)(links->next+1))->prev=links->prev;
+    if(links->prev)((struct __links *)(links->prev+1))->next=links->next;
+    else {
+        i=__rcc_bin(p->n&~15UL);
+        __bins[i]=links->next;
+        if(!__bins[i])__available&=~(1U<<i);
     }
-    if(__used+sizeof(*p)+n>524288UL){__rcc_errno=12;return 0;}
-    p=(struct __alloc *)(__arena+__used);
-    p->n=n;__used+=n+sizeof(*p);return p+1;
+}
+/*@*/
+void __rcc_release(struct __alloc *p){
+    struct __alloc *q;
+    size_t n=p->n;
+    if(n&2){__rcc_unmap((char *)p-p->prev,(n&~15UL)+p->prev);return;}
+    n&=~1UL;
+    if(!(n&4)){
+        q=(struct __alloc *)((char *)p+n);
+        if(!(q->n&1)){__rcc_pop_free(q);n+=q->n;}
+    }
+    if(p->prev){
+        q=(struct __alloc *)((char *)p-p->prev);
+        if(!(q->n&1)){__rcc_pop_free(q);n+=p->prev;p=q;}
+    }
+    if(!(n&4))((struct __alloc *)((char *)p+n))->prev=n;
+    else if(!p->prev&&p!=__arena){__rcc_unmap(p,n&~15UL);return;}
+    p->n=n;
+    __rcc_push_free(p);
+}
+/*@*/
+void __rcc_trim(struct __alloc *p,size_t need){
+    size_t total=p->n&~15UL;
+    struct __alloc *q;
+    if(total-need<32){p->n|=1;return;}
+    q=(struct __alloc *)((char *)p+need);
+    q->n=(total-need)|(p->n&4);
+    q->prev=need;
+    p->n=need|1;
+    __rcc_release(q);
+}
+/*@*/
+size_t __rcc_padding(struct __alloc *p,size_t align){
+    size_t pad=(0UL-(size_t)(p+1))&(align-1);
+    if(pad==16)pad+=align;
+    return pad;
+}
+/*@*/
+void *__rcc_allocate(size_t n,size_t align){
+    size_t need,pad=0,total;
+    unsigned i,mask;
+    struct __alloc *p=0,*q;
+    if(n>0x7fffffffffffffffUL-align-32){__rcc_errno=12;return 0;}
+    need=n>16?((n+31)&~15UL):32;
+    if(need>131072||align>4096){
+        total=need+align-16;
+        p=(struct __alloc *)__rcc_map(total);
+        if(p){
+            pad=(0UL-(size_t)(p+1))&(align-1);
+            p=(struct __alloc *)((char *)p+pad);
+            p->prev=pad;p->n=(total-pad)|3;
+            return p+1;
+        }
+    }
+    if(need>524288){__rcc_errno=12;return 0;}
+    if(__available){
+        i=__rcc_bin(need);
+        mask=__available>>i;
+        while(mask){
+            if(mask&1){
+                for(p=__bins[i];p;p=((struct __links *)(p+1))->next){
+                    pad=align==16?0:__rcc_padding(p,align);
+                    if((p->n&~15UL)>=need+pad)break;
+                }
+                if(p)break;
+            }
+            i++;mask>>=1;
+        }
+    }
+    if(!p&&__top){
+        pad=align==16?0:__rcc_padding(__top,align);
+        if((__top->n&~15UL)>=need+pad)p=__top;
+    }
+    if(p)__rcc_pop_free(p);
+    else {
+        if(!__arena)p=__arena=(struct __alloc *)__heap();
+        else p=(struct __alloc *)__rcc_map(524288);
+        if(!p){__rcc_errno=12;return 0;}
+        p->prev=0;p->n=524288|4;
+        pad=align==16?0:__rcc_padding(p,align);
+        if(need+pad>524288){__rcc_release(p);__rcc_errno=12;return 0;}
+    }
+    if(pad){
+        q=(struct __alloc *)((char *)p+pad);
+        q->n=p->n-pad;q->prev=pad;
+        p->n=pad;__rcc_push_free(p);
+        p=q;
+        if(!(p->n&4))((struct __alloc *)((char *)p+p->n))->prev=p->n;
+    }
+    __rcc_trim(p,need);
+    return p+1;
 }
 /*@*/
 void __rcc_lock_heap(void){while(__rcc_atomic_exchange(&__heap_lock,1))__rcc_yield();}
 /*@*/
 void *malloc(size_t n){
     void *ptr;
-    __rcc_lock_heap();ptr=__rcc_allocate(n);__heap_lock=0;
+    __rcc_lock_heap();ptr=__rcc_allocate(n,16);__heap_lock=0;
     return ptr;
 }
 /*@*/
 void free(void *ptr){
-    struct __alloc *p;
     if(!ptr)return;
-    p=(struct __alloc *)ptr-1;
-    __rcc_lock_heap();p->next=__free;__free=p;__heap_lock=0;
+    __rcc_lock_heap();__rcc_release((struct __alloc *)ptr-1);__heap_lock=0;
 }
 /*@*/
 void *calloc(size_t n,size_t size){
-    void *p;if(size&&n>~0UL/size)return 0;p=malloc(n*size);if(p)memset(p,0,n*size);return p;
+    void *p;
+    if(size&&n>~0UL/size){__rcc_errno=12;return 0;}
+    p=malloc(n*size);if(p)memset(p,0,n*size);return p;
 }
 /*@*/
 void *realloc(void *ptr,size_t n){
-    void *q;size_t old;
+    struct __alloc *p,*q;
+    size_t total,need;
+    void *copy;
     if(!ptr)return malloc(n);
     if(!n){free(ptr);return 0;}
-    old=((struct __alloc *)ptr-1)->n;
-    if(n<=old)return ptr;
-    q=malloc(n);if(q){memcpy(q,ptr,old);free(ptr);}return q;
+    if(n>0x7fffffffffffffffUL-32){__rcc_errno=12;return 0;}
+    need=n>16?((n+31)&~15UL):32;
+    p=(struct __alloc *)ptr-1;
+    total=p->n&~15UL;
+    if(p->n&2){
+        if(total>=need)return ptr;
+    }else{
+        __rcc_lock_heap();
+        if(total<need&&!(p->n&4)){
+            q=(struct __alloc *)((char *)p+total);
+            if(!(q->n&1)&&total+(q->n&~15UL)>=need){
+                __rcc_pop_free(q);p->n+=q->n;total=p->n&~15UL;
+                if(!(p->n&4))((struct __alloc *)((char *)p+total))->prev=total;
+            }
+        }
+        if(total>=need){__rcc_trim(p,need);__heap_lock=0;return ptr;}
+        __heap_lock=0;
+    }
+    copy=malloc(n);
+    if(copy){memcpy(copy,ptr,total-16);free(ptr);}
+    return copy;
 }
 /*@*/
 void qsort(void *base,size_t count,size_t width,__cmp cmp){
@@ -1945,8 +2079,11 @@ float strtof(const char *s,char **end){return (float)__rcc_read_float(s,end,1);}
 long double strtold(const char *s,char **end){return strtod(s,end);}
 /*@*/
 void *aligned_alloc(size_t alignment,size_t n){
-    if(!alignment||alignment>16||(alignment&(alignment-1))){__rcc_errno=22;return 0;}
-    return malloc(n);
+    void *ptr;
+    if(!alignment||alignment>(1UL<<30)||(alignment&(alignment-1))){__rcc_errno=22;return 0;}
+    if(alignment<16)alignment=16;
+    __rcc_lock_heap();ptr=__rcc_allocate(n,alignment);__heap_lock=0;
+    return ptr;
 }
 /*@*/
 int __rcc_classify(double x){

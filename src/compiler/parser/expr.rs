@@ -1253,6 +1253,8 @@ impl Compiler {
             "__time" => Some(Sys::Time),
             "__exit" => Some(Sys::Exit),
             "__heap" => Some(Sys::Heap),
+            "__rcc_map" if self.runtime => Some(Sys::Map),
+            "__rcc_unmap" if self.runtime => Some(Sys::Unmap),
             "__shell" => Some(Sys::Shell),
             "__save" => Some(Sys::Save),
             "__restore" => Some(Sys::Restore),
@@ -1265,7 +1267,7 @@ impl Compiler {
                 Sys::Read | Sys::Write | Sys::Open | Sys::Seek => 3,
                 Sys::Context => 5,
                 Sys::Spawn => 4,
-                Sys::Restore | Sys::Rename | Sys::WaitThread | Sys::Sleep => 2,
+                Sys::Restore | Sys::Rename | Sys::WaitThread | Sys::Sleep | Sys::Unmap => 2,
                 Sys::Thread | Sys::Parallel | Sys::ThreadExit | Sys::Yield => 0,
                 Sys::GetFp
                 | Sys::Argc

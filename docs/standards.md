@@ -425,5 +425,11 @@
 | enum standalone forward without base | 6.7.3.4 | reject `incomplete enumeration` | PASS |
 | enum deferred member function | 6.7.3.3 | run | PASS |
 | function pointer no parameters | 6.7.7.4 | reject `too many arguments` | PASS |
+| extended aligned allocation | 7.24.3.1 | run | PASS |
+| invalid dynamic alignment | 7.24.3.1 | run | PASS |
+| calloc and overflow | 7.24.3.2 | run | PASS |
+| coalescing live regions | 7.24.3.3 | run | PASS |
+| reallocate preservation | 7.24.3.7 | run | PASS |
+| allocation across threads | 7.24.3 | run | PASS |
 
-423 / 423 matched expectations.
+429 / 429 matched expectations.
