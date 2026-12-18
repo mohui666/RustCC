@@ -10,12 +10,17 @@ mod loops;
 mod mach;
 #[cfg(not(target_os = "none"))]
 pub mod object;
+#[cfg(not(target_os = "none"))]
+mod pe;
 mod registers;
 mod threads;
 mod vector;
 const BASE: usize = 0x40000000;
 // ELF header and two program headers. The guest loader uses a dedicated page.
 fn entry_offset(target: Target) -> usize {
+    if target.is_windows() {
+        return 0;
+    }
     if target.is_macos() {
         return mach::HEADER;
     }
@@ -109,6 +114,10 @@ fn startup(
     if e.target.arch == Architecture::Aarch64 {
         return aarch64::startup(e, n, main, finish, inits);
     }
+    #[cfg(not(target_os = "none"))]
+    if e.target.is_windows() {
+        return pe::startup(e, n, main, finish, inits);
+    }
     if e.target.is_linux() {
         e.raw(&[
             0x4c, 0x8b, 0x24, 0x24, 0x4c, 0x8d, 0x6c, 0x24, 8, 0x4f, 0x8d, 0x74, 0xe5, 8,
@@ -145,6 +154,10 @@ fn startup(
 }
 fn image(mut e: Encoder, data: &[u8]) -> Result<Vec<u8>> {
     let target = e.target;
+    #[cfg(not(target_os = "none"))]
+    if target.is_windows() {
+        return pe::image(e, data);
+    }
     if target.is_macos() {
         return mach::image(e, data);
     }
@@ -864,6 +877,11 @@ impl Encoder {
     }
     fn trap(&mut self, s: Sys) {
         use Sys::*;
+        #[cfg(not(target_os = "none"))]
+        if self.target.is_windows() && self.windows_trap(s) {
+            self.raw(&[0x50]);
+            return;
+        }
         match s {
             Thread | Parallel | Spawn | ThreadExit | Yield | Context | WaitThread | Now
             | Resolution | Sleep | Scheduler => self.thread_op(s),

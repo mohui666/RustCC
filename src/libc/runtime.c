@@ -31,7 +31,7 @@ typedef void (*__callback)(void);
 typedef int (*__cmp)(const void *, const void *);
 typedef struct { int quot, rem; } div_t;
 typedef struct { long quot, rem; } ldiv_t;
-typedef struct { int fd, eof, bad, push, temp, orientation, utf8; char path[32]; } FILE;
+typedef struct { int fd, eof, bad, push, temp, orientation, utf8; char *path; } FILE;
 struct tm { int tm_sec,tm_min,tm_hour,tm_mday,tm_mon,tm_year,tm_wday,tm_yday,tm_isdst; };
 struct lconv {
     char *decimal_point,*thousands_sep,*grouping,*int_curr_symbol,*currency_symbol;
@@ -57,8 +57,8 @@ struct __alloc *__arena,*__top,*__bins[32];
 unsigned __available;
 struct tm __calendar;
 struct lconv __locale;
-int __tmpnum;
-char __tmpname[32];
+_Atomic unsigned __tmpnum;
+char __tmpname[1024];
 char __datebuf[80];
 /* threads.h */
 typedef unsigned long thrd_t,tss_t;
@@ -765,13 +765,16 @@ FILE *fopen(const char *path,const char *mode){
 /*@*/
 int fclose(FILE *f){
     int status=__close(f->fd);
-    if(f->temp)__delete(f->path);
+    if(f->temp){__delete(f->path);free(f->path);}
     if(f!=&__in&&f!=&__out&&f!=&__err)free(f);
     return status<0?-1:0;
 }
 /*@*/
 FILE *freopen(const char *name,const char *mode,FILE *f){
-    FILE *p;__close(f->fd);p=fopen(name,mode);if(!p)return 0;*f=*p;free(p);return f;
+    FILE *p;
+    __close(f->fd);
+    if(f->temp){__delete(f->path);free(f->path);f->temp=0;f->path=0;}
+    p=fopen(name,mode);if(!p)return 0;*f=*p;free(p);return f;
 }
 /*@*/
 int __rcc_pushed(FILE *f){
@@ -801,21 +804,34 @@ int remove(const char *p){return __delete(p)<0?-1:0;}
 int rename(const char *a,const char *b){return __rename(a,b)<0?-1:0;}
 /*@*/
 char *tmpnam(char *out){
-    unsigned n;char *p;
+    unsigned n;char *p,*dir=getenv("TMPDIR");
+    if(!dir||!*dir)dir=getenv("TEMP");
+    if(!dir||!*dir)dir=getenv("TMP");
+    if(!dir||!*dir||strlen(dir)>992){
+        int probe=__open("/tmp",0,0);
+        dir=probe<0?".":"/tmp";
+        if(probe>=0)__close(probe);
+    }
     if(!out)out=__tmpname;
-    do{
-        strcpy(out,"/tmp/rcc");p=out+8;n=++__tmpnum;
-        do{*p++='0'+n%10;n/=10;}while(n);*p=0;
-        n=__open(out,0,0);if((int)n>=0)__close(n);
-    }while((int)n>=0);
-    return out;
+    strcpy(out,dir);p=out+strlen(dir);
+    if(p[-1]!='/'&&p[-1]!='\\')*p++='/';
+    strcpy(p,"rcc-");p+=4;
+    for(;;){
+        int fd;char *q=p;
+        n=++__tmpnum;
+        do{*q++='0'+n%10;n/=10;}while(n);*q=0;
+        fd=__open(out,0,0);if(fd<0)return out;
+        __close(fd);
+    }
 }
 /*@*/
 FILE *tmpfile(void){
-    FILE *f;char name[32];int fd;
-    tmpnam(name);fd=__open(name,2|64|128,0600);if(fd<0)return 0;
-    f=calloc(1,sizeof(FILE));if(!f){__close(fd);__delete(name);return 0;}
-    f->temp=1;strcpy(f->path,name);f->fd=fd;return f;
+    FILE *f;char *name=malloc(1024);int fd;
+    if(!name)return 0;
+    do{tmpnam(name);fd=__open(name,2|64|128,0600);}while(fd==-17);
+    if(fd<0){free(name);return 0;}
+    f=calloc(1,sizeof(FILE));if(!f){__close(fd);__delete(name);free(name);return 0;}
+    f->temp=1;f->path=name;f->fd=fd;return f;
 }
 /*@*/
 void perror(const char *s){if(s&&*s){fputs(s,&__err);fputs(": ",&__err);}fputs(strerror(__rcc_errno),&__err);fputc('\n',&__err);}
@@ -3015,7 +3031,7 @@ void *tss_get(tss_t key){
     t->result=res;
     if(--__live==0)exit(0);
     if(__rcc_parallel()){
-        if(!slot)t->running=0;
+        if(!slot||__rcc_parallel()==2)t->running=0;
         __rcc_thread_exit();
     }
     t->running=0;

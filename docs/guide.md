@@ -2,9 +2,9 @@
 
 [返回首页](../README.md) · [标准矩阵](standards.md) · [扩展标准支持](contributing.md)
 
-RustCC 主线只实现最新正式发布的 ISO C 标准，当前目标为 C23（ISO/IEC 9899:2024）。当前开发版可以编译 Lua 5.1.5 的 30 个原始 C 文件，并运行生成的解释器。它可以在 macOS、Windows 和 Linux 上交叉编译，直接生成 Apple Silicon 的 Mach-O 以及 x86-64、AArch64 的 Linux 静态 ELF。也可以在 [RustLinux 0.12](https://github.com/mohui666/RustLinux) 内编译和运行 x86-64 程序。
+RustCC 主线只实现最新正式发布的 ISO C 标准，当前目标为 C23（ISO/IEC 9899:2024）。当前开发版可以编译 Lua 5.1.5 的 30 个原始 C 文件，并运行生成的解释器。它可以在 macOS、Windows 和 Linux 上交叉编译，直接生成 Apple Silicon 的 Mach-O、Windows x86-64 的 PE 以及 x86-64、AArch64 的 Linux 静态 ELF。也可以在 [RustLinux 0.12](https://github.com/mohui666/RustLinux) 内编译和运行 x86-64 程序。
 
-根目录的 Cargo 包没有第三方依赖。编译 C 时，预处理、词法分析、语法解析、类型检查、中间表示、优化、机器码编码、地址回填、程序入口、目标文件链接和 ELF 写出都在进程内完成。[标准库](../src/libc/runtime.c) 由 RustCC 自己编译，无需安装 C 编译器、汇编器、系统链接器或 C 库。
+根目录的 Cargo 包没有第三方依赖。编译 C 时，预处理、词法分析、语法解析、类型检查、中间表示、优化、机器码编码、地址回填、程序入口、目标文件链接和可执行文件写出都在进程内完成。[标准库](../src/libc/runtime.c) 由 RustCC 自己编译，无需安装 C 编译器、汇编器、系统链接器或 C 库。
 
 ## 先试一段 C
 
@@ -18,15 +18,20 @@ target/release/rcc --run examples/sort.c
 target/release/rcc --emit-ir examples/sieve.c
 ```
 
-在 Windows 的 PowerShell 中同样可以构建、解释执行、生成目标文件和链接。
+在 Windows 的 PowerShell 中生成并运行本机程序，也可以分离编译和交叉编译。
 
 ```powershell
 rustup show
 cargo build --locked --offline --release
-.\target\release\rcc.exe -O2 --run examples\hello.c
-.\target\release\rcc.exe -O2 -c examples\hello.c -o target\hello.o
-.\target\release\rcc.exe --target linux target\hello.o -o target\hello-linux
+.\target\release\rcc.exe -O2 examples\hello.c -o target\hello.exe
+.\target\hello.exe
+.\target\release\rcc.exe -O2 -c examples\hello.c -o target\hello.obj
+.\target\release\rcc.exe target\hello.obj -o target\linked.exe
+.\target\linked.exe
+.\target\release\rcc.exe --target x86_64-linux examples\hello.c -o target\hello-linux
 ```
+
+[Windows 链接器](../src/compiler/native/pe.rs)生成 [PE32+ 和 COFF](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format)，默认可执行文件名为 `a.exe`。跨平台时可指定 `--target x86_64-windows`。[系统适配代码](../src/libc/windows.c)由 RustCC 编译，按需使用 KERNEL32 的文件、内存、时间、线程和进程接口。命令行参数、环境变量和文件路径在 UTF-8 与 UTF-16 之间转换。当前 Windows 目标沿用 RustCC 的 LP64 数据模型，`long` 为 64 位，`wchar_t` 为 32 位，与 MSVC 的数据布局不同。
 
 `--run` 在宿主机解释执行 IR，支持 Apple Silicon 和 Windows。第一条示例输出 `Hello from RustCC! fib(20) = 6765`。生成机器码时可以清空工具搜索路径。
 
@@ -35,7 +40,7 @@ PATH=/nonexistent target/release/rcc --target linux examples/sieve.c -o target/s
 PATH=/nonexistent target/release/rcc --target rustlinux examples/sieve.c -o target/sieve-rl
 ```
 
-用 `rcc --list-targets` 列出可用组合，`--target 名称` 和 `--target=名称` 均可。`rcc --print-target` 显示当前目标。在 Apple Silicon 上默认生成 `aarch64-macos`，在 Linux 上默认生成同架构的 Linux 程序。目标别名 `linux` 在 AArch64 宿主选择 `aarch64-linux`，在 x86-64 宿主选择 `x86_64-linux`。在其他主机交叉编译时可写全目标名。`rustlinux` 对应 `x86_64-rustlinux`。Linux 直接执行同架构的 `./target/sieve`。编译器会拒绝混用不同处理器或系统的目标文件。
+用 `rcc --list-targets` 列出可用组合，`--target 名称` 和 `--target=名称` 均可。`rcc --print-target` 显示当前目标。可用 `--target native` 显式要求本机目标。在 Apple Silicon 上默认生成 `aarch64-macos`，在 x86-64 Windows 上默认生成 `x86_64-windows`，在 Linux 上默认生成同架构的 Linux 程序。目标别名 `linux` 在 AArch64 宿主选择 `aarch64-linux`，在 x86-64 宿主选择 `x86_64-linux`。在其他主机交叉编译时可写全目标名。`rustlinux` 对应 `x86_64-rustlinux`。Linux 直接执行同架构的 `./target/sieve`。编译器会拒绝混用不同处理器或系统的目标文件。
 
 在 Apple Silicon 上运行以下命令可验证本机编译。交叉编译时也可以使用 `--target aarch64-macos`。
 
@@ -48,7 +53,7 @@ codesign --verify --strict target/hello
 
 [Mach-O 链接器](../src/compiler/native/mach.rs)生成位置无关的可执行文件，目标为 macOS 12 及以上。系统的 dyld 负责[绑定系统接口](https://github.com/apple-oss-distributions/dyld/blob/main/include/mach-o/fixup-chains.h)，包括文件访问、计时和线程创建。程序使用 RustCC 自己的 C 标准库。链接时由 RustCC 写入 [SHA-256 代码页摘要与本机签名](https://developer.apple.com/documentation/technotes/tn3126-inside-code-signing-hashes)。`codesign` 仅用于验证。该签名不含开发者身份证书。
 
-[目标配置](../src/target.rs)决定预处理宏和机器码。Linux 定义 `__linux__`，RustLinux 定义 `__rustlinux__`。处理器宏分别是 `__x86_64__` 和 `__aarch64__`。[AArch64 后端](../src/compiler/native/aarch64.rs)使用 16 字节对齐的栈，使用成对的 NEON 加载与存储处理重叠复制，用独占访问完成原子更新。Linux 的 ARM64 ELF 段在文件偏移与虚拟地址上按 64 KiB 保持同余，重定位包含 `CALL26` 和 `ADRP/ADD` 地址对，见 [Arm ELF 规范](https://github.com/ARM-software/abi-aa/blob/main/aaelf64/aaelf64.rst)。
+[目标配置](../src/target.rs)决定预处理宏和机器码。Windows 定义 `_WIN32` 和 `_WIN64`，Linux 定义 `__linux__`，RustLinux 定义 `__rustlinux__`。处理器宏分别是 `__x86_64__` 和 `__aarch64__`。[AArch64 后端](../src/compiler/native/aarch64.rs)使用 16 字节对齐的栈，使用成对的 NEON 加载与存储处理重叠复制，用独占访问完成原子更新。Linux 的 ARM64 ELF 段在文件偏移与虚拟地址上按 64 KiB 保持同余，重定位包含 `CALL26` 和 `ADRP/ADD` 地址对，见 [Arm ELF 规范](https://github.com/ARM-software/abi-aa/blob/main/aaelf64/aaelf64.rst)。
 
 `-O1` 默认启用常量折叠和局部加载优化，`-O0` 保留原始 IR。`-O2` 在源文件联合编译时还会内联部分简单标量函数、传播所有直接调用共同传入的常量，并为满足纯函数约束的分支递归复用结果。函数被取址或参数可能被改写时，停用对应的实参传播。`-fsyntax-only` 允许缺少入口和外部函数定义。
 
@@ -92,7 +97,7 @@ rcc=target/release/rcc
 "$rcc" target/hello.o -o target/hello
 ```
 
-`-c` 按目标生成 Mach-O 或 ELF64 可重定位目标文件，包含机器码、数据、符号表、PC 相对重定位和 RustCC ABI 标记。可将多个 `.o` 与 `.c` 一起传给 `rcc`，各步骤应选择相同的 `--target`。`-S` 输出带标签、字节和重定位表达式的汇编清单。`--run` 接受多个源文件，程序参数放在 `--` 后面。解释器使用内存文件系统，读取宿主标准输入和环境变量。C 程序显式调用 `system` 时会执行宿主 shell，仅运行可信输入。
+`-c` 按目标生成 COFF、Mach-O 或 ELF64 可重定位目标文件，包含机器码、数据、符号表、PC 相对重定位和 RustCC ABI 标记。可将多个 `.o`、`.obj` 与 `.c` 一起传给 `rcc`，各步骤应选择相同的 `--target`。`-S` 输出带标签、字节和重定位表达式的汇编清单。`--run` 接受多个源文件，程序参数放在 `--` 后面。解释器使用内存文件系统，读取宿主标准输入和环境变量。C 程序显式调用 `system` 时会执行宿主 shell，仅运行可信输入。
 
 ## 在 RustLinux 里编译
 
@@ -121,11 +126,11 @@ shutdown
 
 ## 实现与验证
 
-[预处理器](../src/compiler/pp.rs)处理宏展开、条件指令和资源嵌入。条件表达式按 `intmax_t` 和 `uintmax_t` 的宽度运算。源文件使用 UTF-8，标识符采用 [Unicode XID 属性](https://www.unicode.org/reports/tr31/)并检查 [NFC](https://www.unicode.org/reports/tr15/)。普通字符常量中的单字节按有符号 `char` 转换为 `int`，多字节取最后四个字节并从高位到低位排列。`u8`、`u` 和 `U` 字符常量必须分别能用一个目标编码单元表示。[解析器](../src/compiler/parser.rs)生成类型化的栈式 IR，解释器和 x86-64 后端共用这一表示。[优化器](../src/compiler/ir.rs)处理常量折叠、短路表达式的跳转合并、立即数运算、局部加载、不可达基本块消除和部分定长循环。对适用的整数数组运算，后端会把局部变量放入寄存器并生成向量指令。Linux 按 CPU 与系统保存能力选择 SSE2、SSE4.1 或 AVX2，RustLinux 使用 SSE2。Linux 上的 `memcpy`、`memmove`、`memset`、`memcmp`、`memchr` 对至少 128 字节的区域可使用 AVX2。重叠复制先保留两端的原始数据，再沿安全方向写入。搜索定位第一处匹配或差异，尾部按剩余长度处理。[后端](../src/compiler/native.rs)直接写机器码与 ELF，直接选用栈帧内存操作数与带偏移的寻址方式，合并比较和分支，压缩近距离跳转。整程序编译会沿启动代码、主函数、终结函数和取址引用保留可达函数。未初始化的静态数据使用零填充空间。
+[预处理器](../src/compiler/pp.rs)处理宏展开、条件指令和资源嵌入。条件表达式按 `intmax_t` 和 `uintmax_t` 的宽度运算。源文件使用 UTF-8，标识符采用 [Unicode XID 属性](https://www.unicode.org/reports/tr31/)并检查 [NFC](https://www.unicode.org/reports/tr15/)。普通字符常量中的单字节按有符号 `char` 转换为 `int`，多字节取最后四个字节并从高位到低位排列。`u8`、`u` 和 `U` 字符常量必须分别能用一个目标编码单元表示。[解析器](../src/compiler/parser.rs)生成类型化的栈式 IR，解释器和各原生后端共用这一表示。[优化器](../src/compiler/ir.rs)处理常量折叠、短路表达式的跳转合并、立即数运算、局部加载、不可达基本块消除和部分定长循环。对适用的整数数组运算，后端会把局部变量放入寄存器并生成向量指令。Linux 按 CPU 与系统保存能力选择 SSE2、SSE4.1 或 AVX2，RustLinux 使用 SSE2。Linux 上的 `memcpy`、`memmove`、`memset`、`memcmp`、`memchr` 对至少 128 字节的区域可使用 AVX2。重叠复制先保留两端的原始数据，再沿安全方向写入。搜索定位第一处匹配或差异，尾部按剩余长度处理。[后端](../src/compiler/native.rs)直接写机器码与目标格式，直接选用栈帧内存操作数与带偏移的寻址方式，合并比较和分支，压缩近距离跳转。整程序编译会沿启动代码、主函数、终结函数和取址引用保留可达函数。未初始化的静态数据使用零填充空间。
 
 [`<stdatomic.h>`](../src/libc/include/stdatomic.h) 和 `_Atomic` 共用同一套[原子操作](../src/compiler/parser/atomic.rs)。目标机上自然对齐的标量操作无锁。复合赋值采用原子加法或比较交换重试，操作数只求值一次。结构体使用整个可执行文件共享的锁。当前各内存序统一加强为顺序一致，弱比较交换采用强比较交换实现。
 
-[`<threads.h>`](../src/libc/include/threads.h) 提供线程、互斥锁、条件变量、一次初始化和线程专属存储。Linux 通过 [`clone`](https://man7.org/linux/man-pages/man2/clone.2.html) 创建共享地址空间的内核线程，通过 futex 等待其退出。RustLinux 与解释器使用独立的线程栈协作调度，在等待、主动让出和用户循环回跳时切换。[`thread_local`](../src/compiler/native/threads.rs) 按线程代次从模板初始化，`errno`、线程专属数据和浮点环境彼此隔离。每个进程支持主线程和最多 15 个工作线程、32 个线程专属键，退出时最多执行四轮析构。Linux 工作线程栈为 512 KiB，RustLinux 和解释器为 24 KiB。
+[`<threads.h>`](../src/libc/include/threads.h) 提供线程、互斥锁、条件变量、一次初始化和线程专属存储。Linux 通过 [`clone`](https://man7.org/linux/man-pages/man2/clone.2.html) 创建共享地址空间的内核线程，通过 futex 等待其退出。macOS 通过 pthread、Windows 通过 CreateThread 创建原生线程。RustLinux 与解释器使用独立的线程栈协作调度，在等待、主动让出和用户循环回跳时切换。[`thread_local`](../src/compiler/native/threads.rs) 按线程代次从模板初始化，`errno`、线程专属数据和浮点环境彼此隔离。每个进程支持主线程和最多 15 个工作线程、32 个线程专属键，退出时最多执行四轮析构。Linux 工作线程栈为 512 KiB，RustLinux 和解释器为 24 KiB。
 
 [标准库导出表](../src/libc/exports.tsv)按头文件划分作用域。[构建脚本](../scripts/build.rs)生成函数依赖表、位操作函数和泛型数学分派。编译时只选取源文件提到的函数及其传递依赖。
 
@@ -142,10 +147,10 @@ cargo test --offline --locked
 | 检查 | 判定方法 |
 | --- | --- |
 | [语言和标准库](standards.md) | 正例核对各优化级别的退出码与输出，反例核对指定诊断。RustLinux 在系统内逐条编译。 |
-| [独立编译](../tests/independent.rs) | 在禁止查找外部工具的环境中执行编译、链接、目标格式、输出保护及运行结果检查。Linux 和 Apple Silicon 下用[标量测试](../tests/utf8.c)遍历所有 Unicode 标量值并与 Rust 编码结果校验。 |
+| [独立编译](../tests/independent.rs) | 在禁止查找外部工具的环境中执行编译、链接、目标格式、输出保护及运行结果检查。Linux、Apple Silicon 和 Windows 下用[标量测试](../tests/utf8.c)遍历所有 Unicode 标量值并与 Rust 编码结果校验。 |
 | [Unicode](../scripts/unicode-test) | 核对官方数据哈希，复现 XID 和规范化属性表，检查标准测试集每组的五个序列。 |
 | [上游语料](../scripts/c-testsuite) | 对所有单文件输入执行程序并逐字节比较输出，或核对指定的约束诊断。 |
-| [Lua](../scripts/lua-test) | 运行原始源码构建的解释器，在 Linux 和 Apple Silicon 上联合编译，在 RustLinux 上运行逐文件编译并链接的产物。 |
+| [Lua](../scripts/lua-test) | 运行原始源码构建的解释器，在 Linux、Apple Silicon 和 Windows 上联合编译（Windows 选择 Lua 的 `LUA_ANSI` 配置），在 RustLinux 上运行逐文件编译并链接的产物。 |
 
 性能测试要求 x86-64 或 AArch64 Linux、GCC、Clang 和 rustc。ARM64 测量器还需 `rustup target add aarch64-unknown-none`。脚本轮换三个编译器的执行次序，均使用 `-O2`，为 GCC 和 Clang 加上 `-s`。每次都核对程序输出。计时范围是进程启动到退出，使用 `wait4` 取得峰值 RSS，分别报告五次测量的中位数与 ELF 文件字节数。GCC 和 Clang 默认动态链接，RustCC 静态链接。`target/benchmarks/` 的每次记录包含主机、编译器、输入哈希、每轮原始结果和中位数。[静态测量程序](../scripts/measure.rs)通过系统调用启动被测程序，以减小启动器对内存读数的影响。`wait4` 的峰值包含启动成本，微小程序可能低于内核统计分辨率，读数为 0 不代表没有使用内存。每轮另执行一次相同程序并核对输出，在退出事件暂停进程，用 [smaps_rollup](https://www.kernel.org/doc/html/latest/filesystems/proc.html) 读取退出前的驻留集 `exit_RSS_KiB`。这次采样独立于计时，表示一个时点，环境禁止采样时记为 `NA`。数值只适用于对应工作负载和运行环境，虚拟机内的结果需注明虚拟化方式。
 

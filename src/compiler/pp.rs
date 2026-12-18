@@ -327,6 +327,7 @@ impl Preprocessor {
             OperatingSystem::MacOS => {
                 "#define __APPLE__ 1\n#define __MACH__ 1\n#define __unix__ 1\n#define __arm64__ 1\n"
             }
+            OperatingSystem::Windows => "#define _WIN32 1\n#define _WIN64 1\n#define _M_X64 100\n",
             OperatingSystem::RustLinux => "#define __rustlinux__ 1\n",
         };
         pp.process(arch, "<cpu>", 0)?;

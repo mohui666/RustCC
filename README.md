@@ -23,7 +23,7 @@ cargo run --release --locked --offline -- --run examples/hello.c
 Hello from RustCC! fib(20) = 6765
 ```
 
-[这个例子](examples/hello.c)用递归计算斐波那契数。`--run` 直接解释执行中间表示，在 Apple Silicon 和 Windows 上也能运行。使用 `--list-targets` 查看可生成的目标，包括 Linux、RustLinux 和 Apple Silicon 上的 macOS 程序。
+[这个例子](examples/hello.c)用递归计算斐波那契数。`--run` 直接解释执行中间表示。生成可执行文件时，Apple Silicon、Windows x86-64 和受支持的 Linux 主机默认选择本机目标。使用 `--list-targets` 查看可用的交叉编译目标。
 
 ## 从同一份源码出发
 
@@ -32,6 +32,7 @@ Hello from RustCC! fib(20) = 6765
 | 预处理结果 | `target/release/rcc -E examples/hello.c` |
 | 优化后的 IR | `target/release/rcc --emit-ir examples/hello.c` |
 | Apple Silicon 原生程序 | `target/release/rcc --target macos examples/hello.c -o target/hello-mac` |
+| Windows 原生程序 | `target/release/rcc --target windows examples/hello.c -o target/hello.exe` |
 | 跨架构编译 | `target/release/rcc --target aarch64-linux examples/hello.c -o target/hello-arm` |
 | Linux 静态 ELF | `target/release/rcc --target linux examples/hello.c -o target/hello` |
 | 标准用例与预期 | `target/release/rcc --list-features` |

@@ -8,7 +8,7 @@ __rcc_import "stdio";
 #define SEEK_END 2
 #define FOPEN_MAX 20
 #define FILENAME_MAX 128
-#define L_tmpnam 32
+#define L_tmpnam 1024
 #define TMP_MAX 10000
 #define _IOFBF 0
 #define _IOLBF 1

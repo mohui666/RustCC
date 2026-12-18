@@ -51,14 +51,7 @@ fn compare_vm_and_machine_code() -> Result {
                 elf,
                 program.executable(Target::Linux).map_err(|e| e.message)?
             );
-            #[cfg(any(
-                all(
-                    target_os = "linux",
-                    any(target_arch = "x86_64", target_arch = "aarch64")
-                ),
-                all(target_os = "macos", target_arch = "aarch64")
-            ))]
-            {
+            if Target::NATIVE.is_some() {
                 let image = program.executable(Target::DEFAULT).map_err(|e| e.message)?;
                 let actual = run_native("native", &image, &[])?;
                 assert_eq!(actual.status.code(), Some(status));
@@ -204,15 +197,10 @@ int main(int argc,char **argv) {
             "{}",
             String::from_utf8_lossy(&linked.stderr)
         );
-        #[cfg(any(
-            all(
-                target_os = "linux",
-                any(target_arch = "x86_64", target_arch = "aarch64")
-            ),
-            all(target_os = "macos", target_arch = "aarch64")
-        ))]
-        {
-            let out = Command::new(dir.join("a.out")).arg("hello").output()?;
+        if Target::NATIVE.is_some() {
+            let out = Command::new(dir.join(Target::DEFAULT.executable_name()))
+                .arg("hello")
+                .output()?;
             assert!(out.status.success());
             assert_eq!(out.stdout, expected);
         }
@@ -247,8 +235,8 @@ fn large_static_storage_stays_virtual() -> Result {
     for args in [
         &["-c", "a.c"][..],
         &["-c", "b.c"],
-        &["a.o", "b.o", "-o", "linked"],
-        &["a.c", "b.c", "-o", "direct"],
+        &["a.o", "b.o", "-o", "linked.exe"],
+        &["a.c", "b.c", "-o", "direct.exe"],
     ] {
         let out = run(args)?;
         assert!(
@@ -257,21 +245,16 @@ fn large_static_storage_stays_virtual() -> Result {
             String::from_utf8_lossy(&out.stderr)
         );
     }
-    for file in ["a.o", "b.o", "linked", "direct"] {
+    for file in ["a.o", "b.o", "linked.exe", "direct.exe"] {
         assert!(
             fs::metadata(dir.join(file))?.len() < 65536,
             "file padded with zeros: {file}"
         );
     }
-    #[cfg(any(
-        all(
-            target_os = "linux",
-            any(target_arch = "x86_64", target_arch = "aarch64")
-        ),
-        all(target_os = "macos", target_arch = "aarch64")
-    ))]
-    for file in ["linked", "direct"] {
-        assert!(Command::new(dir.join(file)).status()?.success());
+    if Target::NATIVE.is_some() {
+        for file in ["linked.exe", "direct.exe"] {
+            assert!(Command::new(dir.join(file)).status()?.success());
+        }
     }
     fs::remove_dir_all(dir)?;
     Ok(())
@@ -482,8 +465,8 @@ fn cross_unit_test(tag: &str, a: &str, b: &str) -> Result {
         &["--run", "a.c", "b.c"][..],
         &["-O2", "-c", "a.c"],
         &["-c", "b.c"],
-        &["a.o", "b.o", "-o", "linked"],
-        &["-O2", "a.c", "b.c", "-o", "whole"],
+        &["a.o", "b.o", "-o", "linked.exe"],
+        &["-O2", "a.c", "b.c", "-o", "whole.exe"],
         &["--target", "rustlinux", "-c", "a.c", "-o", "guest.o"],
         &["--target", "rustlinux", "guest.o", "b.c", "-o", "guest"],
     ] {
@@ -500,16 +483,11 @@ fn cross_unit_test(tag: &str, a: &str, b: &str) -> Result {
             String::from_utf8_lossy(&result.stderr)
         );
     }
-    #[cfg(any(
-        all(
-            target_os = "linux",
-            any(target_arch = "x86_64", target_arch = "aarch64")
-        ),
-        all(target_os = "macos", target_arch = "aarch64")
-    ))]
-    for file in ["whole", "linked"] {
-        let status = Command::new(dir.join(file)).status()?;
-        assert!(status.success(), "{file} {status}");
+    if Target::NATIVE.is_some() {
+        for file in ["whole.exe", "linked.exe"] {
+            let status = Command::new(dir.join(file)).status()?;
+            assert!(status.success(), "{file} {status}");
+        }
     }
     fs::remove_dir_all(dir)?;
     Ok(())
@@ -527,14 +505,7 @@ fn allocation_and_fragmentation() -> Result {
             p.run().map_err(|e| e.message)?,
             (0, b"heap pass\n".to_vec())
         );
-        #[cfg(any(
-            all(
-                target_os = "linux",
-                any(target_arch = "x86_64", target_arch = "aarch64")
-            ),
-            all(target_os = "macos", target_arch = "aarch64")
-        ))]
-        {
+        if Target::NATIVE.is_some() {
             let elf = p.executable(Target::DEFAULT).map_err(|e| e.message)?;
             let out = run_native("allocator", &elf, &["full"])?;
             assert_eq!(out.status.code(), Some(0), "{out:?}");
@@ -679,19 +650,14 @@ fn isolated_standard_headers() {
     assert!(errors.is_empty(), "{}", errors.join("\n"));
 }
 
-#[cfg(any(
-    all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
-    ),
-    all(target_os = "macos", target_arch = "aarch64")
-))]
 fn run_native(name: &str, elf: &[u8], args: &[&str]) -> Result<std::process::Output> {
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
-    let path = std::env::temp_dir().join(format!("rustcc-{}-{name}", std::process::id()));
+    let path = std::env::temp_dir().join(format!("rustcc-{}-{name}.exe", std::process::id()));
     fs::File::create_new(&path)?;
     let output = (|| {
         fs::write(&path, elf)?;
+        #[cfg(unix)]
         fs::set_permissions(&path, fs::Permissions::from_mode(0o700))?;
         Command::new(&path).args(args).env_clear().output()
     })();
@@ -721,14 +687,7 @@ fn unicode_scalar_conversions() -> Result {
         let (status, output) = program.run().map_err(|e| e.render("utf8.c", src))?;
         assert_eq!(status, 0);
         assert_eq!(output, expected(997).as_bytes());
-        #[cfg(any(
-            all(
-                target_os = "linux",
-                any(target_arch = "x86_64", target_arch = "aarch64")
-            ),
-            all(target_os = "macos", target_arch = "aarch64")
-        ))]
-        {
+        if Target::NATIVE.is_some() {
             let elf = program.executable(Target::DEFAULT).map_err(|e| e.message)?;
             let actual = run_native("utf8", &elf, &["all"])?;
             assert_eq!(actual.status.code(), Some(0));
@@ -848,5 +807,83 @@ fn mach_images_and_relocations() -> Result {
     let reloc = word(&corrupt, 32 + 72 + 56) as usize;
     corrupt[reloc + 7] ^= 0x40;
     assert!(rustcc::link(&[corrupt], vec![], t, true).is_err());
+    Ok(())
+}
+
+#[test]
+fn windows_image_and_objects() -> Result {
+    let target = Target::X86_64_WINDOWS;
+    let src = "#if !defined(_WIN64)||defined(__linux__)\n#error wrong OS\n#endif\nint x=42; int f(){return x;} int main(){return f()-42;}";
+    let unit = rustcc::Preprocessor::for_target(target)
+        .unwrap()
+        .process(src, "app.c", 0)
+        .unwrap();
+    let obj = rustcc::relocatable(vec![unit], target, true, false).unwrap();
+    assert_eq!(&obj[..4], &[0x64, 0x86, 4, 0]);
+    let exe = rustcc::link(std::slice::from_ref(&obj), vec![], target, true).unwrap();
+    assert_eq!(&exe[..2], b"MZ");
+    assert_eq!(&exe[128..134], b"PE\0\0\x64\x86");
+    assert_eq!(&exe[152..154], &[11, 2]);
+    assert!(exe.windows(13).any(|w| w == b"KERNEL32.dll\0"));
+    for &other in Target::ALL {
+        if other != target {
+            assert!(rustcc::link(std::slice::from_ref(&obj), vec![], other, true).is_err());
+        }
+    }
+    for cut in [0, 32, 192, obj.len() - 1] {
+        assert!(rustcc::link(&[obj[..cut].to_vec()], vec![], target, true).is_err());
+    }
+    let mut corrupt = obj;
+    let offset = u32::from_le_bytes(corrupt[44..48].try_into().unwrap()) as usize;
+    corrupt[offset + 8] = 0;
+    assert!(rustcc::link(&[corrupt], vec![], target, true).is_err());
+    Ok(())
+}
+
+#[test]
+fn native_paths_arguments_and_environment() -> Result {
+    if Target::NATIVE.is_none() {
+        return Ok(());
+    }
+    let root = std::env::temp_dir().join(format!("rustcc 目录 {}", std::process::id()));
+    fs::create_dir(&root)?;
+    let source = r#"#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+int main(int argc,char **argv){
+    if(argc!=6||strcmp(argv[1],"")||strcmp(argv[2],"a b")||
+       strcmp(argv[3],"c\\")||strcmp(argv[4],"q\"uote")||strcmp(argv[5],"中文🌍"))return 1;
+    const char *e=getenv("RUSTCC_CHECK");
+    if(!e||strcmp(e,"ok 🌍"))return 2;
+    FILE *f=fopen("原件 名.txt","wbx");
+    if(!f||fputs("42",f)<0||fclose(f))return 3;
+    if(fopen("原件 名.txt","wbx"))return 4;
+    if(rename("原件 名.txt","新名.txt"))return 5;
+    f=fopen("新名.txt","rb");
+    if(!f||fgetc(f)!='4'||fgetc(f)!='2'||fclose(f))return 6;
+    return remove("新名.txt");
+}"#;
+    fs::write(root.join("程序 x.c"), source)?;
+    let cmd =
+        std::env::var_os("RUSTCC_TEST_BIN").unwrap_or_else(|| env!("CARGO_BIN_EXE_rcc").into());
+    for args in [
+        &["-O2", "-c", "程序 x.c", "-o", "临时.obj"][..],
+        &["临时.obj", "-o", "测试.exe"],
+    ] {
+        let out = Command::new(&cmd)
+            .args(args)
+            .env_clear()
+            .current_dir(&root)
+            .output()?;
+        assert!(out.status.success(), "{out:?}");
+    }
+    let out = Command::new(root.join("测试.exe"))
+        .current_dir(&root)
+        .args(["", "a b", "c\\", "q\"uote", "中文🌍"])
+        .env("RUSTCC_CHECK", "ok 🌍")
+        .output()?;
+    assert!(out.status.success(), "{out:?}");
+    assert!(!root.join("新名.txt").exists());
+    fs::remove_dir_all(root)?;
     Ok(())
 }

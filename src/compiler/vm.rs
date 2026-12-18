@@ -671,6 +671,9 @@ impl Vm<'_> {
                 let flags = self.pop()?;
                 let p = self.ptr()?;
                 let name = self.string(p)?;
+                if flags & 128 != 0 && self.files.contains_key(&name) {
+                    return Ok(-17);
+                }
                 if flags & 64 == 0 && !self.files.contains_key(&name) {
                     return Ok(-1);
                 }

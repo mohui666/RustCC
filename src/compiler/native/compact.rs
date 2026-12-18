@@ -39,6 +39,12 @@ impl Encoder {
                 *pos = adjust(*pos);
             }
         }
+        for (pos, _) in self.imports.iter_mut().rev() {
+            if *pos < cuts[0].0 {
+                break;
+            }
+            *pos = adjust(*pos);
+        }
         let mut from = 0;
         let mut delta = 0;
         let mut next = 0;

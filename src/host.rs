@@ -141,7 +141,7 @@ pub fn entry() -> Result<u8> {
     let mut sources = Vec::new();
     let mut start = 0;
     for input in &inputs {
-        if input.ends_with(".o") {
+        if input.ends_with(".o") || input.ends_with(".obj") {
             if mode.is_some() {
                 return Err("rcc: object inputs require linking".into());
             }
@@ -222,7 +222,7 @@ pub fn entry() -> Result<u8> {
         report(warnings);
         publish(
             &inputs,
-            Path::new(output.as_deref().unwrap_or("a.out")),
+            Path::new(output.as_deref().unwrap_or(target.executable_name())),
             &bytes,
             true,
         )?;
@@ -249,7 +249,7 @@ pub fn entry() -> Result<u8> {
             let bytes = program.executable(target).map_err(diagnostic)?;
             publish(
                 &inputs,
-                Path::new(output.as_deref().unwrap_or("a.out")),
+                Path::new(output.as_deref().unwrap_or(target.executable_name())),
                 &bytes,
                 true,
             )?;

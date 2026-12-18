@@ -64,19 +64,14 @@ fn language_matrix() -> Result {
                     }
                     let image = program.executable(Target::DEFAULT).map_err(|e| e.message)?;
                     assert!(image.len() > 64);
-                    #[cfg(any(
-                        all(
-                            target_os = "linux",
-                            any(target_arch = "x86_64", target_arch = "aarch64")
-                        ),
-                        all(target_os = "macos", target_arch = "aarch64")
-                    ))]
-                    {
+                    if Target::NATIVE.is_some() {
+                        #[cfg(unix)]
                         use std::os::unix::fs::PermissionsExt;
                         let path = std::env::temp_dir()
-                            .join(format!("rcc-matrix-{}-{checks}", std::process::id()));
+                            .join(format!("rcc-matrix-{}-{checks}.exe", std::process::id()));
                         fs::File::create_new(&path)?;
                         fs::write(&path, image)?;
+                        #[cfg(unix)]
                         fs::set_permissions(&path, fs::Permissions::from_mode(0o700))?;
                         let run = Command::new(&path).output();
                         fs::remove_file(path)?;
@@ -141,16 +136,9 @@ fn cli_current_and_objects() -> Result {
         assert_eq!(out.stdout, format!("{version} OK\n").as_bytes());
         let obj = run(&[flag, "-c", "test.c"])?;
         assert!(obj.status.success(), "{mode} {obj:?}");
-        let link = run(&["test.o", "-o", "result"])?;
+        let link = run(&["test.o", "-o", "result.exe"])?;
         assert!(link.status.success(), "{mode} {link:?}");
-        #[cfg(any(
-            all(
-                target_os = "linux",
-                any(target_arch = "x86_64", target_arch = "aarch64")
-            ),
-            all(target_os = "macos", target_arch = "aarch64")
-        ))]
-        {
+        if Target::NATIVE.is_some() {
             let native = run_native(&dir)?;
             assert!(native.status.success());
             assert_eq!(native.stdout, out.stdout);
@@ -170,13 +158,6 @@ fn cli_current_and_objects() -> Result {
     fs::remove_dir_all(dir)?;
     Ok(())
 }
-#[cfg(any(
-    all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
-    ),
-    all(target_os = "macos", target_arch = "aarch64")
-))]
 fn run_native(dir: &std::path::Path) -> std::io::Result<std::process::Output> {
-    Command::new(dir.join("result")).output()
+    Command::new(dir.join("result.exe")).output()
 }

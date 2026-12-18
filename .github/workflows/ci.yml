@@ -20,6 +20,13 @@ jobs:
           ./scripts/c-testsuite
           ./scripts/lua-test
           codesign --verify --strict target/lua-macos
+      - if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          cargo build --release --locked --offline
+          export RCC=target/release/rcc.exe
+          bash scripts/c-testsuite
+          bash scripts/lua-test
   arm:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 20

@@ -14,6 +14,7 @@ pub enum OperatingSystem {
     Linux,
     RustLinux,
     MacOS,
+    Windows,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,6 +23,10 @@ pub struct Target {
     pub(crate) os: OperatingSystem,
 }
 impl Target {
+    pub const X86_64_WINDOWS: Self = Self {
+        arch: Architecture::X86_64,
+        os: OperatingSystem::Windows,
+    };
     pub const AARCH64_MACOS: Self = Self {
         arch: Architecture::Aarch64,
         os: OperatingSystem::MacOS,
@@ -39,18 +44,30 @@ impl Target {
     } else {
         Self::X86_64_LINUX
     };
-    pub const DEFAULT: Self = if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-        Self::AARCH64_MACOS
-    } else if cfg!(target_os = "none") {
-        Self::RustLinux
+    pub const NATIVE: Option<Self> = if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        Some(Self::AARCH64_MACOS)
+    } else if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
+        Some(Self::X86_64_WINDOWS)
+    } else if cfg!(all(target_os = "none", target_arch = "x86_64")) {
+        Some(Self::RustLinux)
+    } else if cfg!(all(
+        target_os = "linux",
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    )) {
+        Some(Self::Linux)
     } else {
-        Self::Linux
+        None
+    };
+    pub const DEFAULT: Self = match Self::NATIVE {
+        Some(target) => target,
+        None => Self::Linux,
     };
     pub const ALL: &'static [Self] = &[
         Self::X86_64_LINUX,
         Self::AARCH64_LINUX,
         Self::RustLinux,
         Self::AARCH64_MACOS,
+        Self::X86_64_WINDOWS,
     ];
     pub const fn linux(arch: Architecture) -> Self {
         Self {
@@ -68,17 +85,21 @@ impl Target {
         match (self.arch, self.os) {
             (Architecture::X86_64, OperatingSystem::Linux) => "x86_64-linux",
             (Architecture::Aarch64, OperatingSystem::Linux) => "aarch64-linux",
+            (_, OperatingSystem::Windows) => "x86_64-windows",
             (_, OperatingSystem::MacOS) => "aarch64-macos",
             (_, OperatingSystem::RustLinux) => "x86_64-rustlinux",
         }
     }
     pub fn parse(name: &str) -> Result<Self> {
         match name {
+            "native" => Self::NATIVE
+                .ok_or_else(|| error(0, "no native backend for this host, use --list-targets")),
             "linux" => Ok(Self::Linux),
             "rustlinux" => Ok(Self::RustLinux),
             "arm64-macos" | "aarch64-apple-darwin" | "arm64-apple-darwin" | "macos" => {
                 Ok(Self::AARCH64_MACOS)
             }
+            "windows" | "win64" | "x86_64-pc-windows" => Ok(Self::X86_64_WINDOWS),
             "arm64-linux" => Ok(Self::AARCH64_LINUX),
             _ => Self::ALL
                 .iter()
@@ -91,6 +112,12 @@ impl Target {
                     )
                 }),
         }
+    }
+    pub(crate) const fn is_windows(self) -> bool {
+        matches!(self.os, OperatingSystem::Windows)
+    }
+    pub const fn executable_name(self) -> &'static str {
+        if self.is_windows() { "a.exe" } else { "a.out" }
     }
     pub(crate) const fn is_macos(self) -> bool {
         matches!(self.os, OperatingSystem::MacOS)

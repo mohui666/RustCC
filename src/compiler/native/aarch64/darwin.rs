@@ -119,9 +119,6 @@ impl Arm<'_> {
         }
     }
     fn darwin_thread_exit(&mut self) {
-        let main = self.hole(0xb4000017);
-        self.emit(0x889ffeff); // stlr wzr,[x23] after destructors
-        self.here(main);
         self.imm(0, 0);
         self.import("pthread_exit");
         self.emit(0xd4200000);

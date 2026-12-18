@@ -19,6 +19,7 @@ use alloc::{
     vec::Vec,
 };
 use core::fmt::Write;
+mod coff;
 mod macho;
 
 // Float arguments and results carry binary32 object bits.
@@ -202,6 +203,8 @@ pub fn relocatable_with_warnings(
         obj.assembly(target)
     } else if target.is_macos() {
         macho::write(&obj, target)
+    } else if target.is_windows() {
+        coff::write(&obj, target)
     } else {
         Ok(obj.elf(target))
     }
@@ -223,6 +226,7 @@ fn tag(target: Target) -> u8 {
         crate::OperatingSystem::Linux => 0,
         crate::OperatingSystem::RustLinux => 1,
         crate::OperatingSystem::MacOS => 2,
+        crate::OperatingSystem::Windows => 3,
     }
 }
 impl Object {
@@ -456,6 +460,9 @@ fn string_at(table: &[u8], offset: usize) -> Result<&str> {
 fn read(b: &[u8], target: Target) -> Result<Object> {
     if target.is_macos() {
         return macho::read(b, target);
+    }
+    if target.is_windows() {
+        return coff::read(b, target);
     }
     if slice(b, 0, 7)? != b"\x7fELF\x02\x01\x01"
         || slice(b, 16, 4)? != [1, 0, target.machine(), 0]

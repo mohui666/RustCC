@@ -26,7 +26,7 @@ fi
 cd "$tmp"
 native=0
 case $(uname -sm) in
-    'Linux x86_64'|'Linux aarch64'|'Darwin arm64') native=1;;
+    'Linux x86_64'|'Linux aarch64'|'Darwin arm64'|MINGW*' x86_64'|MSYS*' x86_64') native=1;;
 esac
 limit() {
     if command -v timeout >/dev/null; then timeout 30 "$@"
@@ -38,7 +38,7 @@ rcc() { env -i PATH=/no-tools "$bin" "$@" </dev/null; }
 run() {
     rcc "${flags[@]}" --run "$file" >vm.out 2>diagnostic && cmp -s vm.out "$file.expected" || return 1
     if (( native )); then
-        rcc "${flags[@]}" "$file" -o executable 2>diagnostic && limit ./executable </dev/null >native.out &&
+        rcc "${flags[@]}" "$file" -o executable.exe 2>diagnostic && limit ./executable.exe </dev/null >native.out &&
             cmp -s native.out "$file.expected" || return 1
     fi
 }

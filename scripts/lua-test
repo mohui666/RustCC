@@ -26,7 +26,16 @@ done
 echo "Compiling ${#units[@]} unmodified C files"
 program=$(cat tests/workload.lua)
 rcc() { PATH=/nonexistent "$RCC" "${units[@]}" "$@"; }
-rcc --run -- -e "$program" | grep -Fx 'Lua 5.1 workload OK'
+case $(uname -s) in
+    MINGW*|MSYS*)
+        # Select Lua's portable library configuration on Windows. Its
+        # default DLL loader additionally requires the Win32 SDK headers.
+        rcc -DLUA_ANSI --run -- -e "$program" | grep -Fx 'Lua 5.1 workload OK'
+        rcc -DLUA_ANSI --target windows -o target/lua.exe
+        target/lua.exe -e "$program" | grep -Fx 'Lua 5.1 workload OK'
+        ;;
+    *) rcc --run -- -e "$program" | grep -Fx 'Lua 5.1 workload OK';;
+esac
 for unit in "${units[@]}"; do
     PATH=/nonexistent "$RCC" --target rustlinux -c "$unit" -o "$src/$(basename "$unit" .c).o"
 done
