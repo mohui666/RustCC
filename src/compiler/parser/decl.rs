@@ -25,7 +25,7 @@ impl Compiler {
     pub(super) fn is_type(&self) -> bool {
         matches!(
             self.s(),
-            "_Atomic" | "_Bool" | "_Thread_local" | "thread_local"
+            "_Atomic" | "_Bool" | "_Complex" | "_Thread_local" | "thread_local"
         ) || matches!(self.s(), "inline" | "restrict")
             || matches!(self.s(), "_Static_assert" | "_Noreturn" | "_Alignas")
             || matches!(
@@ -74,6 +74,7 @@ impl Compiler {
         let mut frozen = false;
         let mut atomic = false;
         let mut thread = false;
+        let mut is_complex = false;
         let mut incompatible = false;
         let mut width = None;
         let mut auto = false;
@@ -222,6 +223,12 @@ impl Compiler {
                     continue;
                 }
                 "int" => base = Some(INT),
+                "_Complex" => {
+                    if is_complex {
+                        return Err(self.err("duplicate _Complex specifier"));
+                    }
+                    is_complex = true;
+                }
                 "float" => base = Some(FLOAT),
                 "double" => base = Some(DOUBLE),
                 "void" => base = Some(VOID),
@@ -285,6 +292,14 @@ impl Compiler {
             CHAR if sign => SCHAR,
             DOUBLE if long => LDOUBLE,
             t => t,
+        };
+        let ty = if is_complex {
+            if !matches!(ty, FLOAT | DOUBLE | LDOUBLE) {
+                return Err(self.err("_Complex requires float, double or long double"));
+            }
+            ty - FLOAT + CFLOAT
+        } else {
+            ty
         };
         let ty = if !atomic {
             ty
@@ -864,7 +879,7 @@ impl Compiler {
         self.ret = ret;
         self.f.params = params.len();
         self.f.variadic = varargs;
-        self.f.returns_record = self.types.record(ret);
+        self.f.returns_record = self.types.indirect(ret);
         self.f.volatile = self.volatile;
         self.f.runtime = self.runtime;
         self.labels.clear();
@@ -893,7 +908,7 @@ impl Compiler {
             self.f.labels = init.labels;
         }
         for (i, p) in params.iter().enumerate() {
-            if self.types.record(self.types.unqualified(p.ty)) {
+            if self.types.indirect(self.types.unqualified(p.ty)) {
                 let n = self.types.size(p.ty);
                 let temp = self.slot(n)?;
                 self.emit(Addr(temp));
@@ -976,7 +991,11 @@ impl Compiler {
         };
         let loc = if frozen {
             let index = self.constants.len();
-            if self.types.record(ty) {
+            if complex(ty) {
+                self.constants.push(BTreeMap::new());
+                self.const_complex(mark, actual, ty, index, 0)?;
+                self.f.ops.insert(mark, addr);
+            } else if self.types.record(ty) {
                 let src = rhs
                     .frozen
                     .ok_or_else(|| self.err("not a constant expression"))?;

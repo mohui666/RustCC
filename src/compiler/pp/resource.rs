@@ -20,6 +20,18 @@ pub(super) fn group<'a>(t: &'a [Word], i: &mut usize, at: usize) -> Result<&'a [
     Err(error(at, "unterminated token group"))
 }
 impl Preprocessor {
+    // A literal angle-bracket header name is one preprocessing token.
+    // Only a computed name and any trailing embed arguments expand macros.
+    pub(super) fn resource_tokens(&self, t: &[Word]) -> Result<Vec<Word>> {
+        let len = if t.first().is_some_and(|w| w.s == "<") {
+            t.iter().position(|w| w.s == ">").map_or(t.len(), |i| i + 1)
+        } else {
+            0
+        };
+        let mut words = t[..len].to_vec();
+        words.extend(self.expand(&t[len..], &mut Vec::new())?);
+        Ok(words)
+    }
     // Quoted names start relative to the including source. Both targets
     // search explicit include directories before the built-in headers.
     pub(super) fn external(

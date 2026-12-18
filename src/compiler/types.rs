@@ -18,9 +18,22 @@ pub const FLOAT: T = 13;
 pub const DOUBLE: T = 14;
 pub const LDOUBLE: T = 15;
 pub const NULLPTR: T = 16;
+pub const CFLOAT: T = 17;
+pub const CDOUBLE: T = 18;
+pub const CLDOUBLE: T = 19;
+
+pub fn complex(t: T) -> bool {
+    (CFLOAT..=CLDOUBLE).contains(&t)
+}
+pub fn component(t: T) -> T {
+    if complex(t) { t - CFLOAT + FLOAT } else { t }
+}
+pub fn arithmetic(t: T) -> bool {
+    integral(t) || (FLOAT..=LDOUBLE).contains(&t) || complex(t)
+}
 // Reserve a stable pair of scalar IDs per precision. The storage kind is
 // distinct from the arithmetic width for non-power-of-two integers.
-const BIT_BASE: T = NULLPTR + 1;
+const BIT_BASE: T = CLDOUBLE + 1;
 pub fn bit_type(width: usize, unsigned: bool) -> T {
     BIT_BASE + 2 * (width - 1) + usize::from(unsigned)
 }
@@ -56,6 +69,7 @@ pub struct Param {
 pub enum Type {
     Void,
     Scalar(K),
+    Complex(T),
     Atomic(T),
     Ptr(T, bool),
     // Element type and frame slot holding the evaluated byte count.
@@ -100,6 +114,9 @@ impl Default for Types {
             Scalar(K::D),
             Scalar(K::D),
             Scalar(K::UL),
+            Complex(FLOAT),
+            Complex(DOUBLE),
+            Complex(LDOUBLE),
         ];
         for width in 1..=64 {
             let (a, b) = match width {
@@ -173,6 +190,7 @@ impl Types {
     pub fn size(&self, t: T) -> usize {
         match self[t] {
             Type::Atomic(x) => self.size(x),
+            Type::Complex(real) => 2 * self.size(real),
             Type::Array(elem, n) => self.size(elem).saturating_mul(n),
             Type::Record { size, .. } => size,
             Type::Void | Type::Function { .. } => 0,
@@ -181,7 +199,10 @@ impl Types {
     }
     pub fn align(&self, t: T) -> usize {
         match self[t] {
-            Type::Atomic(elem) | Type::Array(elem, _) | Type::Vla(elem, _) => self.align(elem),
+            Type::Atomic(elem)
+            | Type::Complex(elem)
+            | Type::Array(elem, _)
+            | Type::Vla(elem, _) => self.align(elem),
             Type::Record { align, .. } => align,
             _ => self.size(t).max(1),
         }
@@ -244,6 +265,9 @@ impl Types {
         }
         None
     }
+    pub fn indirect(&self, t: T) -> bool {
+        complex(t) || self.record(t)
+    }
     pub fn record(&self, t: T) -> bool {
         matches!(self[t], Type::Record { .. })
     }
@@ -298,6 +322,9 @@ pub fn promote(t: T) -> T {
     if (BOOL..INT).contains(&t) { INT } else { t }
 }
 pub fn common(a: T, b: T) -> T {
+    if complex(a) || complex(b) {
+        return common(component(a), component(b)) - FLOAT + CFLOAT;
+    }
     if precision(a).is_some() || precision(b).is_some() {
         let a = promote(a);
         let b = promote(b);

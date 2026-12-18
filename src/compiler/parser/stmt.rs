@@ -157,7 +157,7 @@ impl Compiler {
                 self.convert(t, self.ret)?;
                 self.need(";")?;
             }
-            if self.types.record(self.ret) {
+            if self.types.indirect(self.ret) {
                 self.emit(RetCopy(self.types.size(self.ret)));
             } else {
                 self.emit(Ret);

@@ -1,4 +1,5 @@
 # Imported declarations by header. $ denotes a tag. Build adds generated <stdbit.h> and math variants.
+complex	cacos casin catan ccos csin ctan cacosh casinh catanh ccosh csinh ctanh cexp clog cabs cpow csqrt carg cimag conj cproj creal
 ctype	isalnum isalpha isblank iscntrl isdigit isgraph islower isprint ispunct isspace isupper isxdigit tolower toupper
 fenv	fenv_t fexcept_t femode_t feclearexcept fegetenv fegetexceptflag fegetmode fegetround feholdexcept feraiseexcept fesetenv fesetexcept fesetexceptflag fesetmode fesetround fetestexcept fetestexceptflag feupdateenv
 inttypes	imaxdiv_t imaxabs imaxdiv strtoimax strtoumax wcstoimax wcstoumax

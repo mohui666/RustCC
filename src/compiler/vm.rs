@@ -259,12 +259,27 @@ impl Vm<'_> {
             let op = *self.module.funcs[f.id].ops.get(f.pc).ok_or_else(fault)?;
             match op {
                 Kst(x) => self.push(x),
+                SquareRoot => {
+                    let x = f64::from_bits(self.pop()? as u64);
+                    if x < 0.0 {
+                        self.fp |= 1;
+                    }
+                    self.push(x.sqrt().to_bits() as i64);
+                }
                 LeadingZeros => {
                     let x = self.pop()?;
                     self.push(i64::from(x.leading_zeros()));
                 }
                 Addr(n) => self.push((f.end - n) as i64),
                 Global(n) => self.push(n as i64),
+                Pair(kind, slot) => {
+                    let y = self.pop()?;
+                    let x = self.pop()?;
+                    let p = f.end - slot;
+                    self.write(p, kind, x)?;
+                    self.write(p + kind.size(), kind, y)?;
+                    self.push(p as i64);
+                }
                 ThreadLocal(n) => {
                     let src = self.ptr()?;
                     let p = src + (n + 8) * ((self.thread as usize & 15) + 1);

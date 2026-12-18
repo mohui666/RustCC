@@ -18,42 +18,6 @@ impl Compiler {
         }
         self.fold(start)
     }
-    pub(super) fn fold(&mut self, start: usize) -> Result<i64> {
-        let ops = self.f.ops.split_off(start);
-        let mut values = Vec::new();
-        let mut pc = 0;
-        let invalid = || self.err("not a constant expression");
-        while let Some(&op) = ops.get(pc) {
-            pc += 1;
-            match op {
-                Kst(v) => values.push(v),
-                Bin(b, k) => {
-                    let y = values.pop().ok_or_else(invalid)?;
-                    let x = values.pop().ok_or_else(invalid)?;
-                    values.push(b.eval(k, x, y).ok_or_else(invalid)?);
-                }
-                Cast(a, b) => {
-                    let v = values.pop().ok_or_else(invalid)?;
-                    values.push(a.cast(v, b));
-                }
-                Jz(label) | Jump(label) => {
-                    if matches!(op, Jump(_)) || values.pop().ok_or_else(invalid)? == 0 {
-                        pc += ops[pc..]
-                            .iter()
-                            .position(|&x| matches!(x,Label(n) if n==label))
-                            .ok_or_else(invalid)?
-                            + 1;
-                    }
-                }
-                Label(_) => {}
-                _ => return Err(invalid()),
-            }
-        }
-        match values.as_slice() {
-            [v] => Ok(*v),
-            _ => Err(invalid()),
-        }
-    }
     pub(super) fn string_type(&self) -> Option<T> {
         let (prefix, _) = self.s().split_once('"')?;
         match prefix {
@@ -102,6 +66,19 @@ impl Compiler {
             Type::Vla(t, _) | Type::Array(t, _) => return Ok(self.types.pointer(t, e.readonly)),
             Type::Function { .. } => return Ok(self.types.ptr(e.ty)),
             Type::Record { .. } => return Ok(e.ty),
+            Type::Complex(t) => {
+                if let Some(frozen) = e.frozen {
+                    let members = &self.constants[frozen.object];
+                    let x = *members.get(&(frozen.offset, 0)).unwrap_or(&0);
+                    let y = *members
+                        .get(&(frozen.offset + self.types.size(t), 0))
+                        .unwrap_or(&0);
+                    self.f.ops.truncate(frozen.start);
+                    self.f.ops.extend([Kst(x), Kst(y)]);
+                    self.pair(e.ty)?;
+                }
+                return Ok(e.ty);
+            }
             _ => {}
         }
         if let Some(frozen) = e.frozen {
@@ -139,7 +116,7 @@ impl Compiler {
             self.atomic_write(base, false)?;
             return Ok(());
         }
-        if self.types.record(e.ty) {
+        if self.types.indirect(e.ty) {
             self.emit(Copy(self.types.size(e.ty)));
             return Ok(());
         }
@@ -223,6 +200,9 @@ impl Compiler {
         if from == to || to == VOID {
             return Ok(());
         }
+        if complex(from) || complex(to) {
+            return self.convert_complex(from, to);
+        }
         if from == VOID || self.types.record(from) || self.types.record(to) {
             return Err(self.err("incompatible value"));
         }
@@ -269,6 +249,9 @@ impl Compiler {
         let t = self.load(e)?;
         if t == VOID || self.types.record(t) {
             return Err(self.err("condition needs a scalar"));
+        }
+        if complex(t) {
+            return self.convert_complex(t, BOOL);
         }
         if self.types.kind(t).real() {
             self.f.ops.extend([Kst(0), Bin(B::Ne, K::D)]);
@@ -344,19 +327,15 @@ impl Compiler {
                         self.types.pointer(pointee, qa || qb)
                     }
                     _ if yes == no => yes,
-                    _ if (integral(yes) || self.types.kind(yes).real())
-                        && (integral(no) || self.types.kind(no).real()) =>
-                    {
-                        common(yes, no)
-                    }
+                    _ if arithmetic(yes) && arithmetic(no) => common(yes, no),
                     _ => return Err(self.err("invalid conditional operands")),
                 };
-                let k = self.types.kind(ty);
-                if yes != ty {
-                    self.f.ops.insert(patch, Cast(self.types.kind(yes), k));
-                }
-                if no != ty {
-                    self.emit(Cast(self.types.kind(no), k));
+                if arithmetic(ty) {
+                    self.convert(no, ty)?;
+                    let end_no = self.f.ops.len();
+                    self.convert(yes, ty)?;
+                    let extra = self.f.ops.len() - end_no;
+                    self.f.ops[patch..].rotate_right(extra);
                 }
                 self.emit(Label(end));
                 lhs = val(ty);
@@ -394,6 +373,9 @@ impl Compiler {
         self.combine(a, b, op, mark)
     }
     pub(super) fn combine(&mut self, a: T, b: T, op: B, mark: usize) -> Result<T> {
+        if complex(a) || complex(b) {
+            return self.complex_binary(a, b, op);
+        }
         if a == VOID || b == VOID || self.types.record(a) || self.types.record(b) {
             return Err(self.err("invalid operands"));
         }
@@ -473,6 +455,9 @@ impl Compiler {
         Ok(if op.comparison() { INT } else { ty })
     }
     fn update(&mut self, e: Expr, inc: bool, post: bool) -> Result<Expr> {
+        if self.types.indirect(self.types.unqualified(e.ty)) {
+            return Err(self.err("increment requires a real or pointer operand"));
+        }
         if matches!(self.types[e.ty], Type::Atomic(_)) {
             self.emit(Kst(1));
             return self.atomic_modify(e, if inc { B::Add } else { B::Sub }, INT, post);
@@ -594,7 +579,7 @@ impl Compiler {
                 }
                 let rhs = self.expr(13)?;
                 let from = self.load(rhs)?;
-                if t == BOOL || t == NULLPTR || from == NULLPTR {
+                if t == BOOL || t == NULLPTR || from == NULLPTR || complex(from) || complex(t) {
                     self.convert(from, t)?;
                 } else if t != VOID {
                     self.emit(Cast(self.types.kind(from), self.types.kind(t)));
@@ -634,6 +619,15 @@ impl Compiler {
                 }
                 _ => {
                     let ty = promote(self.load(e)?);
+                    if complex(ty) {
+                        if op == "~" {
+                            return Err(self.err("integer required"));
+                        }
+                        if op == "-" {
+                            self.negate_complex(ty)?;
+                        }
+                        return Ok(val(ty));
+                    }
                     if ty > LDOUBLE && precision(ty).is_none() || ty == VOID {
                         return Err(self.err("invalid unary operand"));
                     }
@@ -781,7 +775,7 @@ impl Compiler {
         if (required > 0 && argc <= required) || argc < params.len() {
             return Err(self.err("missing arguments"));
         }
-        if self.types.record(ret) {
+        if self.types.indirect(ret) {
             let offset = self.slot(self.types.size(ret))?;
             self.emit(Addr(offset));
             argc += 1;
@@ -1054,6 +1048,21 @@ impl Compiler {
         }
         let at = self.at();
         let name = self.id()?;
+        if matches!(
+            name.as_str(),
+            "__rcc_cmplx" | "__rcc_cmplxf" | "__rcc_cmplxl" | "__rcc_imag" | "__rcc_real"
+        ) {
+            return self.complex_builtin(&name);
+        }
+        if self.runtime && name == "__rcc_sqrt" {
+            self.need("(")?;
+            let a = self.expr(1)?;
+            let t = self.load(a)?;
+            self.convert(t, DOUBLE)?;
+            self.need(")")?;
+            self.emit(SquareRoot);
+            return Ok(val(DOUBLE));
+        }
         if let Some(op) = name.strip_prefix("__rcc_atomic_") {
             return self.atomic_builtin(op);
         }
@@ -1090,8 +1099,12 @@ impl Compiler {
                 _ => self.types.ptr(VOID),
             }));
         }
-        if self.runtime && name == "__rcc_power_table" {
-            let bytes = include_bytes!(concat!(env!("OUT_DIR"), "/powers.bin"));
+        if self.runtime && matches!(name.as_str(), "__rcc_power_table" | "__rcc_two_over_pi") {
+            let bytes: &[u8] = if name == "__rcc_two_over_pi" {
+                include_bytes!(concat!(env!("OUT_DIR"), "/invpi.bin"))
+            } else {
+                include_bytes!(concat!(env!("OUT_DIR"), "/powers.bin"))
+            };
             let p = self.module.data(bytes);
             self.emit(Global(p));
             return Ok(val(self.types.pointer(ULONG, true)));
@@ -1121,7 +1134,7 @@ impl Compiler {
             self.need(",")?;
             let ty = self.type_name()?;
             self.need(")")?;
-            if self.types.record(ty) {
+            if self.types.indirect(ty) {
                 self.emit(Load(K::UL));
             } else {
                 self.emit(Load(self.types.kind(ty)));

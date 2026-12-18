@@ -361,8 +361,27 @@ impl Encoder {
             }
             match op {
                 Atomic(a) => self.atomic(a),
+                Pair(kind, slot) => {
+                    // The top of the expression stack is [imaginary,real].
+                    // Swap lanes and store the object in [real,imaginary] order.
+                    self.raw(&[0x48, 0x8d]);
+                    self.frame_offset(slot);
+                    self.raw(&[
+                        0x66, 0x0f, 0x10, 0x04, 0x24, 0x66, 0x0f, 0xc6, 0xc0, 1, 0x48, 0x83, 0xc4,
+                        16,
+                    ]);
+                    if kind == K::F {
+                        self.raw(&[0x66, 0x0f, 0x5a, 0xc0, 0x66, 0x0f, 0xd6, 0]);
+                    } else {
+                        self.raw(&[0x66, 0x0f, 0x11, 0]);
+                    }
+                    self.raw(&[0x50]);
+                }
                 ThreadLocal(n) => self.thread_local(n),
                 Memory(op) => self.byte_operation(op),
+                SquareRoot => {
+                    self.raw(&[0xf2, 0x0f, 0x51, 0x04, 0x24, 0xf2, 0x0f, 0x11, 0x04, 0x24])
+                }
                 LeadingZeros => {
                     // BSR is part of baseline x86-64. Its zero operand
                     // leaves the result undefined, so handle that separately.

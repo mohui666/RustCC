@@ -227,8 +227,12 @@ pub enum Op {
     Memory(Bytes),
     Atomic(A),
     ThreadLocal(usize),
+    // Pop imaginary and real values. Return a pointer to the two
+    // consecutive components in the destination slot.
+    Pair(K, usize),
     Kst(i64),
     LeadingZeros,
+    SquareRoot,
     Addr(usize),
     Global(usize),
     Func(usize),

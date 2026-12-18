@@ -28,6 +28,7 @@ fn main() {
     let dest = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
     unicode_tables(&dest);
     std::fs::write(dest.join("powers.bin"), decimal_powers()).unwrap();
+    std::fs::write(dest.join("invpi.bin"), two_over_pi()).unwrap();
     let mut cases = String::new();
     for line in include_str!("../tests/standards.tsv")
         .lines()
@@ -43,8 +44,34 @@ fn main() {
     }
     std::fs::write(dest.join("features.tsv"), cases).unwrap();
     let mut generic = String::from(
-        "#ifndef __RCC_TGMATH\n#define __RCC_TGMATH\n#include <math.h>\n#define __STDC_VERSION_TGMATH_H__ __STDC_VERSION__\n",
+        "#ifndef __RCC_TGMATH\n#define __RCC_TGMATH\n#include <math.h>\n#include <complex.h>\n#define __STDC_VERSION_TGMATH_H__ __STDC_VERSION__\n",
     );
+    let complex = include_str!("../src/libc/exports.tsv")
+        .lines()
+        .find_map(|line| line.strip_prefix("complex\t"))
+        .unwrap();
+    for name in complex.split_whitespace() {
+        let real = matches!(name, "cabs" | "carg" | "cimag" | "creal");
+        if matches!(name, "carg" | "cimag" | "conj" | "cproj" | "creal") {
+            let control = math_control("x");
+            generic.push_str(&format!("#define {name}(x) _Generic(({control}),float:{name}f,float _Complex:{name}f,long double:{name}l,long double _Complex:{name}l,default:{name})(x)\n"));
+        }
+        for (suffix, ty) in [("f", "float"), ("l", "long double")] {
+            let ret = if real {
+                ty.to_string()
+            } else {
+                format!("{ty} _Complex")
+            };
+            let (extra, arg) = if name == "cpow" {
+                (format!(",{ty} _Complex y"), ",y")
+            } else {
+                (String::new(), "")
+            };
+            runtime.push_str(&format!(
+                "/*@*/\n{ret} {name}{suffix}({ty} _Complex x{extra}){{return {name}(x{arg});}}\n"
+            ));
+        }
+    }
     for (args, names) in [
         (
             "x",
@@ -64,7 +91,19 @@ fn main() {
     ] {
         for name in names.split_whitespace() {
             let control = math_control(args);
-            generic.push_str(&format!("#define {name}({args}) _Generic(({control}),float:{name}f,long double:{name}l,default:{name})({args})\n"));
+            let cname = if name == "fabs" {
+                "cabs".to_string()
+            } else {
+                format!("c{name}")
+            };
+            let cases = if complex.split_whitespace().any(|c| c == cname) {
+                format!(
+                    "float _Complex:{cname}f,double _Complex:{cname},long double _Complex:{cname}l,"
+                )
+            } else {
+                String::new()
+            };
+            generic.push_str(&format!("#define {name}({args}) _Generic(({control}),{cases}float:{name}f,long double:{name}l,default:{name})({args})\n"));
             for (suffix, ty) in [("f", "float"), ("l", "long double")] {
                 if suffix == "f"
                     && matches!(
@@ -182,7 +221,7 @@ fn main() {
         let (header, names) = row.split_once('\t').unwrap();
         let mut names: Vec<_> = names.split_whitespace().filter(|&s| s != "-").collect();
         match header {
-            "math" => {
+            "math" | "complex" => {
                 let base = names.clone();
                 names.extend(functions.keys().copied().filter(|n| {
                     n.strip_suffix(['f', 'l'])
@@ -268,7 +307,7 @@ fn main() {
 fn math_control(args: &str) -> String {
     args.split(',')
         .filter(|p| matches!(*p, "x" | "y" | "z"))
-        .map(|p| format!("_Generic(({p}),float:0.0f,long double:0.0L,default:0.0)"))
+        .map(|p| format!("_Generic(({p}),float:0.0f,long double:0.0L,float _Complex:(float _Complex)0,double _Complex:(double _Complex)0,long double _Complex:(long double _Complex)0,default:0.0)"))
         .collect::<Vec<_>>()
         .join("+")
 }
@@ -378,4 +417,59 @@ fn unicode_tables(dest: &std::path::Path) {
         "static PROPS:&[u32]=&{ranges:?};\nstatic PAIRS:&[(u32,u32,u32)]=&{pairs:?};\nstatic COMPOSE:&[u16]=&{compose:?};\n"
     );
     std::fs::write(dest.join("unicode.rs"), source).unwrap();
+}
+
+// Machin's identity: pi/2 = 8 atan(1/5) - 2 atan(1/239).
+// Fixed point with 96 guard bits, little-endian words. Long division
+// yields floor(2^1280 * 2/pi), enough for range reduction even at DBL_MAX.
+fn two_over_pi() -> Vec<u8> {
+    const N: usize = 44;
+    type Number = [u32; N];
+    fn divide(a: &mut Number, divisor: u32) {
+        let mut r = 0u64;
+        for x in a.iter_mut().rev() {
+            r = (r << 32) | u64::from(*x);
+            *x = (r / u64::from(divisor)) as u32;
+            r %= u64::from(divisor);
+        }
+    }
+    fn add(a: &mut Number, b: &Number, subtract: bool) {
+        let mut carry = 0i64;
+        for (x, y) in a.iter_mut().zip(b) {
+            let v = i64::from(*y);
+            carry += i64::from(*x) + if subtract { -v } else { v };
+            *x = carry as u32;
+            carry >>= 32;
+        }
+        assert_eq!(carry, 0);
+    }
+    let mut denominator = [0; N];
+    for (div, scale, negative) in [(5, 8, false), (239, 2, true)] {
+        let mut part = [0; N];
+        part[N - 1] = scale;
+        divide(&mut part, div);
+        for i in 0.. {
+            if part == [0; N] {
+                break;
+            }
+            let mut term = part;
+            divide(&mut term, 2 * i + 1);
+            add(&mut denominator, &term, negative ^ (i % 2 == 1));
+            divide(&mut part, div * div);
+        }
+    }
+    let mut r = [0u32; N];
+    r[N - 1] = 1;
+    let mut out = [0u8; 160];
+    for bit in (0..1280).rev() {
+        let copy = r;
+        add(&mut r, &copy, false);
+        if r.iter().rev().cmp(denominator.iter().rev()).is_ge() {
+            add(&mut r, &denominator, true);
+            out[bit / 8] |= 1 << (bit % 8);
+        }
+    }
+    assert_eq!(&out[152..], &0xa2f9836e4e441529u64.to_le_bytes());
+    assert_eq!(&out[..8], &0xf0cfbc209af4361du64.to_le_bytes());
+    out.to_vec()
 }

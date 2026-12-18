@@ -27,6 +27,7 @@ pub fn header(name: &str) -> Option<&'static str> {
         "stdnoreturn.h" => h!("stdnoreturn.h"),
         "assert.h" => h!("assert.h"),
         "ctype.h" => h!("ctype.h"),
+        "complex.h" => h!("complex.h"),
         "errno.h" => h!("errno.h"),
         "float.h" => h!("float.h"),
         "limits.h" => h!("limits.h"),
@@ -148,11 +149,20 @@ pub fn select(units: &[Vec<Word>]) -> Result<(Vec<Word>, Vec<&'static str>)> {
             selected[id] = true;
         }
     };
+    let (mut complex, mut product, mut quotient) = (false, false, false);
     let mut threads = false;
     let mut plain = true;
     let mut real = true;
     for unit in units {
         for (i, w) in unit.iter().enumerate() {
+            match w.s.as_str() {
+                "_Complex" | "__rcc_cmplxf" | "__rcc_cmplx" | "__rcc_cmplxl" | "\"complex\"" => {
+                    complex = true
+                }
+                "*" | "*=" => product = true,
+                "/" | "/=" => quotient = true,
+                _ => {}
+            }
             if w.s == "\"threads\"" {
                 threads = true;
             }
@@ -174,6 +184,14 @@ pub fn select(units: &[Vec<Word>]) -> Result<(Vec<Word>, Vec<&'static str>)> {
                     name => request(name),
                 }
             }
+        }
+    }
+    if complex {
+        if product {
+            request("__rcc_cprod");
+        }
+        if quotient {
+            request("__rcc_cquot");
         }
     }
     let mut declarations = String::new();

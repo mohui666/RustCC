@@ -267,7 +267,6 @@ mod resource;
 impl Preprocessor {
     pub fn new() -> Result<Self> {
         let mut pp = Self::default();
-        pp.process("#define __STDC_NO_COMPLEX__ 1\n", "<builtins>", 0)?;
         pp.process("#define __STDC_EMBED_NOT_FOUND__ 0\n#define __STDC_EMBED_FOUND__ 1\n#define __STDC_EMBED_EMPTY__ 2\n","<builtins>",0)?;
         Ok(pp)
     }
@@ -314,6 +313,16 @@ impl Preprocessor {
             i += 1;
             let at = tok.at;
             let name = &tok.s;
+            if matches!(name.as_str(), "__has_include" | "__has_embed")
+                && t.get(i).is_some_and(|w| w.s == "(")
+                && t.get(i + 1).is_some_and(|w| w.s == "<")
+                && let Some(n) = t[i + 1..].iter().position(|w| w.s == ">")
+            {
+                let end = i + n + 2;
+                out.extend_from_slice(&t[i - 1..end]);
+                i = end;
+                continue;
+            }
             let builtin = match name.as_str() {
                 "__LINE__" => Some(
                     self.lines
@@ -677,11 +686,11 @@ impl Preprocessor {
                         }
                     }
                     "embed" => {
-                        let spec = self.expand(t, &mut Vec::new())?;
+                        let spec = self.resource_tokens(t)?;
                         self.resource(&spec, pos, Some(&mut out))?;
                     }
                     "include" => {
-                        let spec = spelling(&self.expand(t, &mut Vec::new())?);
+                        let spec = spelling(&self.resource_tokens(t)?);
                         let name = header_name(&spec, pos)?;
                         if let Some((file, bytes)) =
                             self.external(name, spec.starts_with('"'), usize::MAX, pos)?

@@ -1091,23 +1091,35 @@ double floor(double x){double i,r=modf(x,&i);return r<0?i-1:i;}
 double fmod(double x,double y){int q;return __rcc_remquo(x,y,&q,0);}
 /*@*/
 double frexp(double v,int *exp){
-    int n=0;if(v!=0){while(fabs(v)>=1&&n<1024){v*=0.5;n++;}while(fabs(v)<0.5&&n>-1074){v*=2;n--;}}
-    *exp=n;return v;
+    union {double d;unsigned long bits;} u;
+    int e,shift=0;
+    u.d=v;e=(u.bits>>52)&2047;
+    if(!v||e==2047){*exp=0;return v;}
+    if(!e){u.d=v*0x1p54;shift=54;e=(u.bits>>52)&2047;}
+    *exp=e-1022-shift;
+    u.bits=(u.bits&0x800fffffffffffffUL)|0x3fe0000000000000UL;
+    return u.d;
 }
 /*@*/
 double ldexp(double v,int e){
-    if(v==0)return v;
-    if(e>2100){__rcc_errno=34;return __rcc_inf;}
-    if(e< -2100)return 0;
-    while(e>0){v*=2;e--;}while(e<0){v*=0.5;e++;}return v;
+    union {double d;unsigned long bits;} u;
+    int a;
+    u.d=v;a=(u.bits>>52)&2047;
+    if(!v||!e||a==2047)return v;
+    if(!a){u.d=v*0x1p54;a=((u.bits>>52)&2047)-54;}
+    a+=e>2200?2200:e< -2200?-2200:e;
+    if(a>=2047){__rcc_errno=34;return copysign(0x1p1023,v)*0x1p1023;}
+    if(a< -53){__rcc_errno=34;return copysign(0x1p-1022,v)*0x1p-1022;}
+    u.bits=(u.bits&0x800fffffffffffffUL)|((unsigned long)(a<=0?a+54:a)<<52);
+    if(a>0)return u.d;
+    v=u.d*0x1p-54;
+    if(!v)__rcc_errno=34;
+    return v;
 }
 /*@*/
 double sqrt(double x){
-    int e,i;double a,r=1;
-    if(x<0){__rcc_errno=33;return __rcc_nan;}if(!x||x==__rcc_inf)return x;
-    a=frexp(x,&e);if(e%2){a*=2;e--;}
-    for(i=0;i<7;i++)r=(r+a/r)*0.5;
-    return ldexp(r,e/2);
+    if(x<0)__rcc_errno=33;
+    return __rcc_sqrt(x);
 }
 /*@*/
 double exp(double x){
@@ -1139,23 +1151,80 @@ double pow(double x,double y){
     if(x<0){__rcc_errno=33;return 0;}return exp(y*log(x));
 }
 /*@*/
-double sin(double x){
-    double t,r;int i;
-    x=fmod(x,6.283185307179586);
-    if(x>3.141592653589793)x-=6.283185307179586;
-    if(x< -3.141592653589793)x+=6.283185307179586;
-    if(x>1.5707963267948966)x=3.141592653589793-x;
-    if(x< -1.5707963267948966)x= -3.141592653589793-x;
-    t=x;r=t;
-    for(i=2;i<=24;i+=2){t*= -x*x/(i*(i+1));r+=t;}return r;
+double __rcc_reduce(double x,int *quadrant){
+    const unsigned long *inv=__rcc_two_over_pi;
+    unsigned long m,p[22],w[4],carry=0,t;
+    int i,e,pos,shift,up;
+    double f;
+    if(x<=0x1.921fb54442d18p-1){*quadrant=0;return x;}
+    if(x<0x1p18){
+        i=(int)(x*0x1.45f306dc9c883p-1+0.5);
+        *quadrant=i&3;
+        return ((x-i*0xc90fdaa2p-31)-i*0x85a308d3p-65)-i*0x13198a2e037073p-121;
+    }
+    m=__rcc_sig(x,&e);
+    for(i=0;i<20;i++){
+        t=m*inv[i];p[i]=t+carry;
+        carry=__rcc_mul_high(m,inv[i])+(p[i]<t);
+    }
+    p[20]=carry;p[21]=0;
+    pos=(1280-e)/64;shift=(1280-e)%64;
+    for(i=0;i<4;i++){
+        w[i]=p[pos-i]>>shift;
+        if(shift)w[i]|=p[pos-i+1]<<(64-shift);
+    }
+    up=w[1]>>63;
+    *quadrant=(w[0]+up)&3;
+    if(up){w[1]=~w[1];w[2]=~w[2];w[3]=~w[3];}
+    f=(double)w[1]*0x1p-64+((double)w[2]*0x1p-128+(double)w[3]*0x1p-192);
+    return (up?-f:f)*0x1.921fb54442d18p0;
 }
 /*@*/
-double cos(double x){return sin(1.5707963267948966-x);}
+double __rcc_trig(double x,int mode){
+    int q;
+    double t=fabs(x),z,s,c;
+    if(!x)return mode==1?1.0:x;
+    if(x!=x)return x+x;
+    if(t==__rcc_inf){__rcc_errno=33;return x-x;}
+    t=__rcc_reduce(t,&q);
+    if(x<0){q=-q;t=-t;}
+    if(mode==1)q++;
+    z=t*t;
+    if(!(q&1)||mode==2){
+        s=t+t*z*(-1.66666666666666657e-1
+            +z*(8.33333333333333322e-3
+            +z*(-1.98412698412698413e-4
+            +z*(2.75573192239858925e-6
+            +z*(-2.50521083854417202e-8
+            +z*(1.60590438368216133e-10
+            +z*(-7.64716373181981641e-13
+            +z*(2.81145725434552060e-15
+            +z*(-8.22063524662432950e-18)))))))));
+        if(mode!=2)return q&2?-s:s;
+    }
+    c=1.0+z*(-5.00000000000000000e-1
+        +z*(4.16666666666666644e-2
+        +z*(-1.38888888888888894e-3
+        +z*(2.48015873015873016e-5
+        +z*(-2.75573192239858883e-7
+        +z*(2.08767569878681002e-9
+        +z*(-1.14707455977297245e-11
+        +z*(4.77947733238738525e-14
+        +z*(-1.56192069685862253e-16
+        +z*(4.11031762331216484e-19))))))))));
+    if(mode==2)return q&1?-c/s:s/c;
+    return q&2?-c:c;
+}
 /*@*/
-double tan(double x){return sin(x)/cos(x);}
+double sin(double x){return __rcc_trig(x,0);}
+/*@*/
+double cos(double x){return __rcc_trig(x,1);}
+/*@*/
+double tan(double x){return __rcc_trig(x,2);}
 /*@*/
 double atan(double x){
     int i,neg=x<0,recip,shift;double v,t,r;
+    if(!x)return x;
     v=fabs(x);recip=v>1;if(recip)v=1/v;
     shift=v>0.414213562373095;if(shift)v=(v-1)/(v+1);
     t=r=v;for(i=3;i<=49;i+=2){t*= -v*v;r+=t/i;}
@@ -1165,9 +1234,16 @@ double atan(double x){
 }
 /*@*/
 double atan2(double y,double x){
+    double pi=3.141592653589793;
+    if(x!=x||y!=y)return x+y;
+    if(!y)return copysign(__rcc_signbit(x)?pi:0.0,y);
+    if(!x)return copysign(pi*0.5,y);
+    if(fabs(y)==__rcc_inf){
+        if(fabs(x)==__rcc_inf)return copysign(x<0?pi*0.75:pi*0.25,y);
+        return copysign(pi*0.5,y);
+    }
     if(x>0)return atan(y/x);
-    if(x<0)return atan(y/x)+(y<0?-3.141592653589793:3.141592653589793);
-    if(y==0){__rcc_errno=33;return 0;}return y<0?-1.5707963267948966:1.5707963267948966;
+    return atan(y/x)+copysign(pi,y);
 }
 /*@*/
 double asin(double x){if(fabs(x)>1){__rcc_errno=33;return 0;}return atan2(x,sqrt((1-x)*(1+x)));}
@@ -2605,3 +2681,261 @@ int cnd_timedwait(cnd_t *c,mtx_t *m,const struct timespec *ts){
 }
 /*@*/
 int cnd_wait(cnd_t *c,mtx_t *m){return cnd_timedwait(c,m,0);}
+
+/*@*/
+double creal(double _Complex z){return __rcc_real(z);}
+/*@*/
+double cimag(double _Complex z){return __rcc_imag(z);}
+/*@*/
+double _Complex conj(double _Complex z){return __rcc_cmplx(creal(z),-cimag(z));}
+/*@*/
+double _Complex cproj(double _Complex z){
+    if(fabs(creal(z))==__rcc_inf||fabs(cimag(z))==__rcc_inf)
+        return __rcc_cmplx(__rcc_inf,copysign(0.0,cimag(z)));
+    return z;
+}
+/*@*/
+double cabs(double _Complex z){return hypot(creal(z),cimag(z));}
+/*@*/
+double carg(double _Complex z){return atan2(cimag(z),creal(z));}
+/*@*/
+double __rcc_unit(double x){return copysign(fabs(x)==__rcc_inf?1.0:0.0,x);}
+/*@*/
+double __rcc_cdot(double a,double b,double c,double d){
+    int i,j,k,h;
+    double p,q;
+    if(!a||!b||!c||!d)return a*b+c*d;
+    p=frexp(a,&i)*frexp(b,&j);q=frexp(c,&k)*frexp(d,&h);
+    i+=j;k+=h;
+    if(i>=k)return ldexp(p+(k<i-64?0:ldexp(q,k-i)),i);
+    return ldexp(q+(i<k-64?0:ldexp(p,i-k)),k);
+}
+/*@*/
+double _Complex __rcc_cprod(double a,double b,double c,double d){
+    double x,y,r=fmax(fabs(a),fabs(b)),s=fmax(fabs(c),fabs(d));
+    if(r>=0x1p-500&&r<0x1p500&&s>=0x1p-500&&s<0x1p500)return __rcc_cmplx(a*c-b*d,a*d+b*c);
+    if(r==__rcc_inf||s==__rcc_inf){
+        if(r==__rcc_inf){a=__rcc_unit(a);b=__rcc_unit(b);}
+        if(s==__rcc_inf){c=__rcc_unit(c);d=__rcc_unit(d);}
+        if(a!=a)a=copysign(0.0,a);if(b!=b)b=copysign(0.0,b);
+        if(c!=c)c=copysign(0.0,c);if(d!=d)d=copysign(0.0,d);
+        return __rcc_cmplx(__rcc_inf*(a*c-b*d),__rcc_inf*(a*d+b*c));
+    }
+    x=__rcc_cdot(a,c,-b,d);y=__rcc_cdot(a,d,b,c);
+    return __rcc_cmplx(x,y);
+}
+/*@*/
+double _Complex __rcc_cquot(double a,double b,double c,double d){
+    double x,y,r=fmax(fabs(a),fabs(b)),s=fmax(fabs(c),fabs(d)),q;
+    int i=0,j=0;
+    if(!c&&!d){
+        q=copysign(__rcc_inf,c);return __rcc_cmplx(q*a,q*b);
+    }
+    if(r==__rcc_inf&&s<__rcc_inf){
+        a=__rcc_unit(a);b=__rcc_unit(b);
+        return __rcc_cmplx(__rcc_inf*(a*c+b*d),__rcc_inf*(b*c-a*d));
+    }
+    if(s==__rcc_inf&&r<__rcc_inf){
+        c=__rcc_unit(c);d=__rcc_unit(d);
+        return __rcc_cmplx(0.0*(a*c+b*d),0.0*(b*c-a*d));
+    }
+    if(r==__rcc_inf&&s==__rcc_inf)return __rcc_cmplx(__rcc_nan,__rcc_nan);
+    if(r<0x1p-500||r>=0x1p500||s<0x1p-500||s>=0x1p500){
+        frexp(r,&i);frexp(s,&j);
+        a=ldexp(a,-i);b=ldexp(b,-i);c=ldexp(c,-j);d=ldexp(d,-j);
+    }
+    if(fabs(c)>=fabs(d)){
+        s=d/c;q=c+s*d;
+        x=(a+b*s)/q;y=(b-a*s)/q;
+    }else{
+        s=c/d;q=d+s*c;
+        x=(a*s+b)/q;y=(b*s-a)/q;
+    }
+    if(i!=j){x=ldexp(x,i-j);y=ldexp(y,i-j);}
+    return __rcc_cmplx(x,y);
+}
+/*@*/
+double __rcc_log_abs(double x,double y){
+    double a=fabs(x),b=fabs(y),t;
+    if(a==__rcc_inf||b==__rcc_inf)return __rcc_inf;
+    if(a<b){t=a;a=b;b=t;}
+    if(a==0)return b==0?log(0.0):b;
+    if(a>0.75&&a<1.25)return 0.5*log1p((a-1)*(a+1)+b*b);
+    t=b/a;return log(a)+0.5*log1p(t*t);
+}
+/*@*/
+double _Complex clog(double _Complex z){return __rcc_cmplx(__rcc_log_abs(creal(z),cimag(z)),carg(z));}
+/*@*/
+double _Complex csqrt(double _Complex z){
+    double x=creal(z),y=cimag(z),u=fabs(x),v=fabs(y),t;
+    int i;
+    if(v==__rcc_inf)return __rcc_cmplx(__rcc_inf,y);
+    if(u==__rcc_inf){
+        if(x<0)return __rcc_cmplx(y!=y?y:0.0,copysign(u,y));
+        return __rcc_cmplx(x,y!=y?y:copysign(0.0,y));
+    }
+    if(!v&&x==x){
+        if(x<0)return __rcc_cmplx(0.0,copysign(sqrt(u),y));
+        return __rcc_cmplx(sqrt(u),y);
+    }
+    frexp(fmax(u,v),&i);
+    if(i%2)i--;
+    u=ldexp(u,-i);v=ldexp(v,-i);
+    t=ldexp(sqrt(0.5*(hypot(u,v)+u)),i/2);
+    if(x<0)return __rcc_cmplx(fabs(y)/(2*t),copysign(t,y));
+    return __rcc_cmplx(t,y/(2*t));
+}
+/*@*/
+double __rcc_expmul(double x,double f){
+    double t;
+    if(f!=f||(!f&&x==x))return f;
+    if(x<700)return f*exp(x);
+    if(x>1455)return copysign(__rcc_inf,f);
+    t=exp(x*0.25);
+    return (((f*t)*t)*t)*t;
+}
+/*@*/
+double _Complex cexp(double _Complex z){
+    double x=creal(z),y=cimag(z);
+    if(!y)return __rcc_cmplx(exp(x),y);
+    if(fabs(y)==__rcc_inf||y!=y){
+        if(x==-__rcc_inf)return __rcc_cmplx(0.0,copysign(0.0,y));
+        return __rcc_cmplx(x==__rcc_inf?x:__rcc_nan,__rcc_nan);
+    }
+    return __rcc_cmplx(__rcc_expmul(x,cos(y)),__rcc_expmul(x,sin(y)));
+}
+/*@*/
+double _Complex cpow(double _Complex z,double _Complex w){
+    double x=creal(w),y=cimag(w),r=creal(z),s=cimag(z),a,b;
+    double _Complex p,q;
+    unsigned n;
+    if(!x&&!y)return 1.0;
+    if(!y&&!s&&r>=0)return __rcc_cmplx(pow(r,x),copysign(0.0,s*x));
+    if(!y&&fabs(x)<2147483648.0&&x==(long)x){
+        n=(unsigned)fabs(x);p=1.0;
+        q=x<0?__rcc_cquot(1,0,r,s):z;
+        while(n){
+            if(n&1)p=__rcc_cprod(creal(p),cimag(p),creal(q),cimag(q));
+            n>>=1;
+            if(n)q=__rcc_cprod(creal(q),cimag(q),creal(q),cimag(q));
+        }
+        return p;
+    }
+    a=__rcc_log_abs(r,s);b=atan2(s,r);
+    r=x*a-y*b;s=y*a+x*b;
+    if(r!=r&&s!=s)return cexp(__rcc_cprod(x,y,a,b));
+    return cexp(__rcc_cmplx(r,s));
+}
+
+/*@*/
+double _Complex ccosh(double _Complex z){
+    double x=creal(z),y=cimag(z),a=fabs(x);
+    if(!y)return __rcc_cmplx(cosh(x),copysign(1.0,x)*y);
+    if(fabs(y)==__rcc_inf||y!=y){
+        if(fabs(y)==__rcc_inf)feraiseexcept(1);
+        return __rcc_cmplx(a==__rcc_inf?a:__rcc_nan,!x?0.0:__rcc_nan);
+    }
+    if(!x)return __rcc_cmplx(cos(y),copysign(1.0,sin(y))*x);
+    if(a>20)return __rcc_cmplx(__rcc_expmul(a,0.5*cos(y)),__rcc_expmul(a,copysign(0.5,x)*sin(y)));
+    return __rcc_cmplx(cosh(x)*cos(y),sinh(x)*sin(y));
+}
+/*@*/
+double _Complex csinh(double _Complex z){
+    double x=creal(z),y=cimag(z),a=fabs(x);
+    if(!y)return __rcc_cmplx(sinh(x),y);
+    if(fabs(y)==__rcc_inf||y!=y){
+        if(fabs(y)==__rcc_inf)feraiseexcept(1);
+        return __rcc_cmplx(!x?x:a==__rcc_inf?a:__rcc_nan,__rcc_nan);
+    }
+    if(!x)return __rcc_cmplx(x*copysign(1.0,cos(y)),sin(y));
+    if(a>20)return __rcc_cmplx(__rcc_expmul(a,copysign(0.5,x)*cos(y)),__rcc_expmul(a,0.5*sin(y)));
+    return __rcc_cmplx(sinh(x)*cos(y),cosh(x)*sin(y));
+}
+/*@*/
+double _Complex ctanh(double _Complex z){
+    double x=creal(z),y=cimag(z),a=fabs(x),s,c,d;
+    if(!y)return __rcc_cmplx(tanh(x),y);
+    if(fabs(y)==__rcc_inf||y!=y){
+        if(a==__rcc_inf)return __rcc_cmplx(copysign(1,x),copysign(0,y));
+        if(fabs(y)==__rcc_inf)feraiseexcept(1);
+        return __rcc_cmplx(!x?x:__rcc_nan,__rcc_nan);
+    }
+    if(!x)return __rcc_cmplx(x,tan(y));
+    if(a>20)return __rcc_cmplx(copysign(1.0,x),2*exp(-2*a)*sin(2*y));
+    s=sinh(x);c=cos(y);d=s*s+c*c;
+    return __rcc_cmplx(s*cosh(x)/d,c*sin(y)/d);
+}
+/*@*/
+double _Complex ccos(double _Complex z){return ccosh(__rcc_cmplx(-cimag(z),creal(z)));}
+/*@*/
+double _Complex csin(double _Complex z){
+    double _Complex w=csinh(__rcc_cmplx(-cimag(z),creal(z)));
+    return __rcc_cmplx(cimag(w),-creal(w));
+}
+/*@*/
+double _Complex ctan(double _Complex z){
+    double _Complex w=ctanh(__rcc_cmplx(-cimag(z),creal(z)));
+    return __rcc_cmplx(cimag(w),-creal(w));
+}
+/*@*/
+double _Complex __rcc_carcs(double x,double y,int cosine){
+    double u=fabs(x),v=fabs(y),p,q,a,h,m,d,r,i;
+    if(u==__rcc_inf||v==__rcc_inf||u>0x1p500||v>0x1p500){
+        r=cosine?atan2(v,x):atan2(x,v);
+        i=__rcc_log_abs(x,y)+0.6931471805599453;
+    }else if(x!=x||y!=y){
+        r=!x?(cosine?1.5707963267948966:x):__rcc_nan;
+        i=__rcc_nan;
+    }else{
+        p=hypot(u+1,v);q=hypot(u-1,v);a=0.5*(p+q);
+        d=v?v*0.5*(v/(p+(u+1))+v/(q+fabs(u-1))):0;
+        m=(u>1?u-1:0)+d;
+        h=sqrt((u<1?1-u:0)+d)*sqrt(a+u);
+        if(v<0x1p-500&&u>1)h=v*(u/sqrt((u-1)*(u+1)));
+        r=cosine?atan2(h,x):atan2(x,h);
+        if(v<0x1p-500&&u<1)i=v/sqrt((1-u)*(1+u));
+        else if(v<0x1p-500&&u==1){
+            i=sqrt(v);
+            r=cosine?atan2(i,x):atan2(x,i);
+        }else i=log1p(m+sqrt(m*(m+2)));
+    }
+    return __rcc_cmplx(r,copysign(i,cosine?-y:y));
+}
+/*@*/
+double _Complex casin(double _Complex z){return __rcc_carcs(creal(z),cimag(z),0);}
+/*@*/
+double _Complex cacos(double _Complex z){return __rcc_carcs(creal(z),cimag(z),1);}
+/*@*/
+double _Complex casinh(double _Complex z){
+    double _Complex w=casin(__rcc_cmplx(-cimag(z),creal(z)));
+    return __rcc_cmplx(cimag(w),-creal(w));
+}
+/*@*/
+double _Complex cacosh(double _Complex z){
+    double _Complex w=cacos(z);
+    return __rcc_cmplx(fabs(cimag(w)),copysign(creal(w),cimag(z)));
+}
+/*@*/
+double _Complex catanh(double _Complex z){
+    double x=creal(z),y=cimag(z),u=fabs(x),v=fabs(y),a,b,r,i;
+    if(u==__rcc_inf||v==__rcc_inf){
+        r=0.0;i=y!=y?y:1.5707963267948966;
+    }else if(x!=x||y!=y){
+        return __rcc_cmplx(!x?x:__rcc_nan,__rcc_nan);
+    }else if(u>0x1p500||v>0x1p500){
+        if(u>=v){a=v/u;r=(1/u)/(1+a*a);}
+        else{a=u/v;r=(a/v)/(1+a*a);}
+        i=1.5707963267948966;
+    }else{
+        a=1-u;b=1+u;
+        if(u==1&&v<0x1p-500)r=0.5*(0.6931471805599453-log(v));
+        else r=!u?0:0.25*log1p(4*u/(a*a+v*v));
+        i=0.5*atan2(2*v,a*b-v*v);
+    }
+    return __rcc_cmplx(copysign(r,x),copysign(i,y));
+}
+/*@*/
+double _Complex catan(double _Complex z){
+    double _Complex w=catanh(__rcc_cmplx(-cimag(z),creal(z)));
+    return __rcc_cmplx(cimag(w),-creal(w));
+}

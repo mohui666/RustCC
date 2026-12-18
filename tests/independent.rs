@@ -468,3 +468,49 @@ fn thread_local_linkage() -> Result {
             return thrd_create(&t,worker,&value)||thrd_join(t,&r)||r!=9||value!=42;}",
     )
 }
+
+#[test]
+fn complex_linkage() -> Result {
+    cross_unit_test(
+        "complex",
+        "#include <complex.h>\ndouble complex f(float complex x,double complex y){x+=I;return x*conj(y);}",
+        "#include <complex.h>\ndouble complex f(float complex,double complex);
+        int main(){float complex x=I;double complex y=3+4*I;
+        double complex (*p)(float complex,double complex)=f;
+        return p(x,y)!=CMPLX(8,6)||x!=I||y!=CMPLX(3,4);}",
+    )
+}
+
+#[test]
+fn reduction_across_binary64_exponents() -> Result {
+    let code = "#include <math.h>\n#include <stdio.h>\n
+        int main(void){
+            unsigned long seed=0x91c9f53e7ad646fdUL;
+            union {double x;unsigned long bits;} v;
+            for(unsigned long e=0;e<2047;e++){
+                seed=6364136223846793005UL*seed+1;
+                v.bits=(seed&0x800fffffffffffffUL)|(e<<52);
+                double a[4]={v.x,sin(v.x),cos(v.x),tan(v.x)};
+                if(fwrite(a,8,4,stdout)!=4)return 1;
+            }
+            return 0;
+        }";
+    let mut program = analyze(code).map_err(|e| e.message)?;
+    program.optimize_size_and_calls();
+    let (status, out) = program.run().map_err(|e| e.message)?;
+    assert_eq!(status, 0);
+    assert_eq!(out.len(), 2047 * 32);
+    for (e, chunk) in out.as_chunks::<32>().0.iter().enumerate() {
+        let [x, s, c, t] = core::array::from_fn(|i| {
+            f64::from_le_bytes(chunk[i * 8..i * 8 + 8].try_into().unwrap())
+        });
+        assert_eq!((x.to_bits() >> 52) & 2047, e as u64);
+        for (got, expected) in [(s, x.sin()), (c, x.cos()), (t, x.tan())] {
+            assert!(
+                got.to_bits().abs_diff(expected.to_bits()) <= 6,
+                "input {x:e}, computed {got:e}, reference {expected:e}"
+            );
+        }
+    }
+    Ok(())
+}

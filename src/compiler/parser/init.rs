@@ -170,7 +170,7 @@ impl Compiler {
                         let f = &fields[i];
                         (f.ty, f.offset, f.bits)
                     }
-                    Type::Scalar(_) | Type::Ptr(..) if i == 0 => (ty, 0, bits),
+                    Type::Scalar(_) | Type::Complex(_) | Type::Ptr(..) if i == 0 => (ty, 0, bits),
                     _ => return Err(self.err("excess initializer")),
                 };
                 self.initialize(sub, base, off + delta, bit, true)?;
@@ -185,7 +185,9 @@ impl Compiler {
             let rhs = self.expr(1)?;
             let actual = self.load(rhs)?;
             if let Some(id) = self.constant_init {
-                if self.types.record(ty) {
+                if complex(ty) {
+                    self.const_complex(mark, actual, ty, id, off)?;
+                } else if self.types.record(ty) {
                     let src = rhs
                         .frozen
                         .ok_or_else(|| self.err("not a constant expression"))?;

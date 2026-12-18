@@ -3,13 +3,13 @@
 use super::*;
 
 impl Compiler {
-    fn save_word(&mut self) -> Result<usize> {
+    pub(super) fn save_word(&mut self) -> Result<usize> {
         let slot = self.slot(8)?;
         self.f.ops.extend([Addr(slot), Swap, Store(K::UL), Pop]);
         Ok(slot)
     }
     pub(super) fn atomic_load(&mut self, ty: T) -> Result<()> {
-        if self.types.record(ty) {
+        if self.types.indirect(ty) {
             let n = self.types.size(ty);
             let tmp = self.slot(n)?;
             self.f
@@ -21,7 +21,7 @@ impl Compiler {
         Ok(())
     }
     pub(super) fn atomic_write(&mut self, ty: T, exchange: bool) -> Result<()> {
-        if !self.types.record(ty) {
+        if !self.types.indirect(ty) {
             let k = self.types.kind(ty);
             self.emit(Atomic(if exchange {
                 A::Exchange(k)
@@ -52,7 +52,7 @@ impl Compiler {
         Ok(())
     }
     fn atomic_compare(&mut self, ty: T) -> Result<()> {
-        if !self.types.record(ty) {
+        if !self.types.indirect(ty) {
             self.emit(Atomic(A::Compare(self.types.kind(ty))));
             return Ok(());
         }
@@ -111,6 +111,29 @@ impl Compiler {
                 self.f.ops.extend([Kst(-1), Bin(B::Mul, k)]);
             }
             self.emit(Atomic(A::FetchAdd(k, post)));
+            return Ok(val(ty));
+        }
+        if complex(ty) {
+            let arg = self.save_word()?;
+            let object = self.save_word()?;
+            self.emit(Local(object, K::UL));
+            self.atomic_load(ty)?;
+            let expected = self.save_word()?;
+            let retry = self.label();
+            self.f.ops.extend([
+                Label(retry),
+                Local(object, K::UL),
+                Local(expected, K::UL),
+                Local(expected, K::UL),
+            ]);
+            let mark = self.f.ops.len();
+            self.emit(Local(arg, K::UL));
+            let calc = self.combine(ty, rhs, op, mark)?;
+            self.convert(calc, ty)?;
+            self.emit(Dup);
+            let desired = self.save_word()?;
+            self.atomic_compare(ty)?;
+            self.f.ops.extend([Jz(retry), Local(desired, K::UL)]);
             return Ok(val(ty));
         }
         if self.types.record(ty) || ty == NULLPTR || self.types.record(rhs) || rhs == VOID {
@@ -174,7 +197,7 @@ impl Compiler {
             self.need(")")?;
             self.f
                 .ops
-                .extend([Pop, Kst(i64::from(!self.types.record(ty)))]);
+                .extend([Pop, Kst(i64::from(!self.types.indirect(ty)))]);
             return Ok(val(BOOL));
         }
         if op == "load" {
