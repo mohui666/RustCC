@@ -34,7 +34,7 @@ cp "$out/rcc" "$stage/"
 cp scripts/{c-testsuite,lua-test} "$stage/scripts/"
 cp tests/workload.lua "$stage/tests/"
 pin=$(sed -n 's/^pin=//p' scripts/c-testsuite)
-git -C target/c-testsuite archive "$pin" tests/single-exec >"$stage/suite.tar"
+git -C target/c-testsuite -c core.autocrlf=false archive "$pin" tests/single-exec >"$stage/suite.tar"
 cp target/lua.tar.gz "$stage/target/"
 remote=$(ssh "${host[@]}" 'mktemp -d /tmp/rustcc-test.XXXXXX')
 [[ $remote =~ ^/tmp/rustcc-test\.[a-zA-Z0-9]+$ ]] || exit 1

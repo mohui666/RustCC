@@ -21,7 +21,9 @@ else
     if ! git -C "$cache" cat-file -e "$pin^{commit}" 2>/dev/null; then
         git -C "$cache" fetch -q --depth=1 https://github.com/c-testsuite/c-testsuite.git "$pin"
     fi
-    git -C "$cache" archive "$pin" tests/single-exec | tar xf - -C "$tmp"
+    # Compare the upstream blob bytes even when Git for Windows is
+    # configured to convert text files to CRLF during archive creation.
+    git -C "$cache" -c core.autocrlf=false archive "$pin" tests/single-exec | tar xf - -C "$tmp"
 fi
 cd "$tmp"
 native=0

@@ -13,7 +13,7 @@ if [[ ! -f $os/target/012/root.img ]]; then
         git init -q "$repo"
         git -C "$repo" fetch --depth=1 https://github.com/mohui666/RustLinux.git "$pin"
     fi
-    git -C "$repo" archive "$pin" | tar xf - -C "$os"
+    git -C "$repo" -c core.autocrlf=false archive "$pin" | tar xf - -C "$os"
     "$os/scripts/build.sh"
 fi
 rustc --edition=2024 --crate-name shared --crate-type rlib "$os/crates/shared/src/lib.rs" -o target/libshared.rlib
