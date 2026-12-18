@@ -213,13 +213,15 @@ pub enum Op {
     Jump(usize),
     Jz(usize),
     Label(usize),
-    Call(usize),
-    Direct(usize, usize),
+    Call(u32),
+    Direct(usize, u32),
     Ret,
     RetCopy(usize),
     Va,
     Trap(Sys),
 }
+// The opcode and its operands fit two machine words, including direct calls.
+const _: () = assert!(size_of::<Op>() <= 16);
 #[derive(Default, Debug)]
 pub struct Function {
     pub name: String,

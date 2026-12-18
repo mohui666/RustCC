@@ -292,3 +292,35 @@ fn diagnostics_preserve_outputs() -> Result {
     fs::remove_dir_all(dir)?;
     Ok(())
 }
+
+#[test]
+fn format_selection_and_segment_layout() -> Result {
+    let simple = r#"#include <stdio.h>
+    int main(){return printf("%i %s %% %d %lu %llX %c %b %o", -1, "ok", -42, 7UL, 31ULL, 'x', 3u, 10u) != 24;}"#;
+    let mixed = r#"#include <stdio.h>
+    int main(){int (*p)(const char *,...) = printf; printf("%s", "m");return p("%.2f", 3.5)!=4;}"#;
+    let escaped = r#"#include <stdio.h>
+    int main(){printf("\045.1f", 3.5);return 0;}"#;
+    let mut sizes = Vec::new();
+    for (source, expected) in [
+        (simple, "-1 ok % -42 7 1F x 11 12"),
+        (mixed, "m3.50"),
+        (escaped, "3.5"),
+    ] {
+        let mut program = analyze(source).map_err(|e| e.render("format.c", source))?;
+        program.optimize_size_and_calls();
+        let (exit, bytes) = program.run().map_err(|e| e.message)?;
+        assert_eq!(bytes, expected.as_bytes());
+        assert_eq!(exit, 0);
+        let elf = program.executable(Target::Linux).map_err(|e| e.message)?;
+        let field = |i: usize| u64::from_le_bytes(elf[i..i + 8].try_into().unwrap());
+        let page = field(168);
+        assert_eq!(field(128) % page, field(136) % page);
+        assert!((field(80) + field(104)).next_multiple_of(page) <= field(136) / page * page);
+        assert_eq!(elf[68], 5);
+        assert_eq!(elf[124], 6);
+        sizes.push(elf.len());
+    }
+    assert!(sizes[0] < sizes[1] && sizes[0] < sizes[2]);
+    Ok(())
+}

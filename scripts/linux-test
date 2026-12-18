@@ -40,8 +40,9 @@ set -euo pipefail
 export RUSTCC_TEST_BIN=$PWD/rcc RCC=$PWD/rcc RCC_CORPUS=$PWD/suite.tar
 uname -smr
 sha256sum rcc
-./standards
-./independent
+# Avoid inheriting another test's writable executable between fork and exec.
+./standards --test-threads=1
+./independent --test-threads=1
 ./scripts/c-testsuite
 ./scripts/lua-test
 LINUX

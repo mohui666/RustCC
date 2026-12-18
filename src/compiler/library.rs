@@ -1,6 +1,6 @@
 //! The standard library is C source compiled by this compiler. Include only
 //! functions reachable from identifiers in the current translation units.
-use super::pp::{Preprocessor, Word, tokens};
+use super::pp::{Word, tokens};
 use crate::Result;
 pub fn runtime_tokens(source: &str) -> Result<Vec<Word>> {
     tokens(source, 0)
@@ -53,6 +53,44 @@ struct RuntimeFunction {
     deps: &'static [usize],
 }
 include!(concat!(env!("OUT_DIR"), "/runtime.rs"));
+// Only specialize when every reference is a direct call with an ordinary
+// string token. Indirection, concatenation, numeric escapes, field sizes,
+// precision, and object-file imports all retain the complete implementation.
+fn plain_printf(tokens: &[Word]) -> bool {
+    let [open, fmt, after, ..] = tokens else {
+        return false;
+    };
+    if open.s != "(" || !matches!(after.s.as_str(), "," | ")") {
+        return false;
+    }
+    let Some(text) = fmt.s.strip_prefix('"').and_then(|s| s.strip_suffix('"')) else {
+        return false;
+    };
+    let mut chars = text.bytes().peekable();
+    while let Some(b) = chars.next() {
+        match b {
+            b'\\' => {
+                if !matches!(chars.next(), Some(b'n' | b't' | b'r' | b'\\' | b'"')) {
+                    return false;
+                }
+            }
+            b'%' => {
+                let wide = chars.next_if_eq(&b'l').is_some();
+                if wide {
+                    chars.next_if_eq(&b'l');
+                }
+                match chars.next() {
+                    Some(b'i' | b'd' | b'u' | b'b' | b'B' | b'x' | b'X' | b'o') => {}
+                    Some(b'%' | b's' | b'c') if !wide => {}
+                    _ => return false,
+                }
+            }
+            _ => {}
+        }
+    }
+    true
+}
+
 pub fn select(units: &[Vec<Word>]) -> Result<(Vec<Word>, Vec<&'static str>)> {
     let mut selected = [false; FUNCTIONS.len()];
     let mut work = Vec::new();
@@ -64,15 +102,22 @@ pub fn select(units: &[Vec<Word>]) -> Result<(Vec<Word>, Vec<&'static str>)> {
             selected[id] = true;
         }
     };
-    for w in units.iter().flatten() {
-        if super::pp::ident(&w.s) {
-            match w.s.as_str() {
-                "__rcc_bitop" => request("__rcc_bits"),
-                "atexit" => {
-                    request("atexit");
-                    request("__rcc_finish");
+    let mut plain = true;
+    for unit in units {
+        for (i, w) in unit.iter().enumerate() {
+            if super::pp::ident(&w.s) {
+                match w.s.as_str() {
+                    "printf" => {
+                        plain &= plain_printf(&unit[i + 1..]);
+                        request("printf");
+                    }
+                    "__rcc_bitop" => request("__rcc_bits"),
+                    "atexit" => {
+                        request("atexit");
+                        request("__rcc_finish");
+                    }
+                    name => request(name),
                 }
-                name => request(name),
             }
         }
     }
@@ -82,16 +127,21 @@ pub fn select(units: &[Vec<Word>]) -> Result<(Vec<Word>, Vec<&'static str>)> {
         let f = &FUNCTIONS[id];
         declarations.push_str(f.decl);
         declarations.push_str(";\n");
-        bodies.push(f.body);
-        for &next in f.deps {
+        let (body, deps) =
+            if plain && f.name == "printf" && !PRINTF_USERS.iter().any(|&i| selected[i]) {
+                PLAIN_PRINTF
+            } else {
+                (f.body, f.deps)
+            };
+        bodies.push(body);
+        for &next in deps {
             if !selected[next] {
                 selected[next] = true;
                 work.push(next);
             }
         }
     }
-    let mut pp = Preprocessor::default();
-    let mut prefix = pp.process(GLOBALS, "<runtime>", 0)?;
+    let mut prefix = tokens(GLOBALS, 0)?;
     prefix.extend(tokens("struct timespec {time_t tv_sec;long tv_nsec;};", 0)?);
     prefix.extend(tokens(&declarations, 0)?);
     for t in &mut prefix {

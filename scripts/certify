@@ -51,7 +51,7 @@ step format cargo fmt --all --check
 step helpers rustfmt --check --edition 2024 scripts/install.rs scripts/guest_matrix.rs scripts/measure.rs
 step lint cargo clippy --offline --locked --all-targets -- -D warnings
 step guest-lint cargo clippy --offline --locked --profile guest --target x86_64-unknown-none --bin rcc -- -D warnings
-step compiler env RUSTCC_MATRIX_REPORT="$report/standards.md" cargo test --locked --offline
+step compiler env RUST_TEST_THREADS=1 RUSTCC_MATRIX_REPORT="$report/standards.md" cargo test --locked --offline
 step matrix diff -u docs/standards.md "$report/standards.md"
 step corpus ./scripts/c-testsuite
 step lua ./scripts/lua-test

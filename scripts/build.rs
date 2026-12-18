@@ -99,7 +99,11 @@ fn main() {
     // Resolve lexical runtime dependencies once, outside the compilation
     // hot path. Neither target needs a filesystem or a C compiler for libc.
     let mut chunks = runtime.split("/*@*/");
-    let globals = chunks.next().unwrap();
+    let globals = chunks.next().unwrap().split_once("*/").unwrap().1;
+    assert!(
+        !["/*", "//", "#"].iter().any(|s| globals.contains(s)),
+        "the runtime prelude must contain plain C tokens"
+    );
     let mut functions = std::collections::BTreeMap::new();
     for body in chunks {
         if body.trim().is_empty() {
@@ -119,6 +123,10 @@ fn main() {
             "duplicate runtime symbol {name}"
         );
     }
+    // The literal-only formatter has exactly printf's signature. As with
+    // the full version, derive its dependencies from its C implementation.
+    let (_, plain) = functions.remove("__rcc_literal_printf").unwrap();
+    let plain = plain.replacen("__rcc_literal_printf", "printf", 1);
     let mut exports =
         String::from("pub fn exports(header: &str) -> Option<&'static str> {Some(match header {\n");
     let mut declared = std::collections::BTreeSet::new();
@@ -162,18 +170,42 @@ fn main() {
         .collect();
     let mut table =
         format!("const GLOBALS:&str={globals:?};\nconst FUNCTIONS:&[RuntimeFunction]=&[\n");
-    for (name, (decl, body)) in functions {
+    let dependencies = |body: &str, name: &str| {
         let deps: std::collections::BTreeSet<_> = body
             .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
             .filter(|s| *s != name)
-            .filter_map(|s| indices.get(s))
+            .filter_map(|s| indices.get(s).copied())
             .collect();
-        let deps: Vec<_> = deps.into_iter().collect();
+        deps.into_iter().collect::<Vec<_>>()
+    };
+    let plain_deps = dependencies(&plain, "printf");
+    // Precompute the transitive callers so a reference from any runtime
+    // body also keeps the general printf, regardless of traversal order.
+    let mut callers = vec![Vec::new(); indices.len()];
+    for (name, (decl, body)) in functions {
+        let deps = dependencies(body, name);
+        for &dep in &deps {
+            callers[dep].push(indices[name]);
+        }
         table.push_str(&format!(
             "RuntimeFunction{{name:{name:?},decl:{decl:?},body:{body:?},deps:&{deps:?}}},\n"
         ));
     }
+    let mut printf_users = std::collections::BTreeSet::new();
+    let mut work = callers[indices["printf"]].clone();
+    while let Some(id) = work.pop() {
+        if printf_users.insert(id) {
+            work.extend_from_slice(&callers[id]);
+        }
+    }
+    let printf_users = printf_users.into_iter().collect::<Vec<_>>();
     table.push_str("];");
+    table.push_str(&format!(
+        "const PLAIN_PRINTF: (&str, &[usize]) = ({plain:?}, &{plain_deps:?});\n"
+    ));
+    table.push_str(&format!(
+        "const PRINTF_USERS: &[usize]=&{printf_users:?};\n"
+    ));
     table.push_str(&exports);
     std::fs::write(dest.join("runtime.rs"), table).unwrap();
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("none") {

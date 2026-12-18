@@ -110,7 +110,7 @@ impl Program {
             for op in core::mem::take(&mut f.ops) {
                 if let Direct(id, n) = op
                     && let Some((arity, body)) = &bodies[id]
-                    && *arity == n
+                    && *arity == n as usize
                 {
                     f.ops.extend_from_slice(body);
                     replaced = true;

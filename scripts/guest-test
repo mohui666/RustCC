@@ -3,6 +3,8 @@ set timeout 120
 proc waitfor {needle} {
     expect {
         -exact $needle {}
+        -exact "rcc: internal error" {exit 1}
+        -exact "user panic:" {exit 1}
         timeout {puts stderr "missing $needle"; exit 1}
         eof {puts stderr "guest exited early"; exit 1}
     }

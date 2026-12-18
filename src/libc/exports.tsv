@@ -1,7 +1,7 @@
 # Imported declarations by header. $ denotes a tag. Build adds generated <stdbit.h> and math variants.
 ctype	isalnum isalpha isblank iscntrl isdigit isgraph islower isprint ispunct isspace isupper isxdigit tolower toupper
 fenv	fenv_t fexcept_t femode_t feclearexcept fegetenv fegetexceptflag fegetmode fegetround feholdexcept feraiseexcept fesetenv fesetexcept fesetexceptflag fesetmode fesetround fetestexcept fetestexceptflag feupdateenv
-inttypes	imaxdiv_t imaxabs imaxdiv strtoimax strtoumax
+inttypes	imaxdiv_t imaxabs imaxdiv strtoimax strtoumax wcstoimax wcstoumax
 locale	$lconv localeconv setlocale
 math	float_t double_t acos acosh acospi asin asinh asinpi atan atan2 atan2pi atanh atanpi cbrt ceil compoundn copysign cos cosh cospi exp exp10 exp10m1 exp2 exp2m1 expm1 fabs fdim floor fmax fmaximum fmaximum_mag fmaximum_mag_num fmaximum_num fmin fminimum fminimum_mag fminimum_mag_num fminimum_num fmod frexp hypot ilogb ldexp llogb llrint llround log log10 log10p1 log1p log2 log2p1 logb logp1 lrint lround modf nearbyint nextafter pow pown powr remainder rint rootn round roundeven rsqrt scalbln scalbn sin sinh sinpi sqrt tan tanh tanpi trunc
 setjmp	jmp_buf longjmp
@@ -10,9 +10,9 @@ stdarg	va_list
 stdbit	-
 stddef	size_t ptrdiff_t wchar_t max_align_t
 stdio	size_t FILE fpos_t clearerr fclose feof ferror fflush fgetc fgetpos fgets fopen fprintf fputc fputs fread freopen fscanf fseek fsetpos ftell fwrite getc getchar perror printf putc putchar puts remove rename rewind scanf setbuf setvbuf snprintf sprintf sscanf tmpfile tmpnam ungetc vfprintf vfscanf vprintf vscanf vsnprintf vsprintf vsscanf
-stdlib	size_t wchar_t div_t ldiv_t lldiv_t _Exit abort abs aligned_alloc at_quick_exit atexit atof atoi atol atoll bsearch calloc div exit free free_aligned_sized free_sized getenv labs ldiv llabs lldiv malloc mblen mbstowcs mbtowc qsort quick_exit rand realloc srand strtod strtof strtol strtold strtoll strtoul strtoull system wcstombs wctomb
+stdlib	size_t wchar_t div_t ldiv_t lldiv_t _Exit abort abs aligned_alloc at_quick_exit atexit atof atoi atol atoll bsearch calloc div exit free free_aligned_sized free_sized getenv labs ldiv llabs lldiv malloc mblen mbstowcs mbtowc qsort quick_exit rand realloc srand strtod strtof strtol strtold strtoll strtoul strtoull system wcstombs wctomb memalignment strfromd strfromf strfroml
 string	size_t memccpy memchr memcmp memcpy memmove memset memset_explicit strcat strchr strcmp strcoll strcpy strcspn strdup strerror strlen strncat strncmp strncpy strndup strpbrk strrchr strspn strstr strtok strxfrm
-time	$tm $timespec size_t clock_t time_t asctime clock ctime difftime gmtime localtime mktime strftime time timespec_get timespec_getres
+time	$tm $timespec size_t clock_t time_t asctime clock ctime difftime gmtime localtime mktime strftime time timespec_get timespec_getres localtime_r gmtime_r timegm
 uchar	mbstate_t size_t c16rtomb c32rtomb c8rtomb mbrtoc16 mbrtoc32 mbrtoc8
-wchar	$tm size_t FILE wchar_t wint_t mbstate_t btowc mbrlen mbrtowc mbsinit mbsrtowcs wcrtomb wctob wcscat wcschr wcscmp wcscoll wcscpy wcscspn wcslen wcsncat wcsncmp wcsncpy wcspbrk wcsrchr wcsrtombs wcsspn wcsstr wcstok wcsxfrm wmemchr wmemcmp wmemcpy wmemmove wmemset
+wchar	$tm size_t FILE wchar_t wint_t mbstate_t btowc mbrlen mbrtowc mbsinit mbsrtowcs wcrtomb wctob wcscat wcschr wcscmp wcscoll wcscpy wcscspn wcslen wcsncat wcsncmp wcsncpy wcspbrk wcsrchr wcsrtombs wcsspn wcsstr wcstok wcsxfrm wmemchr wmemcmp wmemcpy wmemmove wmemset fwide fgetwc getwc getwchar fputwc putwc putwchar ungetwc fgetws fputws wcsftime fwprintf wprintf swprintf vfwprintf vwprintf vswprintf fwscanf wscanf swscanf vfwscanf vwscanf vswscanf wcstol wcstoll wcstoul wcstoull wcstod wcstof wcstold
 wctype	wint_t wctype_t wctrans_t iswalnum iswalpha iswblank iswcntrl iswctype iswdigit iswgraph iswlower iswprint iswpunct iswspace iswupper iswxdigit towctrans towlower towupper wctrans wctype

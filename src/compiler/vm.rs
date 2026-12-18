@@ -284,6 +284,7 @@ impl Vm<'_> {
                     }
                 }
                 Call(n) | Direct(_, n) => {
+                    let n = n as usize;
                     let start = self.stack.len().checked_sub(n).ok_or_else(fault)?;
 
                     let target = if let Direct(id, _) = op {

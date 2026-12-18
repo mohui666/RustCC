@@ -1,74 +1,13 @@
 //! RustLinux 0.12 x86-64 guest. Each invocation owns one arena until exit.
-use core::{
-    alloc::{GlobalAlloc, Layout},
-    ffi::CStr,
-    ptr,
-    sync::atomic::{AtomicPtr, AtomicUsize, Ordering},
-};
+use crate::arena::Arena;
+use core::ffi::CStr;
 extern crate alloc;
 use alloc::{ffi::CString, vec::Vec};
 use rustcc::{Preprocessor, Target, build_units};
 
 const CAP: usize = 1408 * 1024;
-static mut ARENA: [u8; CAP] = [0; CAP];
-// RustLinux runs this executable in a single-threaded address space.
-static FREE: [AtomicPtr<u8>; 21] = [const { AtomicPtr::new(ptr::null_mut()) }; 21];
-struct Arena(AtomicUsize);
-
-fn class(layout: Layout) -> Option<(usize, &'static AtomicPtr<u8>)> {
-    let size = layout.size().max(8).checked_next_power_of_two()?;
-    Some((size, FREE.get(size.trailing_zeros() as usize)?))
-}
 #[global_allocator]
-static HEAP: Arena = Arena(AtomicUsize::new(0));
-
-// SAFETY: allocations are aligned and disjoint, and never recycled while live.
-unsafe impl GlobalAlloc for Arena {
-    // SAFETY: GlobalAlloc requires a nonzero valid layout. Only blocks
-    // returned by dealloc with the same rounded size are reused.
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        let Some((size, head)) = class(layout) else {
-            return ptr::null_mut();
-        };
-        if layout.align() <= 8 {
-            let node = head.load(Ordering::Relaxed);
-            if !node.is_null() {
-                // SAFETY: single-threaded, and free blocks have an aligned link.
-                let next = unsafe { node.cast::<*mut u8>().read() };
-                head.store(next, Ordering::Relaxed);
-                return node;
-            }
-        }
-        let base = (&raw mut ARENA).cast::<u8>();
-        let mut start = 0;
-        let reserved = self
-            .0
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |used| {
-                let aligned = base
-                    .addr()
-                    .checked_add(used)?
-                    .checked_next_multiple_of(layout.align().max(8))?;
-                start = aligned - base.addr();
-                start.checked_add(size).filter(|&end| end <= CAP)
-            });
-        if reserved.is_err() {
-            return ptr::null_mut();
-        }
-        base.wrapping_add(start)
-    }
-    // SAFETY: the caller returns a live block of the original layout.
-    unsafe fn dealloc(&self, p: *mut u8, layout: Layout) {
-        if layout.align() <= 8
-            && let Some((_, head)) = class(layout)
-        {
-            // SAFETY: the block is exclusively ours and holds at least one pointer.
-            unsafe {
-                p.cast::<*mut u8>().write(head.load(Ordering::Relaxed));
-            }
-            head.store(p, Ordering::Relaxed);
-        }
-    }
-}
+static HEAP: Arena<CAP> = Arena::new();
 
 fn syscall(op: usize, a: usize, b: usize, c: usize) -> isize {
     let result: isize;

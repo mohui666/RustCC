@@ -88,8 +88,17 @@ fn startup(
 fn image(mut e: Encoder, data: &[u8]) -> Result<Vec<u8>> {
     let target = e.target;
     let code_len = e.bytes.len();
-    let data_start = code_len.next_multiple_of(PAGE);
-    e.bytes.resize(data_start, 0);
+    // Linux maps each segment at a page-congruent offset. Share the last
+    // file page, keeping RX and private RW on distinct virtual pages.
+    // RustLinux's loader requires page-aligned file offsets as well.
+    let (data_file, data_start) = if target == Target::Linux {
+        let offset = code_len.next_multiple_of(16);
+        (offset, offset + PAGE)
+    } else {
+        let offset = code_len.next_multiple_of(PAGE);
+        (offset, offset)
+    };
+    e.bytes.resize(data_file, 0);
     // Trailing zeroes belong in the segment's memory size only.
     let initialized = data.iter().rposition(|&b| b != 0).map_or(0, |n| n + 1);
     let data = &data[..initialized];
@@ -126,7 +135,7 @@ fn image(mut e: Encoder, data: &[u8]) -> Result<Vec<u8>> {
         (96, code_len),
         (104, code_len),
         (112, PAGE),
-        (128, data_start),
+        (128, data_file),
         (136, BASE + data_start),
         (144, BASE + data_start),
         (152, data.len()),
@@ -178,18 +187,31 @@ impl Encoder {
         }
     }
     fn function(&mut self, f: &Function) -> Result<()> {
-        let va = -(f.frame as i32) - 8;
-        self.raw(&[0x55, 0x48, 0x89, 0xe5, 0x48, 0x81, 0xec]);
-        self.int(-va);
-        // R10 carries argc. RCX walks from the first argument down to the last.
-        self.raw(&[0x4a, 0x8d, 0x4c, 0xd5, 8]);
-        for i in 0..f.params {
-            self.raw(&[0x48, 0x8b, 0x01, 0x48, 0x89, 0x85]);
-            self.int(-8 * (i as i32 + 1));
-            self.raw(&[0x48, 0x83, 0xe9, 8]);
+        let varargs = f.ops.iter().any(|op| matches!(op, Va));
+        let frame = f.frame + if varargs { 8 } else { 0 };
+        let va = -(frame as i32);
+        self.raw(&[0x55, 0x48, 0x89, 0xe5]);
+        if frame > 0 && frame <= 127 {
+            self.raw(&[0x48, 0x83, 0xec, frame as u8]);
+        } else if frame > 0 {
+            self.raw(&[0x48, 0x81, 0xec]);
+            self.int(frame as i32);
         }
-        self.raw(&[0x48, 0x89, 0x8d]);
-        self.int(va);
+        if f.params != 0 || varargs {
+            // R10 carries argc. RCX addresses the first actual argument.
+            self.raw(&[0x4a, 0x8d, 0x4c, 0xd5, 8]);
+            for i in 0..f.params {
+                self.raw(&[0x48, 0x8b, 0x01, 0x48, 0x89]);
+                self.frame_offset(8 * (i + 1));
+                if varargs || i + 1 < f.params {
+                    self.raw(&[0x48, 0x83, 0xe9, 8]);
+                }
+            }
+            if varargs {
+                self.raw(&[0x48, 0x89, 0x8d]);
+                self.int(va);
+            }
+        }
         let mut dest = vec![0; f.labels];
         let mut branches = Vec::new();
         let mut top_in_rax = false;
@@ -453,7 +475,7 @@ impl Encoder {
                 }
                 Label(n) => dest[n] = self.bytes.len(),
                 Direct(id, n) => {
-                    self.direct(id, n);
+                    self.direct(id, n as usize);
                     if n != 0 {
                         self.raw(&[0x48, 0x81, 0xc4]);
                         self.int(n as i32 * 8);

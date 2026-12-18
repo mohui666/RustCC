@@ -736,6 +736,7 @@ impl Compiler {
             self.emit(Addr(offset));
             argc += 1;
         }
+        let argc = u32::try_from(argc).map_err(|_| self.err("too many arguments"))?;
         self.emit(direct.map_or(Call(argc), |id| Direct(id, argc)));
         Ok(val(ret))
     }

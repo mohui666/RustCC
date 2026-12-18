@@ -27,6 +27,8 @@ PATH=/nonexistent target/release/rcc --target rustlinux examples/sieve.c -o targ
 
 默认目标是 x86-64 Linux，在该平台直接执行 `./target/sieve`。macOS 不能直接运行这两种 ELF。`-O1` 默认启用常量折叠和局部加载优化，`-O0` 保留原始 IR。`-O2` 在源文件联合编译时还会内联部分简单标量函数，并为满足纯函数约束的分支递归复用结果。`-fsyntax-only` 允许缺少入口和外部函数定义。
 
+在机器码阶段，连续字节填充可使用 `rep stosb`，计数循环可使用 SSE2 分组累加并单独处理尾部。Linux 将只读可执行段和可写数据段映射到不同的虚拟页，文件中省去整页填充。对于格式能静态确定、只含简单整数和窄字符转换的 `printf` 调用，联合编译时只链接相应的精简实现。函数指针、动态格式和分离链接保留通用实现。RustLinux 客体编译器使用可拆分、合并相邻空闲块的内存池。
+
 ## 主线标准
 
 ```sh

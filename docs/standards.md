@@ -129,5 +129,18 @@
 | constant volatile | 6.7.1 | reject `invalid constexpr declaration` | PASS |
 | constant cast | 6.7.1 | run | PASS |
 | wide shift | 6.5.7 | run | PASS |
+| time reentrant | 7.29 | run | PASS |
+| width length modifiers | 7.23 | run | PASS |
+| wide conversions | 7.31 | run | PASS |
+| wide time | 7.31 | run | PASS |
+| wide stream | 7.31 | run | PASS |
+| wide printing | 7.31 | run | PASS |
+| wide scanning | 7.31 | run | PASS |
+| narrow and wide | 7.23 | run | PASS |
+| byte loop boundaries | 6.8.5 | run | PASS |
+| pointer alignment | 7.24.9 | run | PASS |
+| UTC calendar | 7.29.2.4 | run | PASS |
+| number strings | 7.24.1 | run | PASS |
+| international locale | 7.11 | run | PASS |
 
-127 / 127 matched expectations.
+140 / 140 matched expectations.

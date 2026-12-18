@@ -6,3 +6,4 @@ __rcc_import "stddef";
 typedef __rcc_nullptr_t nullptr_t;
 #endif
 #define __STDC_VERSION_STDDEF_H__ 202311L
+#define unreachable() __rcc_unreachable()
