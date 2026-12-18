@@ -57,6 +57,7 @@ pub enum Type {
     Void,
     Scalar(K),
     Ptr(T, bool),
+    // Element type and frame slot holding the evaluated byte count.
     Vla(T, usize),
     Array(T, usize),
     Record {
@@ -158,7 +159,7 @@ impl Types {
     }
     pub fn align(&self, t: T) -> usize {
         match self[t] {
-            Type::Array(elem, _) => self.align(elem),
+            Type::Array(elem, _) | Type::Vla(elem, _) => self.align(elem),
             Type::Record { align, .. } => align,
             _ => self.size(t).max(1),
         }
@@ -192,6 +193,13 @@ impl Types {
             _ => None,
         }
     }
+    pub fn variable(&self, t: T) -> bool {
+        match self[t] {
+            Type::Vla(..) => true,
+            Type::Array(t, _) | Type::Ptr(t, _) => self.variable(t),
+            _ => false,
+        }
+    }
     pub fn function(&self, t: T) -> bool {
         matches!(self[t], Type::Function { .. })
     }
@@ -223,6 +231,8 @@ impl Types {
         }
         match (&self[a], &self[b]) {
             (Type::Ptr(x, q), Type::Ptr(y, r)) => q == r && self.compatible(*x, *y),
+            (Type::Array(x, _) | Type::Vla(x, _), Type::Vla(y, _))
+            | (Type::Vla(x, _), Type::Array(y, _)) => self.compatible(*x, *y),
             (Type::Array(x, n), Type::Array(y, m)) => {
                 (*n == 0 || *m == 0 || n == m) && self.compatible(*x, *y)
             }

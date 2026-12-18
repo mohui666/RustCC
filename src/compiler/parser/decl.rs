@@ -11,7 +11,11 @@ enum Derived {
     Pointer(bool),
     Dynamic(Vec<Op>),
     Array(usize),
-    Function(Vec<Param>, bool),
+    Function(
+        Vec<Param>,
+        bool,
+        Option<alloc::boxed::Box<(Function, bool)>>,
+    ),
 }
 impl Compiler {
     pub(super) fn is_type(&self) -> bool {
@@ -138,6 +142,9 @@ impl Compiler {
                         let pos = self.f.ops.len();
                         let value = self.expr(0)?;
                         self.f.ops.truncate(pos);
+                        if value.bits.is_some() {
+                            return Err(self.err("typeof on bit-field"));
+                        }
                         readonly |= keep && value.readonly;
                         value.ty
                     };
@@ -343,6 +350,7 @@ impl Compiler {
         let mut fields = Vec::<Field>::new();
         let mut flexible = false;
         let mut packed = 0usize;
+        let mut unit = 0usize;
         while !self.eat("}") {
             if flexible {
                 return Err(self.err("flexible array must be last"));
@@ -361,6 +369,9 @@ impl Compiler {
             }
             loop {
                 let (name, field) = self.declarator(base)?;
+                if self.types.variable(field) {
+                    return Err(self.err("variably modified member"));
+                }
                 let bytes = self.types.size(field);
                 flexible = matches!(self.types[field], Type::Array(_, 0))
                     && !union
@@ -382,23 +393,32 @@ impl Compiler {
                 };
                 let bits = if self.eat(":") {
                     let w = self.constant()?;
-                    if !matches!(field, INT | UINT)
-                        || !(0..=32).contains(&w)
+                    let width =
+                        precision(field).unwrap_or(if field == BOOL { 1 } else { bytes * 8 });
+                    if !integral(field)
+                        || w < 0
+                        || w as usize > width
                         || w == 0 && !name.is_empty()
+                        || requested != 0
                     {
                         return Err(self.err("invalid bit-field"));
                     }
-                    if packed + w as usize > 32 || w == 0 || union {
+                    // Adjacent bit-fields of equal storage size share one
+                    // allocation unit, including signed and unsigned fields.
+                    if unit != bytes || packed + w as usize > bytes * 8 || w == 0 || union {
                         packed = 0;
                     }
+                    unit = bytes;
                     if packed > 0 {
-                        off = size - 4;
+                        off = size - unit;
+                    } else if w == 0 && !union {
+                        size = off;
                     }
                     let b = Bits {
                         shift: packed as u8,
                         width: w as u8,
                     };
-                    packed = (packed + w as usize) % 32;
+                    packed = (packed + w as usize) % (bytes * 8);
                     Some(b)
                 } else {
                     packed = 0;
@@ -440,6 +460,23 @@ impl Compiler {
             union,
         };
         Ok(ty)
+    }
+
+    // A parameter bound may use an earlier parameter. Reserve the ABI
+    // argument slots first so temporary bounds never overlap later arguments.
+    fn parameter_space(&self) -> usize {
+        let mut depth = 0usize;
+        let mut args = 1;
+        for token in &self.ts[self.i..] {
+            match token.s.as_str() {
+                ")" if depth == 0 => break,
+                "(" | "{" | "[" => depth += 1,
+                ")" | "}" | "]" => depth = depth.saturating_sub(1),
+                "," if depth == 0 => args += 1,
+                _ => {}
+            }
+        }
+        args * 8
     }
 
     fn derived(&mut self) -> Result<(String, Vec<Derived>)> {
@@ -491,6 +528,7 @@ impl Compiler {
                     return Err(self.err("static parameter requires a bound"));
                 }
                 if self.in_parameter && self.s() == "*" && self.next() == "]" {
+                    self.prototype_star = true;
                     self.i += 1;
                 }
                 let n = if self.eat("]") {
@@ -509,7 +547,13 @@ impl Compiler {
                                 return Err(self.err("array bound must be integral"));
                             }
                             self.need("]")?;
-                            chain.push(Derived::Dynamic(self.f.ops.split_off(mark)));
+                            if self.in_parameter && chain.is_empty() {
+                                // Only the outermost array is adjusted to a pointer.
+                                self.emit(Pop);
+                                chain.push(Derived::Pointer(pointer_const));
+                            } else {
+                                chain.push(Derived::Dynamic(self.f.ops.split_off(mark)));
+                            }
                             continue;
                         }
                         Err(e) => return Err(e),
@@ -526,6 +570,10 @@ impl Compiler {
                     chain.push(Derived::Array(n));
                 }
             } else if self.eat("(") {
+                let outer = core::mem::take(&mut self.f);
+                let star = core::mem::take(&mut self.prototype_star);
+                self.f.frame = self.parameter_space();
+                self.scopes.push(Scope::default());
                 let mut params = Vec::new();
                 let mut va = false;
                 let empty = self.s() == ")";
@@ -554,6 +602,19 @@ impl Compiler {
                             Type::Function { .. } => self.types.ptr(ty),
                             _ => ty,
                         };
+                        if ty == VOID {
+                            return Err(self.err("invalid void parameter"));
+                        }
+                        if !name.is_empty() {
+                            self.bind(
+                                name.clone(),
+                                Symbol {
+                                    ty,
+                                    readonly: self.readonly,
+                                    loc: Loc::Local((params.len() + 1) * 8),
+                                },
+                            )?;
+                        }
                         params.push(Param {
                             name,
                             ty,
@@ -565,7 +626,12 @@ impl Compiler {
                     }
                 }
                 self.need(")")?;
-                chain.push(Derived::Function(params, va));
+                self.scopes.pop();
+                let bounds = core::mem::replace(&mut self.f, outer);
+                let has_star = core::mem::replace(&mut self.prototype_star, star);
+                let init = (!bounds.ops.is_empty() || has_star)
+                    .then(|| alloc::boxed::Box::new((bounds, has_star)));
+                chain.push(Derived::Function(params, va, init));
             } else {
                 break;
             }
@@ -579,6 +645,18 @@ impl Compiler {
         self.depth -= 1;
         Ok((name, chain))
     }
+    fn variable_array(&mut self, elem: T, code: Vec<Op>) -> Result<T> {
+        if self.types.size(elem) == 0 {
+            return Err(self.err("incomplete variable array element"));
+        }
+        let slot = self.slot(8)?;
+        self.emit(Addr(slot));
+        self.f.ops.extend(code);
+        self.byte_count(elem);
+        self.f.ops.extend([Bin(B::Mul, K::UL), Store(K::UL), Pop]);
+        Ok(self.types.add(Type::Vla(elem, slot)))
+    }
+
     fn declarator(&mut self, mut ty: T) -> Result<(String, T)> {
         let mut readonly = core::mem::take(&mut self.readonly);
         if ty == INFER {
@@ -588,22 +666,33 @@ impl Compiler {
         for item in chain.into_iter().rev() {
             ty = match item {
                 Derived::Pointer(q) => self.types.pointer(ty, core::mem::replace(&mut readonly, q)),
-                Derived::Dynamic(code) => {
-                    let slot = self.slot(16)?;
-                    self.f.ops.extend(code);
-                    self.f.ops.extend([
-                        Kst(self.types.size(ty) as i64),
-                        Bin(B::Mul, K::UL),
-                        StackAlloc(slot),
-                    ]);
-                    self.types.add(Type::Vla(ty, slot))
+                Derived::Dynamic(code) => self.variable_array(ty, code)?,
+                Derived::Array(n) if n > 0 && matches!(self.types[ty], Type::Vla(..)) => {
+                    self.variable_array(ty, alloc::vec![Kst(n as i64)])?
                 }
-                Derived::Array(n) => self.types.add(Type::Array(ty, n)),
-                Derived::Function(params, varargs) => self.types.add(Type::Function {
-                    ret: ty,
-                    params,
-                    varargs,
-                }),
+                Derived::Array(n) => {
+                    if self.types.function(ty) || ty == VOID {
+                        return Err(self.err("invalid array element type"));
+                    }
+                    self.types.add(Type::Array(ty, n))
+                }
+                Derived::Function(params, varargs, bounds) => {
+                    if matches!(
+                        self.types[ty],
+                        Type::Array(..) | Type::Vla(..) | Type::Function { .. }
+                    ) {
+                        return Err(self.err("invalid function return type"));
+                    }
+                    let t = self.types.add(Type::Function {
+                        ret: ty,
+                        params,
+                        varargs,
+                    });
+                    if let Some(init) = bounds {
+                        self.bounds.insert(t, *init);
+                    }
+                    t
+                }
             };
         }
         self.readonly = readonly;
@@ -714,6 +803,14 @@ impl Compiler {
                 },
             )?;
         }
+        let bounds = self.bounds.remove(&ty);
+        if let Some((init, has_star)) = &bounds {
+            if *has_star {
+                return Err(self.err("star bound requires a prototype"));
+            }
+            self.f.frame = self.f.frame.max(init.frame);
+            self.f.labels = init.labels;
+        }
         for (i, p) in params.iter().enumerate() {
             if self.types.record(p.ty) {
                 let n = self.types.size(p.ty);
@@ -732,7 +829,12 @@ impl Compiler {
                     .extend([Addr(n), Local(n, K::D), Store(K::F), Pop]);
             }
         }
+        if let Some((init, _)) = bounds {
+            self.f.ops.extend(init.ops);
+        }
         self.block()?;
+        self.close_variable_scope();
+        self.resolve_variable_scopes()?;
         if let Some((name, _)) = self.labels.iter().find(|(_, (_, set))| !*set) {
             return Err(self.err(&format!("undefined label {name}")));
         }
@@ -962,6 +1064,19 @@ impl Compiler {
             if name.is_empty() {
                 return Err(self.err("missing declarator name"));
             }
+            if self.types.variable(ty) {
+                if file || storage == Storage::External {
+                    return Err(
+                        self.err("variably modified type requires block scope without linkage")
+                    );
+                }
+                self.variable_scopes.push(VariableScope {
+                    depth: self.scopes.len(),
+                    start: self.f.ops.len(),
+                    end: usize::MAX,
+                    allocation: None,
+                });
+            }
             if storage == Storage::Alias {
                 self.bind(
                     name,
@@ -1037,10 +1152,13 @@ impl Compiler {
                 }
                 let n = self.types.size(ty);
                 let persistent = file || matches!(storage, Storage::External | Storage::Internal);
-                let loc = if let Type::Vla(_, slot) = self.types[ty] {
+                let loc = if let Type::Vla(_, bytes) = self.types[ty] {
                     if persistent || initialized && !(self.s() == "{" && self.next() == "}") {
                         return Err(self.err("invalid variable length array"));
                     }
+                    let slot = self.slot(16)?;
+                    self.variable_scopes.last_mut().unwrap().allocation = Some(slot);
+                    self.f.ops.extend([Local(bytes, K::UL), StackAlloc(slot)]);
                     if initialized {
                         self.i += 2;
                         initialized = false;

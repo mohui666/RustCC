@@ -142,5 +142,42 @@
 | UTC calendar | 7.29.2.4 | run | PASS |
 | number strings | 7.24.1 | run | PASS |
 | international locale | 7.11 | run | PASS |
+| FP classification | 7.12.3 | run | PASS |
+| FP directions | 7.12.9 | run | PASS |
+| FP neighbors | 7.12 | run | PASS |
+| FP split | 7.12 | run | PASS |
+| FP quotient | 7.12 | run | PASS |
+| FP ordering | 7.12 | run | PASS |
+| FP payloads | 7.12 | run | PASS |
+| FP special functions | 7.12.8 | run | PASS |
+| FP fused rounding | 7.12.13 | run | PASS |
+| FP narrow rounding | 7.12.14 | run | PASS |
+| FP generic precision | 7.27 | run | PASS |
+| qualified string search | 7.26 | run | PASS |
+| qualified memory search | 7.26 | run | PASS |
+| qualified binary search | 7.24 | run | PASS |
+| qualified return write | 7.26 | reject `expected modifiable lvalue` | PASS |
+| subobject offset | 7.21 | run | PASS |
+| bit fields | 6.7.2.1 | run | PASS |
+| bit field width | 6.7.2.1 | run | PASS |
+| oversize field | 6.7.2.1 | reject `invalid bit-field` | PASS |
+| bool oversize field | 6.7.2.1 | reject `invalid bit-field` | PASS |
+| sizeof bit field | 6.5.3.4 | reject `sizeof on bit-field` | PASS |
+| typeof bit field | 6.7.2.5 | reject `typeof on bit-field` | PASS |
+| multidimensional dynamic array | 6.7.6.2 | run | PASS |
+| dynamic parameter | 6.7.6.3 | run | PASS |
+| parameter prototype | 6.7.6.3 | run | PASS |
+| variable array alias | 6.7.6.2 | run | PASS |
+| dynamic sizeof | 6.5.3.4 | run | PASS |
+| star in definition | 6.7.6.2 | reject `star bound requires a prototype` | PASS |
+| void parameter | 6.7.6.3 | reject `invalid void parameter` | PASS |
+| nonintegral bound | 6.7.6.2 | reject `array bound must be integral` | PASS |
+| dynamic lifetime | 6.2.4 | run | PASS |
+| dynamic backward jump | 6.8.6.1 | run | PASS |
+| dynamic forward jump | 6.8.6.1 | reject `jump into scope of variably modified declaration` | PASS |
+| dynamic switch jump | 6.8.4.2 | reject `jump into scope of variably modified declaration` | PASS |
+| variable member | 6.7.2.1 | reject `variably modified member` | PASS |
+| header versions | 7.1.2 | run | PASS |
+| negative underflow | 7.12.13 | run | PASS |
 
-140 / 140 matched expectations.
+177 / 177 matched expectations.

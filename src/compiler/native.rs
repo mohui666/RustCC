@@ -326,6 +326,17 @@ impl Encoder {
                     ]);
                     self.int(-(slot as i32));
                 }
+                StackFree(slot) => {
+                    // The saved base plus the rounded length is the exact
+                    // incoming stack pointer even with an unaligned frame.
+                    self.raw(&[0x48, 0x8b, 0x85]);
+                    self.int(8 - slot as i32);
+                    self.raw(&[
+                        0x48, 0x83, 0xc0, 15, 0x48, 0x83, 0xe0, 0xf0, 0x48, 0x03, 0x85,
+                    ]);
+                    self.int(-(slot as i32));
+                    self.raw(&[0x48, 0x89, 0xc4]);
+                }
                 ZeroVla(slot) => {
                     self.raw(&[0x48, 0x8b, 0xbd]);
                     self.int(-(slot as i32));

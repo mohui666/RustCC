@@ -79,14 +79,23 @@ struct Switch {
     values: Vec<(i64, usize)>,
     default: Option<usize>,
 }
+struct VariableScope {
+    depth: usize,
+    start: usize,
+    end: usize,
+    allocation: Option<usize>,
+}
 #[derive(Default)]
 pub struct Compiler {
+    variable_scopes: Vec<VariableScope>,
     func_name: Option<usize>,
     constants: Vec<BTreeMap<(usize, u8), i64>>,
     constant_init: Option<usize>,
 
     readonly: bool,
     in_parameter: bool,
+    prototype_star: bool,
+    bounds: BTreeMap<T, (Function, bool)>,
     volatile: bool,
 
     ts: Vec<Word>,

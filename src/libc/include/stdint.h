@@ -40,7 +40,7 @@ typedef unsigned long uint64_t,uint_least64_t,uint_fast64_t,uintmax_t,uintptr_t;
 #define UINT64_C(x) x##UL
 #define INTMAX_C(x) x##L
 #define UINTMAX_C(x) x##UL
-#define __STDC_VERSION_STDINT_H__ 202311L
+#define __STDC_VERSION_STDINT_H__ __STDC_VERSION__
 #define INTPTR_WIDTH 64
 #define UINTPTR_WIDTH 64
 #define INTMAX_WIDTH 64

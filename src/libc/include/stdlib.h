@@ -4,4 +4,5 @@ __rcc_import "stdlib";
 #define EXIT_FAILURE 1
 #define RAND_MAX 2147483647
 #define MB_CUR_MAX 1
-#define __STDC_VERSION_STDLIB_H__ 202311L
+#define __STDC_VERSION_STDLIB_H__ __STDC_VERSION__
+#define bsearch(k,s,n,w,f) __rcc_search(1,bsearch,(k),(s),(n),(w),(f))

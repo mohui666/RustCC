@@ -2,7 +2,7 @@ __rcc_import "inttypes";
 #ifndef __RCC_INTTYPES
 #define __RCC_INTTYPES
 #include <stdint.h>
-#define __STDC_VERSION_INTTYPES_H__ 202311L
+#define __STDC_VERSION_INTTYPES_H__ __STDC_VERSION__
 #define PRId8 "d"
 #define PRIi8 "i"
 #define PRIo8 "o"

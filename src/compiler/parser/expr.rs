@@ -1,6 +1,12 @@
 use super::*;
 
 impl Compiler {
+    pub(super) fn byte_count(&mut self, t: T) {
+        match self.types[t] {
+            Type::Vla(_, slot) => self.emit(Local(slot, K::UL)),
+            _ => self.emit(Kst(self.types.size(t) as i64)),
+        }
+    }
     pub(super) fn constant(&mut self) -> Result<i64> {
         let start = self.f.ops.len();
         let e = self.expr(2)?;
@@ -108,10 +114,10 @@ impl Compiler {
             self.emit(Load(k));
             if let Some(b) = e.bits {
                 self.f.ops.extend([
-                    Kst(32 - i64::from(b.shift + b.width)),
-                    Bin(B::Shl, k),
-                    Kst(32 - i64::from(b.width)),
-                    Bin(B::Shr, k),
+                    Kst(64 - i64::from(b.shift + b.width)),
+                    Bin(B::Shl, K::UL),
+                    Kst(64 - i64::from(b.width)),
+                    Bin(B::Shr, if k.unsigned() { K::UL } else { K::L }),
                 ]);
             }
         }
@@ -133,27 +139,33 @@ impl Compiler {
         }
         let k = self.types.kind(e.ty);
         if let Some(bits) = e.bits {
-            let mask = (1i64 << bits.width) - 1;
-            let tmp = self.slot(4)?;
+            let mask = (u64::MAX >> (64 - bits.width)) as i64;
+            let tmp = self.slot(8)?;
             self.f.ops.extend([
                 Kst(mask),
-                Bin(B::And, K::U),
+                Bin(B::And, K::UL),
                 Addr(tmp),
                 Swap,
-                Store(K::U),
+                Store(K::UL),
                 Pop,
                 Dup,
-                Load(K::U),
+                Load(k),
                 Kst(!(mask << bits.shift)),
-                Bin(B::And, K::U),
-                Local(tmp, K::U),
+                Bin(B::And, K::UL),
+                Local(tmp, K::UL),
                 Kst(bits.shift as i64),
-                Bin(B::Shl, K::U),
-                Bin(B::Or, K::U),
-                Store(K::U),
+                Bin(B::Shl, K::UL),
+                Bin(B::Or, K::UL),
+                Store(k),
                 Pop,
-                Local(tmp, K::U),
+                Local(tmp, K::UL),
             ]);
+            if !k.unsigned() && bits.width < 64 {
+                let shift = 64 - i64::from(bits.width);
+                self.f
+                    .ops
+                    .extend([Kst(shift), Bin(B::Shl, K::L), Kst(shift), Bin(B::Shr, K::L)]);
+            }
         } else {
             self.emit(Store(k));
         }
@@ -399,11 +411,9 @@ impl Compiler {
                 {
                     return Err(self.err("invalid pointer subtraction"));
                 }
-                self.f.ops.extend([
-                    Bin(B::Sub, K::L),
-                    Kst(self.types.size(t) as i64),
-                    Bin(B::Div, K::L),
-                ]);
+                self.emit(Bin(B::Sub, K::L));
+                self.byte_count(t);
+                self.emit(Bin(B::Div, K::L));
                 return Ok(LONG);
             }
             let (ptr, elem) = match (pa, pb, op) {
@@ -419,7 +429,8 @@ impl Compiler {
                 return Err(self.err("pointer to incomplete type"));
             }
             if size > 1 {
-                self.f.ops.extend([Kst(size as i64), Bin(B::Mul, K::L)]);
+                self.byte_count(elem);
+                self.emit(Bin(B::Mul, K::L));
             }
             self.emit(Bin(op, K::UL));
             return Ok(ptr);
@@ -454,15 +465,20 @@ impl Compiler {
         if post {
             self.f.ops.extend([Dup, Rot, Swap]);
         }
-        let step = if let Some(t) = self.types.element(ty) {
-            self.types.size(t) as i64
+        if let Some(t) = self.types.element(ty) {
+            if self.types.size(t) == 0 {
+                return Err(self.err("pointer to incomplete type"));
+            }
+            self.byte_count(t);
         } else if self.types.kind(ty).real() {
-            1f64.to_bits() as i64
+            self.emit(Kst(1f64.to_bits() as i64));
         } else {
-            1
-        };
-        self.emit(Kst(step));
+            self.emit(Kst(1));
+        }
         self.emit(Bin(if inc { B::Add } else { B::Sub }, self.types.kind(ty)));
+        if ty == BOOL {
+            self.f.ops.extend([Kst(0), Bin(B::Ne, K::U8)]);
+        }
         self.narrow(ty);
         self.store(e)?;
         if post {
@@ -485,19 +501,27 @@ impl Compiler {
         if self.eat("sizeof") {
             let start = self.f.ops.len();
             let pos = self.i;
-            let ty = if self.eat("(") && self.is_type() {
+            let type_operand = self.eat("(") && self.is_type();
+            let ty = if type_operand {
                 let t = self.type_name()?;
                 self.need(")")?;
                 t
             } else {
                 self.i = pos;
-                self.expr(13)?.ty
+                let e = self.expr(13)?;
+                if e.bits.is_some() {
+                    return Err(self.err("sizeof on bit-field"));
+                }
+                e.ty
             };
-            self.f.ops.truncate(start);
             if let Type::Vla(_, slot) = self.types[ty] {
-                self.emit(Local(slot - 8, K::UL));
+                if !type_operand {
+                    self.emit(Pop);
+                }
+                self.emit(Local(slot, K::UL));
                 return Ok(val(ULONG));
             }
+            self.f.ops.truncate(start);
             let size = self.types.size(ty);
             if size == 0 {
                 return Err(self.err("sizeof incomplete type"));
@@ -628,7 +652,7 @@ impl Compiler {
                 );
                 e.readonly = matches!(self.types[ptr], Type::Ptr(_, true));
             } else if self.eat("(") {
-                e = self.invoke(e)?;
+                e = self.invoke(e, None)?;
             } else if self.s() == "." || self.s() == "->" {
                 let record = if self.eat("->") {
                     e.frozen = None;
@@ -668,11 +692,11 @@ impl Compiler {
         }
         Ok(e)
     }
-    fn invoke(&mut self, e: Expr) -> Result<Expr> {
+    fn invoke(&mut self, e: Expr, qualifier: Option<usize>) -> Result<Expr> {
         let ty = self.load(e)?;
         let func = self.types.element(ty).unwrap_or(ty);
         let Type::Function {
-            ret,
+            mut ret,
             params,
             varargs,
         } = self.types[func].to_owned()
@@ -716,6 +740,12 @@ impl Compiler {
             loop {
                 let arg = self.expr(1)?;
                 let got = self.load(arg)?;
+                if qualifier == Some(argc)
+                    && matches!(self.types[got], Type::Ptr(_, true))
+                    && let Type::Ptr(t, _) = self.types[ret]
+                {
+                    ret = self.types.pointer(t, true);
+                }
                 if let Some(p) = params.get(argc) {
                     self.convert(got, p.ty)?;
                 } else if !varargs {
@@ -804,6 +834,21 @@ impl Compiler {
         Ok(val(BOOL))
     }
     fn atom(&mut self) -> Result<Expr> {
+        // C23 search macros preserve the pointed-to qualification. Use the
+        // already evaluated argument type before parameter conversions.
+        if self.eat("__rcc_search") {
+            self.need("(")?;
+            let index = if self.eat("0") {
+                0
+            } else {
+                self.need("1")?;
+                1
+            };
+            self.need(",")?;
+            let function = self.atom()?;
+            self.need(",")?;
+            return self.invoke(function, Some(index));
+        }
         if self.eat("_Generic") {
             self.need("(")?;
             let start = self.f.ops.len();
@@ -856,6 +901,16 @@ impl Compiler {
             return Ok(e);
         }
         {
+            if matches!(self.s(), "__rcc_inf" | "__rcc_nan") {
+                let x = if self.s() == "__rcc_inf" {
+                    f64::INFINITY
+                } else {
+                    f64::NAN
+                };
+                self.i += 1;
+                self.emit(Kst(x.to_bits() as i64));
+                return Ok(val(DOUBLE));
+            }
             if self.eat("nullptr") {
                 self.emit(Kst(0));
                 return Ok(val(NULLPTR));
@@ -1016,18 +1071,43 @@ impl Compiler {
         }
         if name == "__rcc_offset" {
             self.need("(")?;
-            let t = self.type_name()?;
+            let mut t = self.type_name()?;
             self.need(",")?;
-            let n = self.id()?;
-            self.need(")")?;
-            let (_, field) = self
-                .types
-                .member(t, &n)
-                .ok_or_else(|| self.err("unknown field"))?;
-            if field.bits.is_some() {
-                return Err(self.err("offsetof on bit-field"));
+            let mut offset = 0usize;
+            loop {
+                let n = self.id()?;
+                let (_, field) = self
+                    .types
+                    .member(t, &n)
+                    .ok_or_else(|| self.err("unknown field"))?;
+                if field.bits.is_some() {
+                    return Err(self.err("offsetof on bit-field"));
+                }
+                offset = offset
+                    .checked_add(field.offset)
+                    .ok_or_else(|| self.err("offset overflow"))?;
+                t = field.ty;
+                while self.eat("[") {
+                    let Type::Array(elem, len) = self.types[t] else {
+                        return Err(self.err("offsetof subscript requires array"));
+                    };
+                    let i = self.constant()?;
+                    self.need("]")?;
+                    if i < 0 || len != 0 && i as usize >= len {
+                        return Err(self.err("offsetof index out of range"));
+                    }
+                    offset = (i as usize)
+                        .checked_mul(self.types.size(elem))
+                        .and_then(|n| offset.checked_add(n))
+                        .ok_or_else(|| self.err("offset overflow"))?;
+                    t = elem;
+                }
+                if !self.eat(".") {
+                    break;
+                }
             }
-            self.emit(Kst(field.offset as i64));
+            self.need(")")?;
+            self.emit(Kst(offset as i64));
             return Ok(val(ULONG));
         }
         if let Some(sys) = match name.as_str() {

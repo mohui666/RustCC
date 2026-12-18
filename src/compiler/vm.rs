@@ -215,6 +215,13 @@ impl Vm<'_> {
                     self.write(f.end - slot, K::UL, base as i64)?;
                     self.write(f.end - slot + 8, K::UL, bytes as i64)?;
                 }
+                StackFree(slot) => {
+                    let base = offset(self.read(f.end - slot, K::UL)?)?;
+                    if base < f.end || base > self.mem.len() {
+                        return Err(fault());
+                    }
+                    self.mem.truncate(base);
+                }
                 ZeroVla(slot) => {
                     let p = offset(self.read(f.end - slot, K::UL)?)?;
                     let n = offset(self.read(f.end - slot + 8, K::UL)?)?;

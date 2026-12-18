@@ -5,7 +5,9 @@ extern crate alloc;
 use alloc::{ffi::CString, vec::Vec};
 use rustcc::{Preprocessor, Target, build_units};
 
-const CAP: usize = 1408 * 1024;
+// Leave room for the freestanding compiler and embedded standard library
+// below the user stack guard in RustLinux's 2 MiB address space.
+const CAP: usize = 1152 * 1024;
 #[global_allocator]
 static HEAP: Arena<CAP> = Arena::new();
 

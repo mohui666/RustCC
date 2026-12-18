@@ -1,8 +1,8 @@
 __rcc_import "math";
-#define HUGE_VAL (1.0/0.0)
+#define HUGE_VAL (__rcc_inf)
 #define INFINITY ((float)HUGE_VAL)
-#define NAN ((float)(0.0/0.0))
-#define __STDC_VERSION_MATH_H__ 202311L
+#define NAN ((float)__rcc_nan)
+#define __STDC_VERSION_MATH_H__ __STDC_VERSION__
 #define HUGE_VALF ((float)HUGE_VAL)
 #define HUGE_VALL ((long double)HUGE_VAL)
 #define FP_NAN 0
@@ -29,3 +29,13 @@ __rcc_import "math";
 #define islessequal(x,y) ((x)<=(y))
 #define islessgreater(x,y) __rcc_lessgreater((x),(y))
 #define isunordered(x,y) __rcc_unordered((x),(y))
+#define FP_INT_UPWARD 0
+#define FP_INT_DOWNWARD 1
+#define FP_INT_TOWARDZERO 2
+#define FP_INT_TONEARESTFROMZERO 3
+#define FP_INT_TONEAREST 4
+#define FP_LLOGB0 (-9223372036854775807L-1)
+#define FP_LLOGBNAN 9223372036854775807L
+#define iscanonical(x) ((void)(x),1)
+#define issignaling(x) __rcc_issignaling(x)
+#define iseqsig(x,y) __rcc_iseqsig((x),(y))

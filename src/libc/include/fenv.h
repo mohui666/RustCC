@@ -1,7 +1,7 @@
 __rcc_import "fenv";
 #ifndef __RCC_FENV
 #define __RCC_FENV
-#define __STDC_VERSION_FENV_H__ 202311L
+#define __STDC_VERSION_FENV_H__ __STDC_VERSION__
 #define FE_INVALID 1
 #define FE_DIVBYZERO 4
 #define FE_OVERFLOW 8

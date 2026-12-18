@@ -199,6 +199,7 @@ pub enum Op {
     Copy(usize),
     Clear(usize),
     StackAlloc(usize),
+    StackFree(usize),
     ZeroVla(usize),
     Dup,
     Pop,

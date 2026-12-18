@@ -41,12 +41,12 @@ fn main() {
     }
     std::fs::write(dest.join("features.tsv"), cases).unwrap();
     let mut generic = String::from(
-        "#ifndef __RCC_TGMATH\n#define __RCC_TGMATH\n#include <math.h>\n#define __STDC_VERSION_TGMATH_H__ 202311L\n",
+        "#ifndef __RCC_TGMATH\n#define __RCC_TGMATH\n#include <math.h>\n#define __STDC_VERSION_TGMATH_H__ __STDC_VERSION__\n",
     );
     for (args, names) in [
         (
             "x",
-            "acos asin atan cos sin tan acosh asinh atanh cosh sinh tanh exp exp2 exp10 expm1 exp2m1 exp10m1 log log10 log2 log1p logp1 log2p1 log10p1 logb ilogb llogb cbrt fabs sqrt rsqrt ceil floor nearbyint rint lrint llrint round roundeven lround llround trunc sinpi cospi tanpi asinpi acospi atanpi",
+            "acos asin atan cos sin tan acosh asinh atanh cosh sinh tanh exp exp2 exp10 expm1 exp2m1 exp10m1 log log10 log2 log1p logp1 log2p1 log10p1 logb ilogb llogb cbrt fabs sqrt rsqrt ceil floor nearbyint rint lrint llrint round roundeven lround llround trunc sinpi cospi tanpi asinpi acospi atanpi erf erfc lgamma tgamma nextup nextdown",
         ),
         (
             "x,y",
@@ -55,16 +55,27 @@ fn main() {
         ("x,i", "ldexp scalbn"),
         ("x,n", "scalbln pown rootn compoundn"),
         ("x,p", "frexp"),
+        ("x,y,p", "remquo"),
+        ("x,y,z", "fma"),
+        ("x,d", "nexttoward"),
+        ("x,i,w", "fromfp fromfpx ufromfp ufromfpx"),
     ] {
         for name in names.split_whitespace() {
-            let control = if args == "x,y" {
-                "_Generic((x),float:0.0f,long double:0.0L,default:0.0)+_Generic((y),float:0.0f,long double:0.0L,default:0.0)"
-            } else {
-                "x"
-            };
+            let control = math_control(args);
             generic.push_str(&format!("#define {name}({args}) _Generic(({control}),float:{name}f,long double:{name}l,default:{name})({args})\n"));
             for (suffix, ty) in [("f", "float"), ("l", "long double")] {
-                if suffix == "f" && matches!(name, "fabs" | "sqrt" | "nextafter") {
+                if suffix == "f"
+                    && matches!(
+                        name,
+                        "fabs"
+                            | "sqrt"
+                            | "nextafter"
+                            | "nextup"
+                            | "nextdown"
+                            | "nexttoward"
+                            | "fma"
+                    )
+                {
                     continue;
                 }
                 let ret = match name {
@@ -80,6 +91,8 @@ fn main() {
                             "{} {a}",
                             match a {
                                 "i" => "int",
+                                "d" => "long double",
+                                "w" => "unsigned",
                                 "n" => "long",
                                 "p" => "int *",
                                 _ => ty,
@@ -93,6 +106,27 @@ fn main() {
                 ));
             }
         }
+    }
+    for (op, args, body) in [
+        ("add", "x,y", "x+y"),
+        ("sub", "x,y", "x-y"),
+        ("mul", "x,y", "x*y"),
+        ("div", "x,y", "x/y"),
+        ("sqrt", "x", "sqrt(x)"),
+        ("fma", "x,y,z", "fma(x,y,z)"),
+    ] {
+        let control = math_control(args);
+        let params = args
+            .split(',')
+            .map(|n| format!("long double {n}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        runtime.push_str(&format!(
+            "/*@*/\nfloat f{op}l({params}){{return f{op}({args});}}\n/*@*/\ndouble d{op}l({params}){{return {body};}}\n"
+        ));
+        generic.push_str(&format!(
+            "#define f{op}({args}) _Generic(({control}),long double:f{op}l,default:f{op})({args})\n#define d{op}({args}) d{op}l({args})\n"
+        ));
     }
     generic.push_str("#endif\n");
     std::fs::write(dest.join("tgmath.h"), generic).unwrap();
@@ -215,4 +249,14 @@ fn main() {
         println!("cargo:rustc-link-arg-bin=rcc=--build-id=none");
         println!("cargo:rustc-link-arg-bin=rcc=-zmax-page-size=4096");
     }
+}
+
+// Only the generic real parameters determine the precision. Each control
+// expression is unevaluated, even when a macro argument has side effects.
+fn math_control(args: &str) -> String {
+    args.split(',')
+        .filter(|p| matches!(*p, "x" | "y" | "z"))
+        .map(|p| format!("_Generic(({p}),float:0.0f,long double:0.0L,default:0.0)"))
+        .collect::<Vec<_>>()
+        .join("+")
 }

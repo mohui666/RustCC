@@ -659,20 +659,20 @@ int sscanf(const char *s,const char *fmt,...){return __scan(0,s,fmt,__rcc_va(),0
 /*@*/
 int fscanf(FILE *f,const char *fmt,...){return __scan(f,0,fmt,__rcc_va(),0);}
 /*@*/
-double fabs(double x){return x==0?0.0:x<0?-x:x;}
+double fabs(double x){union {double v;unsigned long u;} a;a.v=x;a.u&=0x7fffffffffffffffUL;return a.v;}
 /*@*/
-double modf(double v,double *whole){if(fabs(v)>=4503599627370496.0){*whole=v;return 0.0;}*whole=(long)v;return v-*whole;}
+double modf(double v,double *whole){
+    if(v!=v){*whole=v;return v;}
+    if(fabs(v)>=0x1p52){*whole=v;return copysign(0.0,v);}
+    *whole=copysign((double)(long)v,v);
+    return copysign(v-*whole,v);
+}
 /*@*/
 double ceil(double x){double i,r=modf(x,&i);return r>0?i+1:i;}
 /*@*/
 double floor(double x){double i,r=modf(x,&i);return r<0?i-1:i;}
 /*@*/
-double fmod(double x,double y){
-    double a=fabs(x),b=fabs(y),t;
-    if(!b||a==1.0/0.0){__rcc_errno=33;return 0.0/0.0;}
-    while(a>=b){t=b;while(t<=a*0.5)t*=2;a-=t;}
-    return x<0?-a:a;
-}
+double fmod(double x,double y){int q;return __rcc_remquo(x,y,&q,0);}
 /*@*/
 double frexp(double v,int *exp){
     int n=0;if(v!=0){while(fabs(v)>=1&&n<1024){v*=0.5;n++;}while(fabs(v)<0.5&&n>-1074){v*=2;n--;}}
@@ -681,14 +681,14 @@ double frexp(double v,int *exp){
 /*@*/
 double ldexp(double v,int e){
     if(v==0)return v;
-    if(e>2100){__rcc_errno=34;return 1.0/0.0;}
+    if(e>2100){__rcc_errno=34;return __rcc_inf;}
     if(e< -2100)return 0;
     while(e>0){v*=2;e--;}while(e<0){v*=0.5;e++;}return v;
 }
 /*@*/
 double sqrt(double x){
     int e,i;double a,r=1;
-    if(x<0){__rcc_errno=33;return 0.0/0.0;}if(!x||x==1.0/0.0)return x;
+    if(x<0){__rcc_errno=33;return __rcc_nan;}if(!x||x==__rcc_inf)return x;
     a=frexp(x,&e);if(e%2){a*=2;e--;}
     for(i=0;i<7;i++)r=(r+a/r)*0.5;
     return ldexp(r,e/2);
@@ -696,7 +696,7 @@ double sqrt(double x){
 /*@*/
 double exp(double x){
     int n,i;double a,r=1;
-    if(x>709.782712893384){__rcc_errno=34;return 1.0/0.0;}if(x< -745.14){__rcc_errno=34;return 0;}
+    if(x>709.782712893384){__rcc_errno=34;return __rcc_inf;}if(x< -745.14){__rcc_errno=34;return 0;}
     n=(int)(x*1.4426950408889634+(x>=0?0.5:-0.5));
     a=(x-n*0.6931471803691238)-n*1.9082149292705877e-10;
     for(i=18;i>0;i--)r=1+a*r/i;return ldexp(r,n);
@@ -704,7 +704,7 @@ double exp(double x){
 /*@*/
 double log(double x){
     int n,i;double z,t,r,a;
-    if(x<=0){__rcc_errno=x==0?34:33;return x==0?-1.0/0.0:0.0/0.0;}if(x==1.0/0.0)return x;
+    if(x<=0){__rcc_errno=x==0?34:33;return x==0?-__rcc_inf:__rcc_nan;}if(x==__rcc_inf)return x;
     a=frexp(x,&n);if(a<0.7071067811865476){a*=2;n--;}
     z=(a-1)/(a+1);t=z;r=z;
     for(i=3;i<=29;i+=2){t*=z*z;r+=t/i;}
@@ -716,7 +716,7 @@ double log10(double v){return log(v)*0.4342944819032518;}
 double pow(double x,double y){
     double r=1;long n;
     if(!y)return 1;
-    if(!x){if(y<0){__rcc_errno=34;return 1.0/0.0;}return 0;}
+    if(!x){if(y<0){__rcc_errno=34;return __rcc_inf;}return 0;}
     if(fabs(y)<2147483648.0&&y==(long)y){
         n=(long)fabs(y);while(n){if(n&1)r*=x;x*=x;n>>=1;}return y<0?1/r:r;
     }
@@ -1185,7 +1185,7 @@ void *aligned_alloc(size_t alignment,size_t n){
 /*@*/
 int __rcc_classify(double x,int single){
     if(x!=x)return 0;if(x==0)return 2;
-    if(x<0)x=-x;if(x==1.0/0.0)return 1;
+    if(x<0)x=-x;if(x==__rcc_inf)return 1;
     return x<(single?0x1p-126:0x1p-1022)?3:4;
 }
 /*@*/
@@ -1234,7 +1234,7 @@ long lround(double x){return (long)round(x);}
 /*@*/
 long long llround(double x){return (long long)round(x);}
 /*@*/
-double remainder(double x,double y){double r=fmod(x,y),h=fabs(y)*0.5;if(fabs(r)>h||(fabs(r)==h&&fmod(fabs(x),2*fabs(y))>=fabs(y)))r-=copysign(y,x);return r;}
+double remainder(double x,double y){int q;return remquo(x,y,&q);}
 /*@*/
 double fdim(double x,double y){return x!=x||y!=y?x+y:x>y?x-y:0.0;}
 /*@*/
@@ -1266,7 +1266,7 @@ double exp10m1(double x){return expm1(x*2.302585092994046);}
 /*@*/
 double log2(double x){int n;double a;if(x<=0)return log(x);a=frexp(x,&n);return n-1+log(2*a)*1.4426950408889634;}
 /*@*/
-double log1p(double x){double a=1+x;if(a==1)return x;if(x<=-1||a==1.0/0.0)return log(a);return log(a)*(x/(a-1));}
+double log1p(double x){double a=1+x;if(a==1)return x;if(x<=-1||a==__rcc_inf)return log(a);return log(a)*(x/(a-1));}
 /*@*/
 double logp1(double x){return log1p(x);}
 /*@*/
@@ -1274,11 +1274,15 @@ double log2p1(double x){return log1p(x)*1.4426950408889634;}
 /*@*/
 double log10p1(double x){return log1p(x)*0.4342944819032518;}
 /*@*/
-int ilogb(double x){int n;if(x==0)return -2147483647-1;if(x!=x||fabs(x)==1.0/0.0)return 2147483647;frexp(x,&n);return n-1;}
+int ilogb(double x){int n;if(x==0)return -2147483647-1;if(x!=x||fabs(x)==__rcc_inf)return 2147483647;frexp(x,&n);return n-1;}
 /*@*/
-long llogb(double x){return ilogb(x);}
+long llogb(double x){
+    if(!x)return -9223372036854775807L-1;
+    if(x!=x||fabs(x)==__rcc_inf)return 9223372036854775807L;
+    return ilogb(x);
+}
 /*@*/
-double logb(double x){return x==0?-1.0/0.0:!__rcc_classify(x,0)?x:fabs(x)==1.0/0.0?fabs(x):(double)ilogb(x);}
+double logb(double x){return x==0?-__rcc_inf:!__rcc_classify(x,0)?x:fabs(x)==__rcc_inf?fabs(x):(double)ilogb(x);}
 /*@*/
 double scalbn(double x,int n){return ldexp(x,n);}
 /*@*/
@@ -1286,13 +1290,13 @@ double scalbln(double x,long n){return ldexp(x,n>2100?2101:n< -2100?-2101:n);}
 /*@*/
 double hypot(double x,double y){
     double a=fabs(x),b=fabs(y),r;
-    if(a==1.0/0.0||b==1.0/0.0)return 1.0/0.0;
+    if(a==__rcc_inf||b==__rcc_inf)return __rcc_inf;
     if(a<b){r=a;a=b;b=r;}if(!a)return b;r=b/a;return a*sqrt(1+r*r);
 }
 /*@*/
 double cbrt(double x){
     double a=fabs(x),v;int i;
-    if(!x||a==1.0/0.0)return x;v=exp(log(a)/3);
+    if(!x||a==__rcc_inf)return x;v=exp(log(a)/3);
     for(i=0;i<3;i++)v=(2*v+a/(v*v))/3;return copysign(v,x);
 }
 /*@*/
@@ -1323,14 +1327,14 @@ double pown(double x,long n){
     if(n<0)x=1/x;while(k){if(k&1)r*=x;k>>=1;if(k)x*=x;}return r;
 }
 /*@*/
-double powr(double x,double y){return x<0||(!x&&!y)?0.0/0.0:pow(x,y);}
+double powr(double x,double y){return x<0||(!x&&!y)?__rcc_nan:pow(x,y);}
 /*@*/
 double rootn(double x,long n){
-    if(!n||(x<0&&!(n&1)))return 0.0/0.0;
+    if(!n||(x<0&&!(n&1)))return __rcc_nan;
     if(n==2)return sqrt(x);if(n==3)return cbrt(x);return copysign(pow(fabs(x),1.0/n),x);
 }
 /*@*/
-double compoundn(double x,long n){if(x< -1)return 0.0/0.0;if(fabs(x)<1e-8)return exp(n*log1p(x));return pown(1+x,n);}
+double compoundn(double x,long n){if(x< -1)return __rcc_nan;if(fabs(x)<1e-8)return exp(n*log1p(x));return pown(1+x,n);}
 
 /*@*/
 int fwide(FILE *f,int mode){
@@ -1625,3 +1629,332 @@ int strfromf(char *s,size_t n,const char *fmt,float x){return snprintf(s,n,fmt,(
 int strfroml(char *s,size_t n,const char *fmt,long double x){return snprintf(s,n,fmt,x);}
 /*@*/
 void __rcc_unreachable(void){__exit(134);}
+/*@*/
+int __rcc_iseqsig(double x,double y){
+    if(x!=x||y!=y){feraiseexcept(1);return 0;}
+    return x==y;
+}
+/*@*/
+int __rcc_issignaling(double x){
+    union {double d;unsigned long u;} v;v.d=x;
+    return (v.u&0x7ff8000000000000UL)==0x7ff0000000000000UL&&(v.u&0x7ffffffffffffUL)!=0;
+}
+/*@*/
+double __rcc_fromfp(double x,int rnd,unsigned width,int uns,int exact){
+    double n,limit;
+    int old=fetestexcept(32),bad=0;
+    if(rnd==0)n=ceil(x);
+    else if(rnd==1)n=floor(x);
+    else if(rnd==2)n=trunc(x);
+    else if(rnd==3)n=round(x);
+    else if(rnd==4)n=roundeven(x);
+    else{n=0;bad=1;}
+    if(!width||n!=n||fabs(n)==__rcc_inf)bad=1;
+    else if(width<=1024){
+        if(width==1024&&uns){if(n<0)bad=1;}
+        else{
+            limit=ldexp(1,(int)width-!uns);
+            if(n>=limit||n<(uns?0:-limit))bad=1;
+        }
+    }else if(uns&&n<0)bad=1;
+    if(!old)feclearexcept(32);
+    if(bad){__rcc_errno=33;feraiseexcept(1);return __rcc_nan;}
+    if(exact&&n!=x)feraiseexcept(32);
+    return n;
+}
+/*@*/
+double fromfp(double x,int r,unsigned w){return __rcc_fromfp(x,r,w,0,0);}
+/*@*/
+double ufromfp(double x,int r,unsigned w){return __rcc_fromfp(x,r,w,1,0);}
+/*@*/
+double fromfpx(double x,int r,unsigned w){return __rcc_fromfp(x,r,w,0,1);}
+/*@*/
+double ufromfpx(double x,int r,unsigned w){return __rcc_fromfp(x,r,w,1,1);}
+/*@*/
+float modff(float x,float *whole){double i,r=modf(x,&i);*whole=i;return r;}
+/*@*/
+long double modfl(long double x,long double *whole){double i,r=modf(x,&i);*whole=i;return r;}
+/*@*/
+double nextup(double x){return nextafter(x,__rcc_inf);}
+/*@*/
+double nextdown(double x){return nextafter(x,-__rcc_inf);}
+/*@*/
+float nextupf(float x){return nextafterf(x,__rcc_inf);}
+/*@*/
+float nextdownf(float x){return nextafterf(x,-__rcc_inf);}
+/*@*/
+double nexttoward(double x,long double y){return nextafter(x,y);}
+/*@*/
+float nexttowardf(float x,long double y){
+    if(x!=x||y!=y)return x+y;
+    if(x==y)return y;
+    return y>x?nextupf(x):nextdownf(x);
+}
+/*@*/
+double __rcc_remquo(double x,double y,int *quo,int nearest){
+    double a=fabs(x),b=fabs(y),v;
+    unsigned q=0;
+    int k=0;
+    *quo=0;
+    if(x!=x||y!=y)return x+y;
+    if(!b||a==__rcc_inf){__rcc_errno=33;return __rcc_nan;}
+    if(!a||b==__rcc_inf)return x;
+    v=b;
+    while(v<=a-v){v*=2;k++;}
+    for(;;){
+        q=(q<<1)&127U;
+        if(a>=v){a-=v;q++;}
+        if(!k)break;
+        k--;v*=0.5;
+    }
+    if(nearest&&(a>b-a||(a==b-a&&(q&1U)))){a-=b;q=(q+1U)&127U;}
+    *quo=(x<0)!=(y<0)?-(int)q:(int)q;
+    return x<0?-a:a;
+}
+/*@*/
+double remquo(double x,double y,int *quo){return __rcc_remquo(x,y,quo,1);}
+/*@*/
+double nan(const char *tag){
+    union {double d;unsigned long u;} v;
+    char *p;unsigned long n=strtoul(tag,&p,0);
+    v.u=0x7ff8000000000000UL|(*p?0:n&0x7ffffffffffffUL);return v.d;
+}
+/*@*/
+float nanf(const char *tag){
+    union {float f;unsigned u;} v;
+    char *p;unsigned long n=strtoul(tag,&p,0);
+    v.u=0x7fc00000U|(*p?0:n&0x3fffffU);return v.f;
+}
+/*@*/
+long double nanl(const char *tag){return nan(tag);}
+/*@*/
+int totalorder(const double *x,const double *y){
+    unsigned long a,b;
+    memcpy(&a,x,8);memcpy(&b,y,8);
+    a^=(a>>63)?~0UL:1UL<<63;b^=(b>>63)?~0UL:1UL<<63;
+    return a<=b;
+}
+/*@*/
+int totalorderf(const float *x,const float *y){
+    unsigned a,b;
+    memcpy(&a,x,4);memcpy(&b,y,4);
+    a^=(a>>31)?~0U:1U<<31;b^=(b>>31)?~0U:1U<<31;
+    return a<=b;
+}
+/*@*/
+int totalorderl(const long double *x,const long double *y){return totalorder((const double *)x,(const double *)y);}
+/*@*/
+int totalordermag(const double *x,const double *y){
+    unsigned long a,b;memcpy(&a,x,8);memcpy(&b,y,8);return (a<<1)<=(b<<1);
+}
+/*@*/
+int totalordermagf(const float *x,const float *y){
+    unsigned a,b;memcpy(&a,x,4);memcpy(&b,y,4);return (a<<1)<=(b<<1);
+}
+/*@*/
+int totalordermagl(const long double *x,const long double *y){return totalordermag((const double *)x,(const double *)y);}
+/*@*/
+int canonicalize(double *r,const double *p){
+    unsigned long a;memcpy(&a,p,8);
+    if((a&0x7ff8000000000000UL)==0x7ff0000000000000UL&&(a&0x7ffffffffffffUL)){
+        a|=0x8000000000000UL;feraiseexcept(1);
+    }
+    memcpy(r,&a,8);return 0;
+}
+/*@*/
+int canonicalizef(float *r,const float *p){
+    unsigned a;memcpy(&a,p,4);
+    if((a&0x7fc00000U)==0x7f800000U&&(a&0x3fffffU)){
+        a|=0x400000U;feraiseexcept(1);
+    }
+    memcpy(r,&a,4);return 0;
+}
+/*@*/
+int canonicalizel(long double *r,const long double *p){return canonicalize((double *)r,(const double *)p);}
+/*@*/
+double getpayload(const double *x){
+    unsigned long a;memcpy(&a,x,8);
+    return (a<<1)>0xffe0000000000000UL?(double)(a&0x7ffffffffffffUL):-1.0;
+}
+/*@*/
+float getpayloadf(const float *x){
+    unsigned a;memcpy(&a,x,4);
+    return (a<<1)>0xff000000U?(float)(a&0x3fffffU):-1.0f;
+}
+/*@*/
+long double getpayloadl(const long double *x){return getpayload((const double *)x);}
+/*@*/
+int __rcc_payload(void *dst,double payload,int single,int signal_nan){
+    unsigned long x=0;
+    int ok=payload>=(signal_nan?1:0)&&payload<(single?0x1p22:0x1p51)&&payload==(long)payload;
+    if(ok){
+        x=single?0x7f800000UL:0x7ff0000000000000UL;
+        if(!signal_nan)x|=single?0x400000UL:0x8000000000000UL;
+        x|=(unsigned long)payload;
+    }
+    memcpy(dst,&x,single?4:8);return !ok;
+}
+/*@*/
+int setpayload(double *dst,double pl){return __rcc_payload(dst,pl,0,0);}
+/*@*/
+int setpayloadf(float *dst,float pl){return __rcc_payload(dst,pl,1,0);}
+/*@*/
+int setpayloadl(long double *dst,long double pl){return __rcc_payload(dst,pl,0,0);}
+/*@*/
+int setpayloadsig(double *dst,double pl){return __rcc_payload(dst,pl,0,1);}
+/*@*/
+int setpayloadsigf(float *dst,float pl){return __rcc_payload(dst,pl,1,1);}
+/*@*/
+int setpayloadsigl(long double *dst,long double pl){return __rcc_payload(dst,pl,0,1);}
+/*@*/
+void __rcc_limb(unsigned *a,int offset,unsigned long x){
+    int i=offset/32,shift=offset%32;
+    unsigned long lo=(unsigned)x,hi=x>>32;
+    a[i]|=(unsigned)(lo<<shift);
+    a[i+1]|=(unsigned)((hi<<shift)|(lo>>(32-shift)));
+    a[i+2]|=(unsigned)(hi>>(32-shift));
+}
+/*@*/
+unsigned long __rcc_sig(double x,int *exp){
+    union {double d;unsigned long u;} v;
+    int e;
+    v.d=x;e=(int)(v.u>>52)&2047;
+    *exp=e?e-1075:-1074;
+    return (v.u&0xfffffffffffffUL)|(e?0x10000000000000UL:0UL);
+}
+/*@*/
+double __rcc_fused(double x,double y,double z,int single){
+    unsigned a[133]={0},b[133]={0},*p=a,*q=b;
+    int xe,ye,ze,i,high,drop,guard,sticky,exp,increment,sign,opposite;
+    int mode=fegetround(),precision=single?24:53,bias=single?127:1023;
+    unsigned long xm,ym,zm,lo,hi,middle,carry=0,r,mask;
+    union {double d;unsigned long u;} out;
+    union {float f;unsigned u;} small;
+    if(x!=x||y!=y||z!=z||fabs(x)==__rcc_inf||fabs(y)==__rcc_inf)return x*y+z;
+    if(fabs(z)==__rcc_inf)return z;
+    sign=__rcc_signbit(x)^__rcc_signbit(y);
+    opposite=sign!=__rcc_signbit(z);
+    xm=__rcc_sig(x,&xe);ym=__rcc_sig(y,&ye);zm=__rcc_sig(z,&ze);
+    lo=(unsigned long)(unsigned)xm*(unsigned)ym;
+    middle=(xm>>32)*(unsigned)ym+(ym>>32)*(unsigned)xm+(lo>>32);
+    hi=(xm>>32)*(ym>>32)+(middle>>32);
+    __rcc_limb(a,2148+xe+ye,(middle<<32)|(unsigned)lo);
+    __rcc_limb(a,2148+xe+ye+64,hi);
+    __rcc_limb(b,2148+ze,zm);
+    if(opposite){
+        i=132;while(i>=0&&a[i]==b[i])i--;
+        if(i<0)return mode==8192?-0.0:0.0;
+        if(a[i]<b[i]){p=b;q=a;sign=!sign;}
+        for(i=0;i<133;i++){
+            r=(unsigned long)p[i]-q[i]-carry;p[i]=r;carry=r>>63;
+        }
+    }else{
+        for(i=0;i<133;i++){
+            r=(unsigned long)p[i]+q[i]+carry;p[i]=r;carry=r>>32;
+        }
+    }
+    i=132;while(i>=0&&!p[i])i--;
+    if(i<0)return sign?-0.0:0.0;
+    high=32*i+31;while(!((p[i]>>(high%32))&1))high--;
+    exp=high-2148;
+    drop=(exp<1-bias?1-bias:exp)+2148-(precision-1);
+    r=0;
+    for(i=high;i>=drop;i--)r=(r<<1)|((p[i/32]>>(i%32))&1U);
+    i=drop-1;guard=(p[i/32]>>(i%32))&1U;
+    sticky=(p[i/32]&((1U<<(i%32))-1U))!=0;
+    for(i=i/32-1;i>=0&&!sticky;i--)sticky=p[i]!=0;
+    increment=mode==0?guard&&(sticky||(r&1UL)):mode==8192?sign:mode==16384?!sign:0;
+    if(guard||sticky){
+        if(increment)r++;
+        feraiseexcept(32);
+    }
+    mask=1UL<<(precision-1);
+    if(r==mask*2){r>>=1;exp++;}
+    if(exp>bias){
+        __rcc_errno=34;feraiseexcept(40);
+        if(mode==24576||(mode==8192&&!sign)||(mode==16384&&sign)){
+            exp=bias;r=mask*2-1;
+        }else return sign?-__rcc_inf:__rcc_inf;
+    }
+    if(r<mask){
+        if(guard||sticky){__rcc_errno=34;feraiseexcept(16);}
+        exp=-bias;
+    }else if(exp<1-bias)exp=1-bias;
+    r=(r&(mask-1))|((unsigned long)(exp+bias)<<(precision-1));
+    if(single){small.u=(unsigned)r|((unsigned)sign<<31);return small.f;}
+    out.u=r|((unsigned long)sign<<63);return out.d;
+}
+/*@*/
+double fma(double x,double y,double z){return __rcc_fused(x,y,z,0);}
+/*@*/
+float fmaf(float x,float y,float z){return __rcc_fused(x,y,z,1);}
+/*@*/
+float ffma(double x,double y,double z){return __rcc_fused(x,y,z,1);}
+/*@*/
+float fadd(double x,double y){return ffma(x,1,y);}
+/*@*/
+float fsub(double x,double y){return ffma(x,1,-y);}
+/*@*/
+float fmul(double x,double y){return ffma(x,y,__rcc_signbit(x)!=__rcc_signbit(y)?-0.0:0.0);}
+/*@*/
+float fdiv(double x,double y){return (float)(x/y);}
+/*@*/
+float fsqrt(double x){return (float)sqrt(x);}
+/*@*/
+double __rcc_erf(double x,int complement){
+    double a=fabs(x),s=1,t=1,v;
+    int n;
+    if(x!=x)return x;
+    if(a<1.5){
+        v=2*a*a;
+        for(n=3;n<101;n+=2){
+            t*=v/n;s+=t;
+            if(t<0x1p-56)break;
+        }
+        v=1.1283791670955125739*x*exp(-a*a)*s;
+        return complement?1-v:v;
+    }
+    if(a>=28)v=0;
+    else{
+        s=0;
+        for(n=a>5?30:128;n>0;n--)s=(0.5*n)/(a+s);
+        v=0.56418958354775628695*exp(-a*a)/(a+s);
+    }
+    return complement?(x<0?2-v:v):copysign(1-v,x);
+}
+/*@*/
+double erf(double x){return __rcc_erf(x,0);}
+/*@*/
+double erfc(double x){return __rcc_erf(x,1);}
+/*@*/
+double lgamma(double x){
+    double t,u,s,prod=1;
+    if(x!=x||fabs(x)==__rcc_inf)return fabs(x);
+    if(x==1||x==2)return 0;
+    if(x<=0){
+        if(x==floor(x)){__rcc_errno=34;return __rcc_inf;}
+        return 1.1447298858494001741-log(fabs(sinpi(x)))-lgamma(1-x);
+    }
+    while(x<10){prod*=x;x++;}
+    t=1/x;u=t*t;
+    s=-3617.0/122400;
+    s=1.0/156+s*u;s=-691.0/360360+s*u;s=1.0/1188+s*u;
+    s=-1.0/1680+s*u;s=1.0/1260+s*u;s=-1.0/360+s*u;s=1.0/12+s*u;
+    return (x-0.5)*log(x)-x+0.9189385332046727418+t*s-log(prod);
+}
+/*@*/
+double tgamma(double x){
+    double r=1;
+    if(x!=x||x==__rcc_inf)return x;
+    if(!x){__rcc_errno=34;return copysign(__rcc_inf,x);}
+    if(x==floor(x)){
+        if(x<0){__rcc_errno=33;return __rcc_nan;}
+        if(x>171){__rcc_errno=34;return __rcc_inf;}
+        while(x>1)r*=--x;
+        return r;
+    }
+    if(x==0.5)return 1.7724538509055160273;
+    if(x==-0.5)return -3.5449077018110320546;
+    r=exp(lgamma(x));
+    return x<0&&sinpi(x)<0?-r:r;
+}

@@ -15,4 +15,4 @@ __rcc_import "stdio";
 #define stdin (&__in)
 #define stdout (&__out)
 #define stderr (&__err)
-#define __STDC_VERSION_STDIO_H__ 202311L
+#define __STDC_VERSION_STDIO_H__ __STDC_VERSION__

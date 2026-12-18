@@ -324,3 +324,55 @@ fn format_selection_and_segment_layout() -> Result {
     assert!(sizes[0] < sizes[1] && sizes[0] < sizes[2]);
     Ok(())
 }
+
+// Compare exact cancellation, large exponent gaps, gradual underflow and
+// overflow against the host's single-rounding operation, bit for bit.
+#[test]
+fn fused_oracle() -> Result {
+    use std::fmt::Write;
+    let mut state = 0xa5b3c9fde1452371u64;
+    let mut bits = || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        if state & 0x7ff0000000000000 == 0x7ff0000000000000 {
+            state ^ (1 << 52)
+        } else {
+            state
+        }
+    };
+    let mut c = String::from(
+        "#include <math.h>\nunion D {double x;unsigned long u;};\nunsigned long v[][4]={\n",
+    );
+    for i in 0..64 {
+        let a = f64::from_bits(bits());
+        let b = f64::from_bits(bits());
+        let p = a * b;
+        let z = if i % 2 == 0 && p.is_finite() {
+            -p
+        } else {
+            f64::from_bits(bits())
+        };
+        // A nonzero exact product rounded to zero keeps its sign when
+        // adding zero. Some software mul_add implementations lose it.
+        let expected = if z == 0. && p == 0. && a != 0. && b != 0. {
+            (a.to_bits() ^ b.to_bits()) & (1 << 63)
+        } else {
+            a.mul_add(b, z).to_bits()
+        };
+        writeln!(
+            c,
+            "{{{}UL,{}UL,{}UL,{}UL}},",
+            a.to_bits(),
+            b.to_bits(),
+            z.to_bits(),
+            expected
+        )?;
+    }
+    c.push_str("};int main(void){union D a,b,c,r;for(int i=0;i<64;i++){a.u=v[i][0];b.u=v[i][1];c.u=v[i][2];r.x=fma(a.x,b.x,c.x);if(r.u!=v[i][3])return i+1;}return 0;}");
+    let mut program = analyze(&c).map_err(|e| e.render("fma.c", &c))?;
+    program.optimize_size_and_calls();
+    let exit = program.run().map_err(|e| e.message)?.0;
+    assert_eq!(exit, 0, "first mismatch in vector {exit}");
+    Ok(())
+}

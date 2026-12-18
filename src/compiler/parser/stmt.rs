@@ -1,5 +1,70 @@
 use super::*;
 impl Compiler {
+    // A variably modified declaration introduces a lifetime even if it
+    // only defines a typedef or a pointer. Fallthrough releases the oldest
+    // live allocation in this scope, which also discards all newer ones.
+    pub(super) fn close_variable_scope(&mut self) {
+        let depth = self.scopes.len();
+        let mut release = None;
+        for scope in &mut self.variable_scopes {
+            if scope.depth == depth && scope.end == usize::MAX {
+                scope.end = self.f.ops.len();
+                release = release.or(scope.allocation);
+            }
+        }
+        if let Some(slot) = release {
+            self.emit(StackFree(slot));
+        }
+    }
+    pub(super) fn resolve_variable_scopes(&mut self) -> Result<()> {
+        if self.variable_scopes.is_empty() {
+            return Ok(());
+        }
+        let mut positions = alloc::vec![0;self.f.labels];
+        for (i, op) in self.f.ops.iter().enumerate() {
+            if let Label(l) = *op {
+                positions[l] = i;
+            }
+        }
+        let scopes = core::mem::take(&mut self.variable_scopes);
+        let ops = core::mem::take(&mut self.f.ops);
+        self.f.ops.reserve(ops.len());
+        for (i, op) in ops.into_iter().enumerate() {
+            if let Jump(l) | Jz(l) = op {
+                let mut release = None;
+                for scope in &scopes {
+                    let span = scope.start..scope.end;
+                    match (span.contains(&i), span.contains(&positions[l])) {
+                        (false, true) => {
+                            return Err(
+                                self.err("jump into scope of variably modified declaration")
+                            );
+                        }
+                        (true, false) => release = release.or(scope.allocation),
+                        _ => {}
+                    }
+                }
+                if let Some(slot) = release {
+                    if matches!(op, Jz(_)) {
+                        let free = self.label();
+                        let skip = self.label();
+                        self.f.ops.extend([
+                            Jz(free),
+                            Jump(skip),
+                            Label(free),
+                            StackFree(slot),
+                            Jump(l),
+                            Label(skip),
+                        ]);
+                        continue;
+                    }
+                    self.emit(StackFree(slot));
+                }
+            }
+            self.emit(op);
+        }
+        Ok(())
+    }
     pub(super) fn block(&mut self) -> Result<()> {
         while self.is_type() {
             self.declare(false)?;
@@ -61,6 +126,7 @@ impl Compiler {
         if self.eat("{") {
             self.scopes.push(Scope::default());
             self.block()?;
+            self.close_variable_scope();
             self.scopes.pop();
         } else if self.eat("if") {
             self.condition()?;
@@ -126,6 +192,7 @@ impl Compiler {
             self.f.ops.extend([Jump(head), Label(body)]);
             self.loop_body(end, step)?;
             self.f.ops.extend([Jump(step), Label(end)]);
+            self.close_variable_scope();
             self.scopes.pop();
         } else if self.eat("switch") {
             let (dispatch, end) = (self.label(), self.label());

@@ -1,7 +1,7 @@
 __rcc_import "stdbit";
 #ifndef __RCC_STDBIT
 #define __RCC_STDBIT
-#define __STDC_VERSION_STDBIT_H__ 202311L
+#define __STDC_VERSION_STDBIT_H__ __STDC_VERSION__
 #define __STDC_ENDIAN_LITTLE__ 1234
 #define __STDC_ENDIAN_BIG__ 4321
 #define __STDC_ENDIAN_NATIVE__ __STDC_ENDIAN_LITTLE__
