@@ -118,7 +118,7 @@ impl Arm<'_> {
                 self.emit(pair | offset << 15 | (r + 1) << 10 | 29 << 5 | r);
                 i += 2;
             } else {
-                self.mem(restore, K::UL, r, 29, -((n + 8) as i64));
+                self.mem(restore, K::UL, r, 29, -((n + self.e.incoming + 8) as i64));
                 i += 1;
             }
         }

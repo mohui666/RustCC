@@ -73,6 +73,57 @@ impl Arena {
         };
         self.head.store(first, Ordering::Release);
     }
+
+    // The IR and token vectors grow repeatedly. If the right neighbor is
+    // free, extend the allocation without needing two copies at peak usage.
+    fn grow(&self, end: usize, extra: usize) -> bool {
+        let capacity = self.capacity.load(Ordering::Acquire);
+        if end >= capacity || extra > capacity - end {
+            return false;
+        }
+        let head = self.lock();
+        let (mut prev, mut pos) = (capacity, head);
+        while pos < end {
+            prev = pos;
+            pos = self.get(pos).1;
+        }
+        if pos == end {
+            let (len, next) = self.get(pos);
+            if len >= extra {
+                let after = if len == extra {
+                    next
+                } else {
+                    self.put(pos + extra, len - extra, next);
+                    pos + extra
+                };
+                self.link(head, prev, after);
+                return true;
+            }
+        }
+        self.head.store(head, Ordering::Release);
+        false
+    }
+    fn release(&self, pos: usize, mut len: usize) {
+        let capacity = self.capacity.load(Ordering::Acquire);
+        let head = self.lock();
+        let (mut prev, mut next) = (capacity, head);
+        while next < pos {
+            prev = next;
+            next = self.get(next).1;
+        }
+        if pos + len == next && next < capacity {
+            let (right, after) = self.get(next);
+            len += right;
+            next = after;
+        }
+        if prev < capacity && prev + self.get(prev).0 == pos {
+            self.put(prev, self.get(prev).0 + len, next);
+            self.head.store(head, Ordering::Release);
+        } else {
+            self.put(pos, len, next);
+            self.link(head, prev, pos);
+        }
+    }
 }
 // SAFETY: the allocator removes an aligned disjoint interval before returning
 // it. dealloc reconstructs the exact size from the original layout.
@@ -112,32 +163,71 @@ unsafe impl GlobalAlloc for Arena {
         ptr::null_mut()
     }
     unsafe fn dealloc(&self, p: *mut u8, layout: Layout) {
-        let capacity = self.capacity.load(Ordering::Acquire);
         let pos = p.addr() - self.at(0).addr();
-        let mut len = layout.size().next_multiple_of(UNIT);
-        let head = self.lock();
-        let (mut prev, mut next) = (capacity, head);
-        while next < pos {
-            prev = next;
-            next = self.get(next).1;
+        self.release(pos, layout.size().next_multiple_of(UNIT));
+    }
+
+    unsafe fn realloc(&self, p: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        let old = layout.size().next_multiple_of(UNIT);
+        let new = new_size.next_multiple_of(UNIT);
+        let pos = p.addr() - self.at(0).addr();
+        if new <= old {
+            if new < old {
+                self.release(pos + new, old - new);
+            }
+            return p;
         }
-        if pos + len == next && next < capacity {
-            let (right, after) = self.get(next);
-            len += right;
-            next = after;
+        if self.grow(pos + old, new - old) {
+            return p;
         }
-        if prev < capacity && prev + self.get(prev).0 == pos {
-            self.put(prev, self.get(prev).0 + len, next);
-            self.head.store(head, Ordering::Release);
-        } else {
-            self.put(pos, len, next);
-            self.link(head, prev, pos);
+        let Ok(next) = Layout::from_size_align(new_size, layout.align()) else {
+            return ptr::null_mut();
+        };
+        // SAFETY: the old allocation is still reserved. Only release it
+        // after successfully copying to a new, disjoint aligned interval.
+        unsafe {
+            let q = self.alloc(next);
+            if !q.is_null() {
+                ptr::copy_nonoverlapping(p, q, layout.size());
+                self.dealloc(p, layout);
+            }
+            q
         }
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn resize_in_place_and_move() {
+        #[repr(align(64))]
+        struct Block([u8; 1024]);
+        let mut storage = Block([0; 1024]);
+        let arena = Arena::new();
+        let layout = |len| Layout::from_size_align(len, 64).unwrap();
+        // SAFETY: storage outlives all allocations. Each reallocation uses
+        // the current size and the same alignment. A failed resize retains
+        // the original interval.
+        unsafe {
+            arena.initialize(storage.0.as_mut_ptr(), 1024);
+            let p = arena.alloc(layout(211));
+            assert!(!p.is_null());
+            p.write_bytes(42, 211);
+            assert_eq!(arena.realloc(p, layout(211), 927), p);
+            assert_eq!(arena.realloc(p, layout(927), 211), p);
+            let right = arena.alloc(layout(128));
+            assert!(!right.is_null());
+            assert!(arena.realloc(p, layout(211), 816).is_null());
+            let q = arena.realloc(p, layout(211), 374);
+            assert!(!q.is_null() && q != p && q.addr().is_multiple_of(64));
+            assert!(std::slice::from_raw_parts(q, 211).iter().all(|&i| i == 42));
+            arena.dealloc(q, layout(374));
+            arena.dealloc(right, layout(128));
+            let all = arena.alloc(layout(1024));
+            assert!(!all.is_null());
+            arena.dealloc(all, layout(1024));
+        }
+    }
     #[test]
     fn coalesce_after_alignment_gaps_and_oom() {
         #[repr(align(16))]

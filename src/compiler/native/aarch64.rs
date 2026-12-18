@@ -134,6 +134,14 @@ impl Arm<'_> {
         let at = self.hole(opcode);
         patch(&mut self.e.bytes, at, start).expect("short local loop");
     }
+    fn jump_flags(&mut self, cond: u32, near: bool) -> usize {
+        if near {
+            self.hole(0x54000000 | (cond ^ 1))
+        } else {
+            self.emit(0x54000040 | cond);
+            self.jump()
+        }
+    }
     fn float_in(&mut self, k: K, r: u32) {
         self.emit((if k == K::F { 0x1e270000 } else { 0x9e670000 }) | r << 5 | r);
     }
@@ -272,19 +280,25 @@ impl Machine for Arm<'_> {
         self.e
     }
     fn dispatch(&mut self, x: u32, t: &JumpTable) -> usize {
-        self.add(0, x, t.low.wrapping_neg());
+        let x = if t.low == 0 {
+            x
+        } else {
+            self.add(0, x, t.low.wrapping_neg());
+            0
+        };
         if t.labels.len() < 4096 {
-            self.emit(0xf100001f | (t.labels.len() as u32) << 10); // cmp x0,#length
+            self.emit(0xf100001f | (t.labels.len() as u32) << 10 | x << 5); // cmp index,#length
         } else {
             self.imm(1, t.labels.len() as i64);
-            self.emit(0xeb01001f);
+            self.emit(0xeb01001f | x << 5);
         }
         self.emit(0x54000043); // b.lo over the full-range default branch
         let at = self.jump();
         self.code(&[
-            0x10000090, // adr x16,table
-            0xb8a07a11, // ldrsw x17,[x16,x0,lsl #2]
-            0x8b110210, 0xd61f0200, // add x16,x16,x17; br x16
+            0x10000090,           // adr x16,table
+            0xb8a07a11 | x << 16, // ldrsw x17,[x16,index,lsl #2]
+            0x8b110210,
+            0xd61f0200, // add x16,x16,x17; br x16
         ]);
         at
     }
@@ -342,6 +356,9 @@ impl Machine for Arm<'_> {
             self.emit(0x8b306000 | minus | from << 5 | to);
         }
     }
+    fn local_reg(&self, slot: usize) -> Option<u32> {
+        self.locals.slot(slot)
+    }
     fn push(&mut self, r: u32) {
         self.emit(0xf81f0fe0 | r);
         self.pushed = Some((self.pos(), r));
@@ -366,6 +383,13 @@ impl Machine for Arm<'_> {
         }
     }
     fn call(&mut self, target: Option<usize>, n: usize) {
+        if let Some(id) = target
+            && self.e.uses_registers(id)
+        {
+            self.e.functions.push((self.e.bytes.len(), id));
+            self.emit(0x94000000);
+            return;
+        }
         self.imm(15, n as i64);
         if let Some(id) = target {
             self.e.functions.push((self.e.bytes.len(), id));
@@ -475,8 +499,7 @@ impl Machine for Arm<'_> {
     }
     fn prologue(&mut self, f: &Function) -> usize {
         self.code(&[0xa9bf7bfd, 0x910003fd]); // save FP and LR
-        let va = f.variadic || f.ops.iter().any(|op| matches!(op, Va));
-        let size = (f.frame + 8 * usize::from(va)).next_multiple_of(16);
+        let (size, va) = self.e.stack_frame(f);
         self.save_locals(f, size);
         if va {
             self.emit(0x8b0f13a9); // x9 = FP + 16*argc
@@ -484,16 +507,18 @@ impl Machine for Arm<'_> {
         for i in 0..f.params {
             if va {
                 self.mem(true, K::UL, 0, 9, -((i * 16) as i64));
-            } else {
+                self.mem(false, K::UL, 0, 29, -(((i + 1) * 8) as i64));
+            } else if self.e.register_params {
                 self.mem(
-                    true,
+                    false,
                     K::UL,
-                    0,
+                    Self::FIRST + i as u32,
                     29,
-                    ((f.params + usize::from(f.returns_record) - i) * 16) as i64,
+                    -(((i + 1) * 8) as i64),
                 );
+            } else if let Some(r) = self.locals.slot((i + 1) * 8) {
+                self.mem(true, K::UL, r, 29, self.e.stack_offset((i + 1) * 8));
             }
-            self.mem(false, K::UL, 0, 29, -(((i + 1) * 8) as i64));
         }
         if va {
             // Compact just the unnamed arguments into consecutive 8-byte
@@ -520,6 +545,9 @@ impl Machine for Arm<'_> {
     }
     fn counted(&mut self, ops: &[super::super::ir::Op]) -> Option<usize> {
         Arm::counted(self, ops)
+    }
+    fn fixed_bytes(&mut self, n: usize, fill: bool) -> bool {
+        self.fixed_size(n, fill)
     }
     fn move_bytes(&mut self, fill: bool) {
         Arm::move_bytes(self, fill);
@@ -548,12 +576,30 @@ impl Machine for Arm<'_> {
     fn jump(&mut self) -> usize {
         self.hole(0x14000000)
     }
-    fn nonzero(&mut self, x: u32) {
-        self.emit(0xb5000040 | x);
+    fn jump_zero(&mut self, x: u32, near: bool) -> usize {
+        if near {
+            self.hole(0xb4000000 | x)
+        } else {
+            self.emit(0xb5000040 | x);
+            self.jump()
+        }
     }
-    fn compare(&mut self, b: B, k: K, x: u32, y: u32) {
+    fn compare_imm(&mut self, b: B, k: K, x: u32, v: i64, near: bool) -> usize {
+        if near && v == 0 && matches!(b, B::Eq | B::Ne) {
+            return self.hole(if b == B::Eq { 0xb5000000 } else { 0xb4000000 } | x);
+        }
+        if v.unsigned_abs() < 4096 {
+            let cmp = if v >= 0 { 0xf100001f } else { 0xb100001f };
+            self.emit(cmp | (v.unsigned_abs() as u32) << 10 | x << 5);
+            self.jump_flags(condition(b, k), near)
+        } else {
+            self.imm(1, v);
+            self.compare(b, k, x, 1, near)
+        }
+    }
+    fn compare(&mut self, b: B, k: K, x: u32, y: u32, near: bool) -> usize {
         self.binary(b, k, 0, x, y, true);
-        self.emit(0x54000040 | condition(b, k));
+        self.jump_flags(condition(b, k), near)
     }
     fn bin(&mut self, b: B, k: K, d: u32, x: u32, y: u32) {
         self.binary(b, k, d, x, y, false);
@@ -567,6 +613,46 @@ impl Machine for Arm<'_> {
 }
 
 pub(super) fn function(e: &mut Encoder, f: &Function) -> Result<()> {
+    if e.register_params
+        && let [args @ .., Memory(kind), Ret] = f.ops.as_slice()
+        && args.len() == f.params
+        && args
+            .iter()
+            .enumerate()
+            .all(|(i, &op)| matches!(op,Local(slot,_) if slot==8*(i+1)))
+    {
+        let mut a = Arm {
+            e,
+            pushed: None,
+            locals: locals::Locals::default(),
+        };
+        for i in 0..args.len() as u32 {
+            a.mov(i, Arm::FIRST + i);
+        }
+        a.bytes(*kind);
+        a.emit(0xd65f03c0);
+        return Ok(());
+    }
+    // Conditional branches have a 19-bit word displacement. Only functions
+    // exceeding this range need a second pass using the 26-bit encoding.
+    let (base, calls, globals, imports) = (
+        e.bytes.len(),
+        e.functions.len(),
+        e.globals.len(),
+        e.imports.len(),
+    );
+    let result = lower(e, f, true);
+    if result.is_err() && e.bytes.len() - base >= 1 << 20 {
+        e.bytes.truncate(base);
+        e.functions.truncate(calls);
+        e.globals.truncate(globals);
+        e.imports.truncate(imports);
+        lower(e, f, false)
+    } else {
+        result
+    }
+}
+fn lower(e: &mut Encoder, f: &Function, near: bool) -> Result<()> {
     super::stack::function(
         Arm {
             e,
@@ -574,6 +660,7 @@ pub(super) fn function(e: &mut Encoder, f: &Function) -> Result<()> {
             locals: locals::Locals::default(),
         },
         f,
+        near,
     )
 }
 

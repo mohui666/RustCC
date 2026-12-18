@@ -61,6 +61,8 @@ fn encoder(target: Target, heap: usize) -> Encoder {
         needs_heap: false,
         cooperative: target == Target::RustLinux,
         variadic: Vec::new(),
+        register_calls: Vec::new(),
+        register_params: false,
         incoming: 0,
         result_slot: 0,
     }

@@ -45,6 +45,8 @@ struct Encoder {
     needs_heap: bool,
     cooperative: bool,
     variadic: Vec<bool>,
+    register_calls: Vec<bool>,
+    register_params: bool,
     incoming: usize,
     result_slot: usize,
 }
@@ -60,6 +62,8 @@ pub fn emit(m: &Module, target: Target) -> Result<Vec<u8>> {
         needs_heap: false,
         cooperative: target == Target::RustLinux
             && m.funcs.iter().any(|f| f.runtime && f.name == "thrd_create"),
+        register_calls: Vec::new(),
+        register_params: false,
         variadic: m
             .funcs
             .iter()
@@ -97,12 +101,16 @@ pub fn emit(m: &Module, target: Target) -> Result<Vec<u8>> {
             }
         }
     }
+    if target.arch != Architecture::X86_64 {
+        e.select_calls(m, &live);
+    }
     let mut starts = vec![0; m.funcs.len()];
     for (id, f) in m.funcs.iter().enumerate() {
         if !live[id] {
             continue;
         }
         starts[id] = e.bytes.len();
+        e.register_params = e.uses_registers(id);
         e.function(f)?;
     }
     for (pos, id) in core::mem::take(&mut e.functions) {

@@ -3,6 +3,67 @@
 //! at control-flow boundaries, calls and stack adjustments.
 use super::super::ir::Op;
 use super::*;
+impl Encoder {
+    // In a complete image a direct-only callee can consume the expression
+    // registers already populated by the caller. Entry points, callbacks,
+    // structure returns and relocatable objects retain the ordinary ABI.
+    pub(super) fn select_calls(&mut self, m: &Module, live: &[bool]) {
+        self.register_calls = m
+            .funcs
+            .iter()
+            .enumerate()
+            .map(|(id, f)| {
+                live[id]
+                    && id != 0
+                    && id != m.main
+                    && Some(id) != m.finish
+                    && f.params <= 6
+                    && !f.returns_record
+                    && !self.variadic[id]
+            })
+            .collect();
+        for (f, &reachable) in m.funcs.iter().zip(live) {
+            if !reachable {
+                continue;
+            }
+            for &op in &f.ops {
+                match op {
+                    Func(id) => self.register_calls[id] = false,
+                    Direct(id, n) if n as usize != m.funcs[id].params => {
+                        self.register_calls[id] = false
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    pub(super) fn uses_registers(&self, id: usize) -> bool {
+        self.register_calls.get(id) == Some(&true)
+    }
+    // Fixed parameters live in the caller-provided slots until return.
+    // Variadic callees compact the unnamed tail and retain a local copy
+    // of the named parameters, whose original offsets depend on argc.
+    pub(super) fn stack_frame(&mut self, f: &Function) -> (usize, bool) {
+        let va = f.variadic || f.ops.iter().any(|op| matches!(op, Va));
+        self.incoming = if va || self.register_params {
+            0
+        } else {
+            f.params * 8
+        };
+        self.result_slot = 16 * usize::from(f.returns_record);
+        (
+            (f.frame - self.incoming + 8 * usize::from(va)).next_multiple_of(16),
+            va,
+        )
+    }
+    pub(super) fn stack_offset(&self, slot: usize) -> i64 {
+        if slot <= self.incoming {
+            (16 + self.result_slot + (self.incoming - slot) * 2) as i64
+        } else {
+            self.incoming as i64 - slot as i64
+        }
+    }
+}
 pub(super) trait Machine {
     const FP: u32;
     const SP: u32;
@@ -17,6 +78,13 @@ pub(super) trait Machine {
     fn mov(&mut self, to: u32, from: u32);
     fn imm(&mut self, r: u32, val: i64);
     fn add(&mut self, to: u32, from: u32, n: i64);
+    fn frame_address(&mut self, to: u32, slot: usize) {
+        let off = self.encoder().stack_offset(slot);
+        self.add(to, Self::FP, off);
+    }
+    fn local_reg(&self, _slot: usize) -> Option<u32> {
+        None
+    }
     fn push(&mut self, r: u32);
     fn pop(&mut self, r: u32);
     fn address(&mut self, reg: u32, index: usize, func: bool);
@@ -30,6 +98,9 @@ pub(super) trait Machine {
     fn counted(&mut self, _ops: &[Op]) -> Option<usize> {
         None
     }
+    fn fixed_bytes(&mut self, _size: usize, _fill: bool) -> bool {
+        false
+    }
     fn move_bytes(&mut self, fill: bool);
     fn bytes(&mut self, b: Bytes);
     fn vla(&mut self, op: Op, slot: usize);
@@ -39,8 +110,12 @@ pub(super) trait Machine {
     fn patch(&mut self, at: usize, dest: usize) -> Result<()>;
     fn label(&mut self) {}
     fn jump(&mut self) -> usize;
-    fn nonzero(&mut self, x: u32);
-    fn compare(&mut self, b: B, k: K, x: u32, y: u32);
+    fn jump_zero(&mut self, x: u32, near: bool) -> usize;
+    fn compare(&mut self, b: B, k: K, x: u32, y: u32, near: bool) -> usize;
+    fn compare_imm(&mut self, b: B, k: K, x: u32, v: i64, near: bool) -> usize {
+        self.imm(Self::ARG + 1, v);
+        self.compare(b, k, x, Self::ARG + 1, near)
+    }
     fn bin(&mut self, b: B, k: K, d: u32, x: u32, y: u32);
     fn clz(&mut self, d: u32, x: u32);
     fn sqrt(&mut self, d: u32, x: u32);
@@ -52,6 +127,31 @@ impl Values {
     fn flush<M: Machine>(&mut self, a: &mut M) {
         for i in 0..self.0 {
             a.push(i + M::FIRST);
+        }
+        self.0 = 0;
+    }
+    // Move arguments over any live prefix in register order. A nested
+    // call may already have spilled the first arguments onto the stack.
+    fn prepare_call<M: Machine>(&mut self, a: &mut M, n: u32) {
+        let base = M::FIRST;
+        if self.0 >= n {
+            let prefix = self.0 - n;
+            for i in 0..prefix {
+                a.push(base + i);
+            }
+            if prefix != 0 {
+                for i in 0..n {
+                    a.mov(base + i, base + prefix + i);
+                }
+            }
+        } else {
+            let spilled = n - self.0;
+            for i in (0..self.0).rev() {
+                a.mov(base + spilled + i, base + i);
+            }
+            for i in (0..spilled).rev() {
+                a.pop(base + i);
+            }
         }
         self.0 = 0;
     }
@@ -83,7 +183,17 @@ impl Values {
     }
 }
 
-pub(super) fn function<M: Machine>(mut a: M, f: &Function) -> Result<()> {
+fn field(ops: &[Op]) -> Option<(usize, i64, K)> {
+    match *ops {
+        [Load(k), ..] => Some((1, 0, k)),
+        [Offset(n), Load(k), ..] => Some((2, n, k)),
+        [Immediate(B::Add, K::L | K::UL, n), Load(k), ..] => Some((2, i64::from(n), k)),
+        [Immediate(B::Sub, K::L | K::UL, n), Load(k), ..] => Some((2, -i64::from(n), k)),
+        _ => None,
+    }
+}
+
+pub(super) fn function<M: Machine>(mut a: M, f: &Function, near: bool) -> Result<()> {
     let (r0, r1, r2) = (M::ARG, M::ARG + 1, M::ARG + 2);
     let size = a.prologue(f);
     let mut labels = vec![0; f.labels];
@@ -103,6 +213,26 @@ pub(super) fn function<M: Machine>(mut a: M, f: &Function) -> Result<()> {
             pc += 2;
             continue;
         }
+        // Use a promoted pointer directly as the load base, including a
+        // field displacement when the target instruction can encode one.
+        if let Local(slot, K::L | K::UL) = op
+            && let Some(base) = a.local_reg(slot)
+            && let Some((n, offset, k)) = field(&f.ops[pc + 1..])
+        {
+            let d = values.next(&mut a);
+            a.mem(true, k, d, base, offset);
+            pc += n + 1;
+            continue;
+        }
+        if matches!(op, Offset(_) | Immediate(..))
+            && let Some((n, offset, k)) = field(&f.ops[pc..])
+        {
+            let p = values.take(&mut a, r0);
+            let d = values.next(&mut a);
+            a.mem(true, k, d, p, offset);
+            pc += n;
+            continue;
+        }
         if matches!(op, Label(_)) {
             values.flush(&mut a);
             a.label();
@@ -116,6 +246,16 @@ pub(super) fn function<M: Machine>(mut a: M, f: &Function) -> Result<()> {
         pc += 1;
         match op {
             Volatile => {}
+            Kst(v)
+                if let [Bin(b, k), Jz(label), ..] = f.ops[pc..]
+                    && b.comparison()
+                    && !k.real() =>
+            {
+                let x = values.take(&mut a, r0);
+                values.flush(&mut a);
+                branches.push((a.compare_imm(b, k, x, v, near), label));
+                pc += 2;
+            }
             Kst(v) => {
                 let d = values.next(&mut a);
                 a.imm(d, v);
@@ -127,7 +267,7 @@ pub(super) fn function<M: Machine>(mut a: M, f: &Function) -> Result<()> {
                     destination = Some((pc + off, n, k));
                 } else {
                     let d = values.next(&mut a);
-                    a.add(d, M::FP, -(n as i64));
+                    a.frame_address(d, n);
                 }
             }
             Global(off) | Func(off) => {
@@ -157,7 +297,7 @@ pub(super) fn function<M: Machine>(mut a: M, f: &Function) -> Result<()> {
             Pair(k, slot) => {
                 let y = values.take(&mut a, r2);
                 let x = values.take(&mut a, r1);
-                a.add(r0, M::FP, -(slot as i64));
+                a.frame_address(r0, slot);
                 a.mem(false, k, x, r0, 0);
                 a.mem(false, k, y, r0, k.size() as i64);
                 values.save(&mut a, r0);
@@ -222,8 +362,7 @@ pub(super) fn function<M: Machine>(mut a: M, f: &Function) -> Result<()> {
                     && let Some(&Jz(l)) = f.ops.get(pc)
                 {
                     values.flush(&mut a);
-                    a.compare(b, k, x, y);
-                    branches.push((a.jump(), l));
+                    branches.push((a.compare(b, k, x, y, near), l));
                     pc += 1;
                 } else {
                     let d = values.next(&mut a);
@@ -234,6 +373,9 @@ pub(super) fn function<M: Machine>(mut a: M, f: &Function) -> Result<()> {
                 let x = values.take(&mut a, r0);
                 let d = values.next(&mut a);
                 a.immediate(b, k, n, d, x);
+            }
+            Update(slot, _, n) if let Some(r) = a.local_reg(slot) => {
+                a.add(r, r, n as i64);
             }
             Update(slot, k, n) => {
                 a.mem(true, k, r0, M::FP, -(slot as i64));
@@ -252,21 +394,32 @@ pub(super) fn function<M: Machine>(mut a: M, f: &Function) -> Result<()> {
                 if matches!(op, Jz(_)) {
                     let x = values.take(&mut a, r0);
                     values.flush(&mut a);
-                    a.nonzero(x);
+                    branches.push((a.jump_zero(x, near), l));
                 } else {
                     values.flush(&mut a);
+                    branches.push((a.jump(), l));
                 }
-                branches.push((a.jump(), l));
             }
             Direct(_, n) | Call(n) => {
-                values.flush(&mut a);
                 let id = if let Direct(id, _) = op {
                     Some(id)
                 } else {
                     None
                 };
+                if id.is_some_and(|i| a.encoder().uses_registers(i)) {
+                    values.prepare_call(&mut a, n);
+                } else {
+                    values.flush(&mut a);
+                }
                 a.call(id, n as usize);
-                values.save(&mut a, r0);
+                if matches!(f.ops.get(pc), Some(Pop)) {
+                    pc += 1;
+                } else if matches!(f.ops.get(pc), Some(Ret)) {
+                    a.ret();
+                    pc += 1;
+                } else {
+                    values.save(&mut a, r0);
+                }
             }
             Va => {
                 let d = values.next(&mut a);
@@ -286,9 +439,11 @@ pub(super) fn function<M: Machine>(mut a: M, f: &Function) -> Result<()> {
                 } else {
                     values.argument(&mut a, r0);
                 }
-                values.flush(&mut a);
-                a.imm(r2, n as i64);
-                a.move_bytes(false);
+                if !a.fixed_bytes(n, false) {
+                    values.flush(&mut a);
+                    a.imm(r2, n as i64);
+                    a.move_bytes(false);
+                }
                 if ret {
                     a.ret()
                 } else {
@@ -297,10 +452,12 @@ pub(super) fn function<M: Machine>(mut a: M, f: &Function) -> Result<()> {
             }
             Clear(n) => {
                 values.argument(&mut a, r0);
-                values.flush(&mut a);
-                a.imm(r1, 0);
-                a.imm(r2, n as i64);
-                a.move_bytes(true);
+                if !a.fixed_bytes(n, true) {
+                    values.flush(&mut a);
+                    a.imm(r1, 0);
+                    a.imm(r2, n as i64);
+                    a.move_bytes(true);
+                }
             }
             StackAlloc(slot) | StackFree(slot) | ZeroVla(slot) => {
                 values.flush(&mut a);

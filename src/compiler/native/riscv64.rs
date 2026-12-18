@@ -248,6 +248,11 @@ impl Machine for Rv<'_> {
         }
     }
     fn mem(&mut self, load: bool, k: K, d: u32, base: u32, off: i64) {
+        let off = if base == FP && off < 0 {
+            self.0.stack_offset((-off) as usize)
+        } else {
+            off
+        };
         let (hi, lo) = split(off);
         let x = if hi != 0 {
             self.add(7, base, hi);
@@ -291,6 +296,13 @@ impl Machine for Rv<'_> {
         }
     }
     fn call(&mut self, target: Option<usize>, n: usize) {
+        if let Some(id) = target
+            && self.0.uses_registers(id)
+        {
+            let at = self.pair(RA, Some(RA));
+            self.0.functions.push((at, id));
+            return;
+        }
         self.imm(ARGS, n as i64);
         if let Some(id) = target {
             let at = self.pair(RA, Some(RA));
@@ -304,15 +316,17 @@ impl Machine for Rv<'_> {
     fn jump(&mut self) -> usize {
         self.pair(5, Some(0))
     }
-    fn nonzero(&mut self, x: u32) {
+    fn jump_zero(&mut self, x: u32, _near: bool) -> usize {
         self.emit(br(NE, x, 0, 12));
+        self.jump()
     }
-    fn compare(&mut self, b: B, k: K, x: u32, y: u32) {
+    fn compare(&mut self, b: B, k: K, x: u32, y: u32, near: bool) -> usize {
         if k.real() {
             self.float(b, k, 5, x, y);
-            self.nonzero(5);
+            self.jump_zero(5, near)
         } else {
             self.conditional(b, k, x, y);
+            self.jump()
         }
     }
     fn normalize(&mut self, k: K, x: u32) {
@@ -486,28 +500,26 @@ impl Machine for Rv<'_> {
         self.mem(false, K::L, FP, SP, 0);
         self.mem(false, K::L, RA, SP, 8);
         self.mov(FP, SP);
-        let va = f.variadic || f.ops.iter().any(|op| matches!(op, Va));
-        let frame = (f.frame + 8 * usize::from(va)).next_multiple_of(16);
+        let (frame, va) = self.0.stack_frame(f);
         self.add(SP, SP, -(frame as i64));
+        if self.0.register_params {
+            for i in 0..f.params {
+                self.mem(
+                    false,
+                    K::UL,
+                    Self::FIRST + i as u32,
+                    FP,
+                    -(((i + 1) * 8) as i64),
+                );
+            }
+        }
         if va {
             self.shl(5, ARGS, 4);
             self.sum(5, FP, 5);
-        }
-        for idx in 0..f.params {
-            if va {
+            for idx in 0..f.params {
                 self.mem(true, K::UL, A0, 5, -((idx * 16) as i64));
-            } else {
-                self.mem(
-                    true,
-                    K::UL,
-                    A0,
-                    FP,
-                    ((f.params + usize::from(f.returns_record) - idx) * 16) as i64,
-                );
+                self.mem(false, K::UL, A0, FP, -(((idx + 1) * 8) as i64));
             }
-            self.mem(false, K::UL, A0, FP, -(((idx + 1) * 8) as i64));
-        }
-        if va {
             // Compact the unnamed arguments, excluding the hidden result.
             self.add(A0, FP, 16 + 16 * i64::from(f.returns_record));
             self.mov(A1, A0);
@@ -586,5 +598,5 @@ pub(super) fn startup(
     Ok(())
 }
 pub(super) fn function(e: &mut Encoder, f: &Function) -> Result<()> {
-    super::stack::function(Rv(e), f)
+    super::stack::function(Rv(e), f, false)
 }

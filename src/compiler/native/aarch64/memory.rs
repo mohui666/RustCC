@@ -22,6 +22,11 @@ impl Arm<'_> {
             }
             return;
         }
+        let off = if base == 29 && off < 0 {
+            self.e.stack_offset((-off) as usize)
+        } else {
+            off
+        };
         let size = k.size() as i64;
         let op = if load {
             match k {
@@ -44,6 +49,41 @@ impl Arm<'_> {
             self.add(17, base, off);
             self.emit(op | 17 << 5 | r);
         }
+    }
+    // Use v16..v23 without disturbing the integer expression registers.
+    // The last chunk ends exactly at the end of the object. For a copy,
+    // load all source bytes before writing even if the objects alias.
+    pub(super) fn fixed_size(&mut self, n: usize, fill: bool) -> bool {
+        if n == 0 {
+            return true;
+        }
+        if n > 128 {
+            return false;
+        }
+        let width = (1usize << n.ilog2()).min(16);
+        let count = n.div_ceil(width);
+        let op = match width {
+            16 => 0x3c800000,
+            8 => 0xfc000000,
+            4 => 0xbc000000,
+            2 => 0x7c000000,
+            _ => 0x3c000000,
+        };
+        let chunk = |i: usize| {
+            let off = (i * width).min(n - width);
+            op | (off as u32) << 12 | 16 | if fill { 0 } else { i as u32 }
+        };
+        if fill {
+            self.emit(0x4f00e410); // movi v16.16b,#0
+        } else {
+            for i in 0..count {
+                self.emit(chunk(i) | 0x00400020);
+            }
+        }
+        for i in 0..count {
+            self.emit(chunk(i));
+        }
+        true
     }
     // x0 = original destination. Load both 128-bit vectors before either
     // store, including when the input and output overlap by a single byte.
@@ -156,6 +196,16 @@ impl Arm<'_> {
         self.code(&[0xd1008042, 0xf100805f]);
         self.back(0x54000002, start);
         self.here(tail);
+        if bulk && !fill {
+            if backward {
+                self.code(&[0xcb020021, 0xcb020063]);
+            }
+            self.small_move();
+            if let Some(p) = bulk_done {
+                self.here(p);
+            }
+            return;
+        }
         if bulk {
             self.emit(0xf100405f);
             let small = self.hole(0x54000003);
@@ -212,6 +262,37 @@ impl Arm<'_> {
         self.code(ZEROES);
         self.here(first);
         self.code(&[0xcb000080, 0xdac000a5, 0xdac010a5, 0x8b450800]);
+    }
+    // A partial block of 4..31 bytes is the union of two equal-width
+    // loads. The ranges can overlap but neither crosses an object edge.
+    fn small_move(&mut self) {
+        let mut exits = [0; 3];
+        for (i, (n, head, last, out, tail)) in [
+            (16, 0x3dc00020, 0x3ce46821, 0x3d800060, 0x3ca46861),
+            (8, 0xfd400020, 0xfc646821, 0xfd000060, 0xfc246861),
+            (4, 0xbd400020, 0xbc646821, 0xbd000060, 0xbc246861),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            self.emit(0xf100005f | n << 10);
+            let small = self.hole(0x54000003);
+            self.add(4, 2, -i64::from(n));
+            self.code(&[head, last, out, tail]);
+            exits[i] = self.hole(0x14000000);
+            self.here(small);
+        }
+        let done = self.hole(0xb4000002);
+        self.add(4, 2, -1);
+        self.code(&[
+            0xd341fc45, // lsr x5,x2,#1
+            0x39400028, 0x38646826, 0x38656827, // first, last, middle
+            0x39000068, 0x38246866, 0x38256867,
+        ]);
+        for p in exits {
+            self.here(p);
+        }
+        self.here(done);
     }
     pub(super) fn bytes(&mut self, op: Bytes) {
         if op == Bytes::Length {

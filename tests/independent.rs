@@ -798,6 +798,58 @@ fn run_native(name: &str, elf: &[u8], args: &[&str]) -> Result<std::process::Out
 }
 
 #[test]
+fn fixed_objects_and_nested_arguments() -> Result {
+    use std::fmt::Write;
+    let mut source = String::from(
+        r#"
+        int next(int n){return n+1;}
+        int mix(int a,int b,int c,int d,int e,int f){
+            int *p=&d;
+            *p+=a;
+            return a + b*2 + c*3 + d*4 + e*5 + f*6;
+        }
+        int call(int (*op)(int),int n){
+            return 1+mix(n,2,3,next(3),op(4),mix(n,0,0,0,0,0));
+        }
+    "#,
+    );
+    for n in 1..=130 {
+        writeln!(
+            source,
+            r#"
+            struct B{n}{{unsigned char v[{n}];}};
+            static struct B{n} copy{n}(struct B{n} x){{return x;}}
+            static int check{n}(){{
+                struct {{unsigned char before;struct B{n} data;unsigned char after;}} s={{55,{{{{}}}},93}};
+                struct B{n} a={{}};
+                for(int i=0;i<{n};++i){{if(a.v[i])return 1;a.v[i]=i*17+11;}}
+                s.data=copy{n}(a); s.data=s.data;
+                for(int i=0;i<{n};++i)if(s.data.v[i]!=((i*17+11)&255))return 1;
+                return s.before!=55||s.after!=93;
+            }}"#
+        )?;
+    }
+    source.push_str("int main(){if(call(next,1)!=90||call(next,2)!=125)return 200;");
+    for n in 1..=130 {
+        writeln!(source, "if(check{n}())return {n};")?;
+    }
+    source.push_str("return 0;}");
+    let mut p = analyze(&source).map_err(|e| e.render("copies.c", &source))?;
+    for level in [0, 2] {
+        if level == 2 {
+            p.optimize_size_and_calls();
+        }
+        assert_eq!(p.run().map_err(|e| e.message)?.0, 0);
+        if let Some(t) = Target::NATIVE {
+            let bin = p.executable(t).map_err(|e| e.message)?;
+            let out = run_native("fixed", &bin, &[])?;
+            assert_eq!(out.status.code(), Some(0), "-O{level}: {out:?}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn native_byte_vectors() -> Result {
     let Some(target) = Target::NATIVE else {
         return Ok(());

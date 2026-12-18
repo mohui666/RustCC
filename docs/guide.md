@@ -53,13 +53,15 @@ codesign --verify --strict target/hello
 
 [Mach-O 链接器](../src/compiler/native/mach.rs)生成位置无关的可执行文件，目标为 macOS 12 及以上。系统的 dyld 负责[绑定系统接口](https://github.com/apple-oss-distributions/dyld/blob/main/include/mach-o/fixup-chains.h)，包括文件访问、计时和线程创建。程序使用 RustCC 自己的 C 标准库。链接时由 RustCC 写入 [SHA-256 代码页摘要与本机签名](https://developer.apple.com/documentation/technotes/tn3126-inside-code-signing-hashes)。`codesign` 仅用于验证。该签名不含开发者身份证书。两种处理器共享文件写出、符号和签名逻辑，分别使用 [x86-64 的相对重定位](https://github.com/apple-oss-distributions/xnu/blob/main/EXTERNAL_HEADERS/mach-o/x86_64/reloc.h)和 ARM64 的分支、页地址及页内偏移重定位。
 
-[目标配置](../src/target.rs)决定预处理宏和机器码。Windows 定义 `_WIN32` 和 `_WIN64`，按处理器定义 `_M_X64` 或 `_M_ARM64`，Linux 定义 `__linux__`，RustLinux 定义 `__rustlinux__`。处理器宏分别是 `__x86_64__`、`__aarch64__` 和 `__riscv`。[AArch64 后端](../src/compiler/native/aarch64.rs)使用 16 字节对齐的栈，普通表达式的栈顶最多 12 项保留在寄存器中，在函数调用和控制流汇合处写回。循环优化在 x86-64 与 AArch64 上共用[识别规则](../src/compiler/native/patterns.rs)。[NEON 指令](../src/compiler/native/aarch64/loops.rs)批量处理整数数组乘加与字节计数。[字节操作](../src/compiler/native/aarch64/memory.rs)对齐写入地址，预存重叠边界。`strlen` 在首个向量中排除起点前的字节，再按对齐的 64 字节块查找零字符，读取不会跨入终止符所在页的下一页。原子更新使用独占访问。Linux 的 ARM64 ELF 段在文件偏移与虚拟地址上按 64 KiB 保持同余，重定位包含 `CALL26` 和 `ADRP/ADD` 地址对，见 [Arm ELF 规范](https://github.com/ARM-software/abi-aa/blob/main/aaelf64/aaelf64.rst)。
+[目标配置](../src/target.rs)决定预处理宏和机器码。Windows 定义 `_WIN32` 和 `_WIN64`，按处理器定义 `_M_X64` 或 `_M_ARM64`，Linux 定义 `__linux__`，RustLinux 定义 `__rustlinux__`。处理器宏分别是 `__x86_64__`、`__aarch64__` 和 `__riscv`。[AArch64 后端](../src/compiler/native/aarch64.rs)使用 16 字节对齐的栈，普通表达式的栈顶最多 12 项保留在寄存器中，在控制流汇合处写回。循环优化在 x86-64 与 AArch64 上共用[识别规则](../src/compiler/native/patterns.rs)。[NEON 指令](../src/compiler/native/aarch64/loops.rs)批量处理整数数组乘加与字节计数。[字节操作](../src/compiler/native/aarch64/memory.rs)对齐写入地址，预存重叠边界。长度不足 32 字节的复制先读取首尾两块，1 到 3 字节时单独处理。至多 128 字节的定长结构体复制会先读完源数据。`strlen` 在首个向量中排除起点前的字节，再按对齐的 64 字节块查找零字符，读取不会跨入终止符所在页的下一页。原子更新使用独占访问。Linux 的 ARM64 ELF 段在文件偏移与虚拟地址上按 64 KiB 保持同余，重定位包含 `CALL26` 和 `ADRP/ADD` 地址对，见 [Arm ELF 规范](https://github.com/ARM-software/abi-aa/blob/main/aaelf64/aaelf64.rst)。
 
 [RISC-V 后端](../src/compiler/native/riscv64.rs)使用 RV64IMAFD 指令，与 AArch64 共享[表达式寄存器分配和控制流处理](../src/compiler/native/stack.rs)。RISC-V 保留十个表达式寄存器，使用 Linux 系统调用与硬件浮点环境，采用原子指令和带掩码的保留加载与条件存储更新窄整数。函数调用与地址计算使用 [RISC-V ELF 重定位](https://riscv-non-isa.github.io/riscv-elf-psabi-doc/)，低位重定位引用对应高位指令的局部标签。CI 在 QEMU 用户态模拟环境中执行 RISC-V 版编译器、标准用例和生成的程序。
 
 `-O1` 默认启用常量折叠和局部加载优化，`-O0` 保留原始 IR。`-O2` 在源文件联合编译时还会内联部分简单标量函数、传播所有直接调用共同传入的常量，并为满足纯函数约束的分支递归复用结果。对迭代次数已知、只更新一个无符号局部量的移位和异或循环，编译器可[组合各轮的位变换](../src/compiler/ir/linear.rs)，生成与输入位宽相同次数的短循环。函数被取址或参数可能被改写时，停用对应的实参传播。`-fsyntax-only` 允许缺少入口和外部函数定义。
 
-在机器码阶段，连续字节填充可使用 `rep stosb`，计数循环可使用 SSE2 分组累加并单独处理尾部。Linux 将只读可执行段和可写数据段映射到不同的虚拟页，文件中省去整页填充。对于格式能静态确定、只含简单整数和窄字符转换的 `printf` 调用，联合编译时只链接相应的精简实现。函数指针、动态格式和分离链接保留通用实现。RustLinux 客体编译器使用可拆分、合并相邻空闲块的内存池。
+AArch64 和 RISC-V 联合编译时，若函数只有直接调用且固定参数不超过六个，可以用表达式寄存器传递实参。入口、变参函数、结构体返回、函数指针和分离编译保持原栈约定。固定参数可直接使用调用方预留的空间。AArch64 条件分支优先用单条指令，超过可达距离时重新生成该函数的长分支。
+
+在机器码阶段，连续字节填充可使用 `rep stosb`，计数循环可使用 SSE2 分组累加并单独处理尾部。Linux 将只读可执行段和可写数据段映射到不同的虚拟页，文件中省去整页填充。对于格式能静态确定、只含简单整数和窄字符转换的 `printf` 调用，联合编译时只链接相应的精简实现。函数指针、动态格式和分离链接保留通用实现。RustLinux 客体编译器使用可拆分、合并相邻空闲块并原地调整大小的内存池。
 
 ## 主线标准
 
