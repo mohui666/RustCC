@@ -497,5 +497,13 @@
 | scalar register alias and calls | 6.5.3.3 | run | PASS |
 | frame across dynamic allocation | 6.7.7.3 | run | PASS |
 | memory operations as arguments | 7.26 | run | PASS |
+| scan integer prefix and digits | 7.23.6.2 | run | PASS |
+| scan long fields and widths | 7.23.6.2 | run | PASS |
+| scan exact long halfway decimal | 7.23.6.2, 7.24.1.5 | run | PASS |
+| scan matching and input failures | 7.23.6.2 | run | PASS |
+| scan consumes only the matching prefix | 7.23.6.2, 7.23.10 | run | PASS |
+| scan special real and radix limits | 7.23.6.2 | run | PASS |
+| long wide input and scanset | 7.31.2.2 | run | PASS |
+| wide printing long specifications | 7.31.2.1 | run | PASS |
 
-495 / 495 matched expectations.
+503 / 503 matched expectations.

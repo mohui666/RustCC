@@ -8,6 +8,12 @@ fn main() {
             .unwrap()
             .1,
     );
+    let scan = include_str!("../src/libc/scan.c")
+        .split_once("*/")
+        .unwrap()
+        .1;
+    let (scanner, functions) = scan.split_at(scan.find("/*@*/").unwrap());
+    runtime.push_str(functions);
     for line in include_str!("../src/libc/include/stdbit.h").lines() {
         let Some(def) = line.strip_prefix("#define stdc_") else {
             continue;
@@ -263,7 +269,7 @@ fn main() {
         .map(|(i, n)| (n, i))
         .collect();
     let mut table = format!(
-        "const GLOBALS:&str={globals:?};\nconst THREAD_GLOBALS:&str={threads:?};\nconst FUNCTIONS:&[RuntimeFunction]=&[\n"
+        "const GLOBALS:&str={globals:?};\nconst SCANNER:&str={scanner:?};\nconst THREAD_GLOBALS:&str={threads:?};\nconst FUNCTIONS:&[RuntimeFunction]=&[\n"
     );
     let dependencies = |body: &str, name: &str| {
         let deps: std::collections::BTreeSet<_> = body

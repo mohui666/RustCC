@@ -116,6 +116,7 @@ pub fn select(units: &[Vec<Word>]) -> Result<(Vec<Word>, Vec<Cow<'static, str>>)
     };
     let (mut complex, mut product, mut quotient) = (false, false, false);
     let mut threads = false;
+    let mut scanner = false;
     let mut wide = false;
     let mut console = true;
     let mut plain = true;
@@ -214,6 +215,7 @@ pub fn select(units: &[Vec<Word>]) -> Result<(Vec<Word>, Vec<Cow<'static, str>>)
     let mut bodies = Vec::new();
     while let Some(id) = work.pop() {
         let f = &FUNCTIONS[id];
+        scanner |= f.name == "__rcc_unlocked_scan";
         threads |= f.name == "call_once"
             || f.name == "__rcc_tls_register"
             || ["thrd_", "mtx_", "cnd_", "tss_"]
@@ -261,6 +263,9 @@ pub fn select(units: &[Vec<Word>]) -> Result<(Vec<Word>, Vec<Cow<'static, str>>)
         }
     }
     let mut prefix = tokens(GLOBALS, 0)?;
+    if scanner {
+        prefix.extend(tokens(SCANNER, 0)?);
+    }
     if threads {
         prefix.extend(tokens(THREAD_GLOBALS, 0)?);
     }
