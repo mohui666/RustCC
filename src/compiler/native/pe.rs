@@ -8,6 +8,7 @@ use alloc::{collections::BTreeMap, string::String};
 pub(super) fn machine(t: Target) -> usize {
     match t.arch {
         Architecture::X86_64 => 0x8664,
+        Architecture::Riscv64 => unreachable!(),
         Architecture::Aarch64 => 0xaa64,
     }
 }

@@ -9,10 +9,13 @@ platform=$(ssh "${host[@]}" uname -sm)
 case "$platform" in
     'Linux x86_64') triple=x86_64-unknown-linux-musl;;
     'Linux aarch64') triple=aarch64-unknown-linux-musl;;
+    'Linux riscv64') triple=riscv64gc-unknown-linux-musl;;
     *) echo "Unsupported Linux test host: $platform" >&2; exit 2;;
 esac
 export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld
 export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld
+export CARGO_TARGET_RISCV64GC_UNKNOWN_LINUX_MUSL_LINKER=rust-lld
+export CARGO_TARGET_RISCV64GC_UNKNOWN_LINUX_MUSL_RUSTFLAGS="-Ctarget-feature=+crt-static -Clink-self-contained=yes"
 out=target/$triple/release
 stage=$(mktemp -d "${TMPDIR:-/tmp}/rustcc-test.XXXXXX")
 remote=''

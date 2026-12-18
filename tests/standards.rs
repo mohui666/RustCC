@@ -1,13 +1,28 @@
 //! Test expectations live outside the compiler's feature table. A shared
 //! mistake there must not make the corresponding test pass automatically.
 use rustcc::{Target, analyze};
-use std::{fmt::Write, fs, process::Command};
+use std::{fmt::Write, fs, io::Write as _, process::Command};
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 struct Check {
     index: usize,
     line: String,
     issue: Option<String>,
+}
+
+// A concurrent fork can briefly inherit an open writer until exec closes
+// CLOEXEC descriptors. Retry only an ETXTBSY from process creation. A child
+// that started and failed must never be executed again.
+fn run_image(cmd: &mut Command) -> std::io::Result<std::process::Output> {
+    for shift in 0..8 {
+        match cmd.output() {
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                std::thread::sleep(std::time::Duration::from_millis(1 << shift));
+            }
+            result => return result,
+        }
+    }
+    cmd.output()
 }
 
 fn check(case: usize, row: &str, root: &std::path::Path) -> Result<Check> {
@@ -56,14 +71,10 @@ fn check(case: usize, row: &str, root: &std::path::Path) -> Result<Check> {
                     #[cfg(unix)]
                     use std::os::unix::fs::PermissionsExt;
                     let path = root.join(format!("case-{case}-{level}.exe"));
-                    fs::File::create_new(&path)?;
-                    fs::write(&path, image)?;
+                    fs::File::create_new(&path)?.write_all(&image)?;
                     #[cfg(unix)]
                     fs::set_permissions(&path, fs::Permissions::from_mode(0o700))?;
-                    let run = Command::new(&path)
-                        .current_dir(root)
-                        .env("TMPDIR", root)
-                        .output();
+                    let run = run_image(Command::new(&path).current_dir(root).env("TMPDIR", root));
                     fs::remove_file(path)?;
                     let out = run?;
                     if !out.status.success() || !out.stdout.is_empty() {
@@ -218,5 +229,5 @@ fn cli_current_and_objects() -> Result {
     Ok(())
 }
 fn run_native(dir: &std::path::Path) -> std::io::Result<std::process::Output> {
-    Command::new(dir.join("result.exe")).output()
+    run_image(&mut Command::new(dir.join("result.exe")))
 }

@@ -23,7 +23,7 @@ cargo run --release --locked --offline -- --run examples/hello.c
 Hello from RustCC! fib(20) = 6765
 ```
 
-[这个例子](examples/hello.c)用递归计算斐波那契数。`--run` 直接解释执行中间表示。生成可执行文件时，macOS、Windows 和 Linux 的 x86-64 与 ARM64 主机默认选择本机目标。使用 `--list-targets` 查看可用的交叉编译目标。
+[这个例子](examples/hello.c)用递归计算斐波那契数。`--run` 直接解释执行中间表示。生成可执行文件时，macOS、Windows 和 Linux 的 x86-64 与 ARM64 主机以及 RISC-V Linux 主机默认选择本机目标。使用 `--list-targets` 查看可用的交叉编译目标。
 
 也可以在[持续集成](https://github.com/mohui666/RustCC/actions/workflows/ci.yml)中选择已通过检查的提交，下载对应平台的构建产物。Windows 包含 `rcc.exe`，Mac 与 Linux 的 `rcc.tar.gz` 保留可执行权限。
 
@@ -37,6 +37,7 @@ Hello from RustCC! fib(20) = 6765
 | Intel Mac 原生程序 | `target/release/rcc --target x86_64-macos examples/hello.c -o target/hello-intel` |
 | Windows 原生程序 | `target/release/rcc --target windows examples/hello.c -o target/hello.exe` |
 | 跨架构编译 | `target/release/rcc --target aarch64-linux examples/hello.c -o target/hello-arm` |
+| RISC-V Linux | `target/release/rcc --target riscv64-linux examples/hello.c -o target/hello-riscv` |
 | Linux 静态 ELF | `target/release/rcc --target linux examples/hello.c -o target/hello` |
 | 标准用例与预期 | `target/release/rcc --list-features` |
 

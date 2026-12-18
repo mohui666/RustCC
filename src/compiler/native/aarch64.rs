@@ -1,6 +1,7 @@
 //! AArch64 instruction selection for the shared typed IR. The frame pointer
 //! addresses the same eight-byte local slots as the VM. Temporaries below
 //! the frame use 16-byte stack slots so SP is always suitably aligned.
+use super::stack::Machine;
 use super::*;
 mod darwin;
 mod loops;
@@ -75,9 +76,6 @@ pub(super) fn patch(bytes: &mut [u8], at: usize, dest: usize) -> Result<()> {
 }
 
 impl Arm<'_> {
-    fn pos(&self) -> usize {
-        self.e.bytes.len()
-    }
     fn emit(&mut self, w: u32) {
         self.e.raw(&w.to_le_bytes());
     }
@@ -85,6 +83,150 @@ impl Arm<'_> {
         for &w in words {
             self.emit(w);
         }
+    }
+    fn hole(&mut self, opcode: u32) -> usize {
+        let at = self.pos();
+        self.emit(opcode);
+        at
+    }
+    fn here(&mut self, at: usize) {
+        let dest = self.pos();
+        patch(&mut self.e.bytes, at, dest).expect("short local branch");
+        self.pushed = None;
+    }
+    fn back(&mut self, opcode: u32, start: usize) {
+        let at = self.hole(opcode);
+        patch(&mut self.e.bytes, at, start).expect("short local loop");
+    }
+    fn float_in(&mut self, k: K, r: u32) {
+        self.emit((if k == K::F { 0x1e270000 } else { 0x9e670000 }) | r << 5 | r);
+    }
+    fn float_out(&mut self, k: K) {
+        self.emit(if k == K::F { 0x1e260000 } else { 0x9e660000 });
+    }
+    fn binary(&mut self, op: B, k: K, d: u32, x: u32, y: u32, flags: bool) {
+        use B::*;
+        if k.real() {
+            let prec = u32::from(k == K::D) << 22;
+            let mov = if k == K::F { 0x1e270000 } else { 0x9e670000 };
+            self.emit(mov | x << 5);
+            self.emit(mov | y << 5 | 1);
+            self.emit(
+                prec | match op {
+                    Add => 0x1e212800,
+                    Sub => 0x1e213800,
+                    Mul => 0x1e210800,
+                    Div => 0x1e211800,
+                    _ => 0x1e212000,
+                },
+            );
+            if !op.comparison() {
+                self.emit((if k == K::F { 0x1e260000 } else { 0x9e660000 }) | d);
+                return;
+            }
+        } else if !op.comparison() {
+            let div = if k.unsigned() { 0x9ac00800 } else { 0x9ac00c00 };
+            let word = match op {
+                Add => 0x8b000000,
+                Sub => 0xcb000000,
+                Mul => 0x9b007c00,
+                MulHigh => 0x9bc07c00,
+                Div => div,
+                Rem => {
+                    self.emit(div | y << 16 | x << 5 | 2);
+                    self.emit(0x9b008040 | y << 16 | x << 10 | d);
+                    self.normalize(k, d);
+                    return;
+                }
+                And => 0x8a000000,
+                Or => 0xaa000000,
+                Xor => 0xca000000,
+                Shl => 0x9ac02000,
+                Shr if k.unsigned() => 0x9ac02400,
+                Shr => 0x9ac02800,
+                _ => unreachable!(),
+            };
+            let narrow = k == K::U && op != MulHigh;
+            let base = if narrow { word & 0x7fff_ffff } else { word };
+            self.emit(base | y << 16 | x << 5 | d);
+            if !narrow {
+                self.normalize(k, d);
+            }
+            return;
+        } else {
+            self.emit(0xeb00001f | y << 16 | x << 5);
+        }
+        if !flags {
+            self.emit(0x9a9f07e0 | ((condition(op, k) ^ 1) << 12) | d);
+        }
+    }
+}
+
+pub(super) fn startup(
+    e: &mut Encoder,
+    n: usize,
+    main: usize,
+    finish: Option<usize>,
+    inits: usize,
+) -> Result<()> {
+    if n > 3 {
+        return Err(error(0, "invalid main signature"));
+    }
+    let mut a = Arm { e, pushed: None };
+    // Linux initial stack: argc, argv[], NULL, envp[]. x19 is the TLS token.
+    a.imm(19, 16);
+    #[cfg(not(target_os = "none"))]
+    if a.e.target.is_windows() {
+        a.win_runtime("win_args", 0);
+        for i in 0..3 {
+            a.mem(true, K::UL, 20 + i, 0, 8 * i as i64);
+        }
+    }
+    if a.e.target.is_macos() {
+        // dyld calls the LC_MAIN entry point with argc, argv, envp.
+        a.mov(20, 0);
+        a.mov(21, 1);
+        a.mov(22, 2);
+        a.imm(23, 0);
+    } else if a.e.target.is_linux() {
+        a.code(&[0xf94003f4, 0x910023f5, 0x8b140eb6, 0x910022d6]);
+    }
+    for id in 0..inits {
+        a.call(Some(id), 0);
+    }
+    for r in 0..n {
+        a.push(20 + r as u32);
+    }
+    a.call(Some(main), n);
+    if let Some(id) = finish {
+        a.push(0);
+        a.call(Some(id), 0);
+        a.pop(0);
+    }
+    #[cfg(not(target_os = "none"))]
+    if a.e.target.is_windows() {
+        a.push(0);
+        a.win_runtime("ExitProcess", 1);
+        a.emit(0xd4200000);
+        return Ok(());
+    }
+    if a.e.target.is_macos() {
+        a.import("_exit");
+    } else {
+        a.syscall(94);
+    }
+    Ok(())
+}
+
+impl Machine for Arm<'_> {
+    const FP: u32 = 29;
+    const SP: u32 = 31;
+    const DISCARD: u32 = 31;
+    const ARG: u32 = 0;
+    const FIRST: u32 = 4;
+    const COUNT: u32 = 12;
+    fn pos(&self) -> usize {
+        self.e.bytes.len()
     }
     fn mov(&mut self, to: u32, from: u32) {
         if to != from {
@@ -147,20 +289,6 @@ impl Arm<'_> {
         }
         self.emit(0xf84107e0 | r);
     }
-    fn hole(&mut self, opcode: u32) -> usize {
-        let at = self.pos();
-        self.emit(opcode);
-        at
-    }
-    fn here(&mut self, at: usize) {
-        let dest = self.pos();
-        patch(&mut self.e.bytes, at, dest).expect("short local branch");
-        self.pushed = None;
-    }
-    fn back(&mut self, opcode: u32, start: usize) {
-        let at = self.hole(opcode);
-        patch(&mut self.e.bytes, at, start).expect("short local loop");
-    }
     fn address(&mut self, reg: u32, index: usize, func: bool) {
         let pos = self.pos();
         if func {
@@ -211,68 +339,6 @@ impl Arm<'_> {
             self.float_out(b);
         } else {
             self.normalize(b, 0);
-        }
-    }
-    fn float_in(&mut self, k: K, r: u32) {
-        self.emit((if k == K::F { 0x1e270000 } else { 0x9e670000 }) | r << 5 | r);
-    }
-    fn float_out(&mut self, k: K) {
-        self.emit(if k == K::F { 0x1e260000 } else { 0x9e660000 });
-    }
-    fn binary(&mut self, op: B, k: K, d: u32, x: u32, y: u32, flags: bool) {
-        use B::*;
-        if k.real() {
-            let prec = u32::from(k == K::D) << 22;
-            let mov = if k == K::F { 0x1e270000 } else { 0x9e670000 };
-            self.emit(mov | x << 5);
-            self.emit(mov | y << 5 | 1);
-            self.emit(
-                prec | match op {
-                    Add => 0x1e212800,
-                    Sub => 0x1e213800,
-                    Mul => 0x1e210800,
-                    Div => 0x1e211800,
-                    _ => 0x1e212000,
-                },
-            );
-            if !op.comparison() {
-                self.emit((if k == K::F { 0x1e260000 } else { 0x9e660000 }) | d);
-                return;
-            }
-        } else if !op.comparison() {
-            let div = if k.unsigned() { 0x9ac00800 } else { 0x9ac00c00 };
-            let word = match op {
-                Add => 0x8b000000,
-                Sub => 0xcb000000,
-                Mul => 0x9b007c00,
-                MulHigh => 0x9bc07c00,
-                Div => div,
-                Rem => {
-                    self.emit(div | y << 16 | x << 5 | 2);
-                    self.emit(0x9b008040 | y << 16 | x << 10 | d);
-                    self.normalize(k, d);
-                    return;
-                }
-                And => 0x8a000000,
-                Or => 0xaa000000,
-                Xor => 0xca000000,
-                Shl => 0x9ac02000,
-                Shr if k.unsigned() => 0x9ac02400,
-                Shr => 0x9ac02800,
-                _ => unreachable!(),
-            };
-            let narrow = k == K::U && op != MulHigh;
-            let base = if narrow { word & 0x7fff_ffff } else { word };
-            self.emit(base | y << 16 | x << 5 | d);
-            if !narrow {
-                self.normalize(k, d);
-            }
-            return;
-        } else {
-            self.emit(0xeb00001f | y << 16 | x << 5);
-        }
-        if !flags {
-            self.emit(0x9a9f07e0 | ((condition(op, k) ^ 1) << 12) | d);
         }
     }
     fn immediate(&mut self, op: B, k: K, n: i32, d: u32, x: u32) {
@@ -343,332 +409,57 @@ impl Arm<'_> {
     fn ret(&mut self) {
         self.code(&[0x910003bf, 0xa8c17bfd, 0xd65f03c0]);
     }
-}
-
-pub(super) fn startup(
-    e: &mut Encoder,
-    n: usize,
-    main: usize,
-    finish: Option<usize>,
-    inits: usize,
-) -> Result<()> {
-    if n > 3 {
-        return Err(error(0, "invalid main signature"));
+    fn mem(&mut self, load: bool, k: K, r: u32, base: u32, off: i64) {
+        Arm::mem(self, load, k, r, base, off);
     }
-    let mut a = Arm { e, pushed: None };
-    // Linux initial stack: argc, argv[], NULL, envp[]. x19 is the TLS token.
-    a.imm(19, 16);
-    #[cfg(not(target_os = "none"))]
-    if a.e.target.is_windows() {
-        a.win_runtime("win_args", 0);
-        for i in 0..3 {
-            a.mem(true, K::UL, 20 + i, 0, 8 * i as i64);
-        }
+    fn counted(&mut self, ops: &[super::super::ir::Op]) -> Option<usize> {
+        Arm::counted(self, ops)
     }
-    if a.e.target.is_macos() {
-        // dyld calls the LC_MAIN entry point with argc, argv, envp.
-        a.mov(20, 0);
-        a.mov(21, 1);
-        a.mov(22, 2);
-        a.imm(23, 0);
-    } else if a.e.target.is_linux() {
-        a.code(&[0xf94003f4, 0x910023f5, 0x8b140eb6, 0x910022d6]);
+    fn move_bytes(&mut self, fill: bool) {
+        Arm::move_bytes(self, fill);
     }
-    for id in 0..inits {
-        a.call(Some(id), 0);
+    fn bytes(&mut self, b: Bytes) {
+        Arm::bytes(self, b);
     }
-    for r in 0..n {
-        a.push(20 + r as u32);
+    fn vla(&mut self, op: super::super::ir::Op, slot: usize) {
+        Arm::vla(self, op, slot);
     }
-    a.call(Some(main), n);
-    if let Some(id) = finish {
-        a.push(0);
-        a.call(Some(id), 0);
-        a.pop(0);
+    fn tls(&mut self, n: usize) {
+        Arm::tls(self, n);
     }
-    #[cfg(not(target_os = "none"))]
-    if a.e.target.is_windows() {
-        a.push(0);
-        a.win_runtime("ExitProcess", 1);
-        a.emit(0xd4200000);
-        return Ok(());
+    fn atomic(&mut self, a: A) {
+        Arm::atomic(self, a);
     }
-    if a.e.target.is_macos() {
-        a.import("_exit");
-    } else {
-        a.syscall(94);
+    fn trap(&mut self, s: Sys) {
+        Arm::trap(self, s);
     }
-    Ok(())
-}
-// The evaluation stack's top twelve values live in X4..X15 within
-// a basic block. Materialize them in source order at calls, control-flow
-// boundaries and before operations that can change SP (including VLAs).
-#[derive(Default)]
-struct Values(u32);
-impl Values {
-    fn flush(&mut self, a: &mut Arm<'_>) {
-        for i in 0..self.0 {
-            a.push(i + 4);
-        }
-        self.0 = 0;
+    fn patch(&mut self, at: usize, dest: usize) -> Result<()> {
+        patch(&mut self.e.bytes, at, dest)
     }
-    fn next(&mut self, a: &mut Arm<'_>) -> u32 {
-        if self.0 == 12 {
-            self.flush(a);
-        }
-        self.0 += 1;
-        self.0 + 3
+    fn label(&mut self) {
+        self.pushed = None;
     }
-    fn take(&mut self, a: &mut Arm<'_>, fallback: u32) -> u32 {
-        if self.0 == 0 {
-            a.pop(fallback);
-            fallback
-        } else {
-            self.0 -= 1;
-            self.0 + 4
-        }
+    fn jump(&mut self) -> usize {
+        self.hole(0x14000000)
     }
-    fn save(&mut self, a: &mut Arm<'_>, reg: u32) {
-        let d = self.next(a);
-        a.mov(d, reg);
+    fn nonzero(&mut self, x: u32) {
+        self.emit(0xb5000040 | x);
+    }
+    fn compare(&mut self, b: B, k: K, x: u32, y: u32) {
+        self.binary(b, k, 0, x, y, true);
+        self.emit(0x54000040 | condition(b, k));
+    }
+    fn bin(&mut self, b: B, k: K, d: u32, x: u32, y: u32) {
+        self.binary(b, k, d, x, y, false);
+    }
+    fn clz(&mut self, d: u32, x: u32) {
+        self.emit(0xdac01000 | x << 5 | d);
+    }
+    fn sqrt(&mut self, d: u32, x: u32) {
+        self.code(&[0x9e670000 | x << 5, 0x1e61c000, 0x9e660000 | d]);
     }
 }
 
 pub(super) fn function(e: &mut Encoder, f: &Function) -> Result<()> {
-    let mut a = Arm { e, pushed: None };
-    let size = a.prologue(f);
-    let mut labels = vec![0; f.labels];
-    let mut branches = Vec::new();
-    let mut values = Values::default();
-    let mut pc = 0;
-    let mut destination = None;
-    while pc < f.ops.len() {
-        let op = f.ops[pc];
-        if let Some((end, slot, k)) = destination
-            && end == pc
-        {
-            let x = values.take(&mut a, 0);
-            a.mem(false, k, x, 29, -(slot as i64));
-            destination = None;
-            pc += 2;
-            continue;
-        }
-        if matches!(op, Label(_)) {
-            values.flush(&mut a);
-            a.pushed = None;
-            if !f.volatile
-                && let Some(n) = a.counted(&f.ops[pc..])
-            {
-                pc += n;
-                continue;
-            }
-        }
-        pc += 1;
-        match op {
-            Kst(v) => {
-                let d = values.next(&mut a);
-                a.imm(d, v);
-            }
-            Addr(n) => {
-                if !f.volatile
-                    && destination.is_none()
-                    && let Some((off, k)) = Encoder::local_destination(&f.ops[pc..])
-                {
-                    destination = Some((pc + off, n, k));
-                } else {
-                    let d = values.next(&mut a);
-                    a.add(d, 29, -(n as i64));
-                }
-            }
-            Global(off) | Func(off) => {
-                let d = values.next(&mut a);
-                a.address(d, off, matches!(op, Func(_)));
-            }
-            Local(slot, k) => {
-                let d = values.next(&mut a);
-                a.mem(true, k, d, 29, -(slot as i64));
-            }
-            Load(k) => {
-                let p = values.take(&mut a, 0);
-                let d = values.next(&mut a);
-                a.mem(true, k, d, p, 0);
-            }
-            Store(k) => {
-                let x = values.take(&mut a, 0);
-                let p = values.take(&mut a, 1);
-                a.mem(false, k, x, p, 0);
-                if matches!(f.ops.get(pc), Some(Pop)) {
-                    pc += 1;
-                } else {
-                    a.normalize(k, x);
-                    values.save(&mut a, x);
-                }
-            }
-            Pair(k, slot) => {
-                let y = values.take(&mut a, 2);
-                let x = values.take(&mut a, 1);
-                a.add(0, 29, -(slot as i64));
-                a.mem(false, k, x, 0, 0);
-                a.mem(false, k, y, 0, k.size() as i64);
-                values.save(&mut a, 0);
-            }
-            Offset(n) => {
-                let x = values.take(&mut a, 0);
-                let d = values.next(&mut a);
-                a.add(d, x, n);
-            }
-            Dup => {
-                let d = values.next(&mut a);
-                if d == 4 {
-                    a.mem(true, K::UL, d, 31, 0)
-                } else {
-                    a.mov(d, d - 1)
-                }
-            }
-            Pop => {
-                values.take(&mut a, 31);
-            }
-            Swap => {
-                values.flush(&mut a);
-                a.pop(0);
-                a.pop(1);
-                values.save(&mut a, 0);
-                values.save(&mut a, 1);
-            }
-            Rot => {
-                values.flush(&mut a);
-                a.pop(2);
-                a.pop(1);
-                a.pop(0);
-                values.save(&mut a, 1);
-                values.save(&mut a, 2);
-                values.save(&mut a, 0);
-            }
-            Cast(from, to) => {
-                if !Encoder::trivial_cast(from, to) {
-                    let x = values.take(&mut a, 0);
-                    if !from.real() && !to.real() {
-                        a.normalize(to, x);
-                        values.save(&mut a, x);
-                    } else {
-                        a.mov(0, x);
-                        a.cast(from, to);
-                        values.save(&mut a, 0);
-                    }
-                }
-            }
-            LeadingZeros => {
-                let x = values.take(&mut a, 0);
-                let d = values.next(&mut a);
-                a.emit(0xdac01000 | x << 5 | d);
-            }
-            SquareRoot => {
-                let x = values.take(&mut a, 0);
-                let d = values.next(&mut a);
-                a.code(&[0x9e670000 | x << 5, 0x1e61c000, 0x9e660000 | d]);
-            }
-            Bin(b, k) => {
-                let y = values.take(&mut a, 1);
-                let x = values.take(&mut a, 0);
-                if b.comparison()
-                    && let Some(&Jz(l)) = f.ops.get(pc)
-                {
-                    values.flush(&mut a);
-                    a.binary(b, k, 0, x, y, true);
-                    a.emit(0x54000040 | condition(b, k));
-                    branches.push((a.hole(0x14000000), l));
-                    pc += 1;
-                } else {
-                    let d = values.next(&mut a);
-                    a.binary(b, k, d, x, y, false);
-                }
-            }
-            Immediate(b, k, n) => {
-                let x = values.take(&mut a, 0);
-                let d = values.next(&mut a);
-                a.immediate(b, k, n, d, x);
-            }
-            Update(slot, k, n) => {
-                a.mem(true, k, 0, 29, -(slot as i64));
-                a.add(0, 0, n as i64);
-                a.mem(false, k, 0, 29, -(slot as i64));
-            }
-            Label(l) => labels[l] = a.pos(),
-            Jump(l) | Jz(l) => {
-                if matches!(op, Jz(_)) {
-                    let x = values.take(&mut a, 0);
-                    values.flush(&mut a);
-                    a.emit(0xb5000040 | x);
-                } else {
-                    values.flush(&mut a);
-                }
-                branches.push((a.hole(0x14000000), l));
-            }
-            Direct(_, n) | Call(n) => {
-                values.flush(&mut a);
-                let id = if let Direct(id, _) = op {
-                    Some(id)
-                } else {
-                    None
-                };
-                a.call(id, n as usize);
-                values.save(&mut a, 0);
-            }
-            Va => {
-                let d = values.next(&mut a);
-                a.mem(true, K::UL, d, 29, -(size as i64));
-            }
-            Ret => {
-                let x = values.take(&mut a, 0);
-                a.mov(0, x);
-                a.ret();
-                values.0 = 0;
-            }
-            RetCopy(n) | Copy(n) => {
-                values.flush(&mut a);
-                a.pop(1);
-                let ret = matches!(op, RetCopy(_));
-                if ret {
-                    a.mem(true, K::UL, 0, 29, 16);
-                } else {
-                    a.pop(0);
-                }
-                a.imm(2, n as i64);
-                a.move_bytes(false);
-                if ret { a.ret() } else { values.save(&mut a, 0) }
-            }
-            Clear(n) => {
-                values.flush(&mut a);
-                a.pop(0);
-                a.imm(1, 0);
-                a.imm(2, n as i64);
-                a.move_bytes(true);
-            }
-            StackAlloc(slot) | StackFree(slot) | ZeroVla(slot) => {
-                values.flush(&mut a);
-                a.vla(op, slot)
-            }
-            Memory(b) => {
-                values.flush(&mut a);
-                a.bytes(b)
-            }
-            ThreadLocal(n) => {
-                values.flush(&mut a);
-                a.tls(n)
-            }
-            Atomic(action) => {
-                values.flush(&mut a);
-                a.atomic(action)
-            }
-            Trap(s) => {
-                values.flush(&mut a);
-                a.trap(s);
-                values.save(&mut a, 0);
-            }
-        }
-    }
-    for (at, l) in branches {
-        patch(&mut a.e.bytes, at, labels[l])?;
-    }
-    Ok(())
+    super::stack::function(Arm { e, pushed: None }, f)
 }

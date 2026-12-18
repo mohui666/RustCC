@@ -323,6 +323,9 @@ impl Preprocessor {
                 "#define __aarch64__ 1\n#define __arm64__ 1\n"
             }
             Architecture::Aarch64 => "#define __aarch64__ 1\n",
+            Architecture::Riscv64 => {
+                "#define __riscv 1\n#define __riscv_xlen 64\n#define __riscv_flen 64\n#define __riscv_mul 1\n#define __riscv_div 1\n#define __riscv_muldiv 1\n#define __riscv_atomic 1\n#define __riscv_fdiv 1\n#define __riscv_fsqrt 1\n"
+            }
             Architecture::X86_64 => "#define __x86_64__ 1\n#define __amd64__ 1\n",
         };
         let os = match target.operating_system() {

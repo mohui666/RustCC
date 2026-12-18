@@ -7,6 +7,7 @@ use alloc::format;
 pub enum Architecture {
     X86_64,
     Aarch64,
+    Riscv64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,6 +43,7 @@ impl Target {
         os: OperatingSystem::MacOS,
     };
     pub const X86_64_LINUX: Self = Self::linux(Architecture::X86_64);
+    pub const RISCV64_LINUX: Self = Self::linux(Architecture::Riscv64);
     pub const AARCH64_LINUX: Self = Self::linux(Architecture::Aarch64);
     #[allow(non_upper_case_globals)]
     pub const RustLinux: Self = Self {
@@ -51,6 +53,8 @@ impl Target {
     #[allow(non_upper_case_globals)]
     pub const Linux: Self = if cfg!(target_arch = "aarch64") {
         Self::AARCH64_LINUX
+    } else if cfg!(target_arch = "riscv64") {
+        Self::RISCV64_LINUX
     } else {
         Self::X86_64_LINUX
     };
@@ -66,7 +70,11 @@ impl Target {
         Some(Self::RustLinux)
     } else if cfg!(all(
         target_os = "linux",
-        any(target_arch = "aarch64", target_arch = "x86_64")
+        any(
+            target_arch = "riscv64",
+            target_arch = "aarch64",
+            target_arch = "x86_64"
+        )
     )) {
         Some(Self::Linux)
     } else {
@@ -79,6 +87,7 @@ impl Target {
     pub const ALL: &'static [Self] = &[
         Self::X86_64_LINUX,
         Self::AARCH64_LINUX,
+        Self::RISCV64_LINUX,
         Self::RustLinux,
         Self::AARCH64_MACOS,
         Self::X86_64_MACOS,
@@ -105,7 +114,9 @@ impl Target {
             (Architecture::X86_64, OperatingSystem::Windows) => "x86_64-windows",
             (Architecture::X86_64, OperatingSystem::MacOS) => "x86_64-macos",
             (Architecture::Aarch64, OperatingSystem::MacOS) => "aarch64-macos",
-            (_, OperatingSystem::RustLinux) => "x86_64-rustlinux",
+            (Architecture::Riscv64, OperatingSystem::Linux) => "riscv64-linux",
+            (Architecture::X86_64, OperatingSystem::RustLinux) => "x86_64-rustlinux",
+            _ => unreachable!(),
         }
     }
     pub fn parse(name: &str) -> Result<Self> {
@@ -129,6 +140,9 @@ impl Target {
             }
             "windows" | "win64" | "x86_64-pc-windows" | "x86_64-pc-windows-msvc" => {
                 Ok(Self::X86_64_WINDOWS)
+            }
+            "riscv64gc-linux" | "riscv64-unknown-linux-gnu" | "riscv64gc-unknown-linux-musl" => {
+                Ok(Self::RISCV64_LINUX)
             }
             "arm64-linux" => Ok(Self::AARCH64_LINUX),
             _ => Self::ALL
@@ -159,12 +173,20 @@ impl Target {
         match self.arch {
             Architecture::X86_64 => 62,
             Architecture::Aarch64 => 183,
+            Architecture::Riscv64 => 243,
+        }
+    }
+    pub(crate) const fn elf_flags(self) -> u8 {
+        if matches!(self.arch, Architecture::Riscv64) {
+            4
+        } else {
+            0
         }
     }
     pub(crate) const fn page(self) -> usize {
         match self.arch {
             Architecture::Aarch64 => 65536, // works with 4, 16, and 64 KiB kernels
-            Architecture::X86_64 => 4096,
+            Architecture::X86_64 | Architecture::Riscv64 => 4096,
         }
     }
 }

@@ -7,6 +7,14 @@
 use core::arch::{asm, global_asm};
 use core::mem::MaybeUninit;
 
+#[cfg(target_arch = "riscv64")]
+global_asm!(
+    ".global _start",
+    "_start:",
+    "mv a0,sp",
+    "call measure",
+    "ebreak"
+);
 #[cfg(target_arch = "aarch64")]
 global_asm!(
     ".global _start",
@@ -38,7 +46,7 @@ mod abi {
     pub const WAIT4: usize = 61;
     pub const CLOCK_GETTIME: usize = 228;
 }
-#[cfg(target_arch = "aarch64")]
+#[cfg(any(target_arch = "aarch64", target_arch = "riscv64"))]
 mod abi {
     pub const READ: usize = 63;
     pub const WRITE: usize = 64;
@@ -59,6 +67,16 @@ const TRACEEXIT: usize = 0x40;
 const CONT: usize = 7;
 const EVENT_EXIT: i32 = 6;
 const SIGTRAP: i32 = 5;
+#[cfg(target_arch = "riscv64")]
+unsafe fn syscall(number: usize, a: usize, b: usize, c: usize, d: usize) -> isize {
+    let result: isize;
+    // SAFETY: Linux uses a7 for the syscall number, and a0..a4 for
+    // these arguments. clone's unused child_tid pointer is null.
+    unsafe {
+        asm!("ecall",in("a7")number,inlateout("a0")a=>result,in("a1")b,in("a2")c,in("a3")d,in("a4")0usize);
+    }
+    result
+}
 #[cfg(target_arch = "aarch64")]
 unsafe fn syscall(number: usize, a: usize, b: usize, c: usize, d: usize) -> isize {
     let result: isize;
@@ -86,6 +104,8 @@ fn exit(status: usize) -> ! {
     unsafe {
         #[cfg(target_arch = "x86_64")]
         asm!("syscall", "ud2", in("rax") EXIT,in("rdi") status, options(noreturn));
+        #[cfg(target_arch = "riscv64")]
+        asm!("ecall","ebreak", in("a7") EXIT,in("a0") status,options(noreturn));
         #[cfg(target_arch = "aarch64")]
         asm!("svc #0", "brk #0", in("x8") EXIT,in("x0") status, options(noreturn));
     }

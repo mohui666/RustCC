@@ -5,7 +5,8 @@ cd "$(dirname "$0")/.."
 export LC_ALL=C
 case $(uname -sm) in
     'Linux x86_64'|'Linux aarch64') triple=$(uname -m)-unknown-none;;
-    *) echo 'requires Linux x86_64 or aarch64' >&2; exit 1;;
+    'Linux riscv64') triple=riscv64gc-unknown-none-elf;;
+    *) echo 'requires Linux x86_64, aarch64 or riscv64' >&2; exit 1;;
 esac
 mkdir -p target
 dir=$(mktemp -d target/perf.XXXXXX)

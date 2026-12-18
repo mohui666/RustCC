@@ -714,10 +714,11 @@ fn cross_compile_architectures() -> Result {
     for (target, cpu, os, machine) in [
         ("x86_64-linux", "__x86_64__", "__linux__", 62),
         ("aarch64-linux", "__aarch64__", "__linux__", 183),
+        ("riscv64-linux", "__riscv", "__linux__", 243),
         ("x86_64-rustlinux", "__x86_64__", "__rustlinux__", 62),
     ] {
         let source = format!(
-            "#if !defined({cpu}) || !defined({os}) || __linux__ == __rustlinux__ || __x86_64__ == __aarch64__\n#error wrong platform\n#endif\nint k=42;int f(){{return k;}}int main(){{return f()-42;}}\n"
+            "#if !defined({cpu}) || !defined({os}) || __linux__ == __rustlinux__ || (__x86_64__ + __aarch64__ + __riscv) != 1\n#error wrong platform\n#endif\nint k=42;int f(){{return k;}}int main(){{return f()-42;}}\n"
         );
         fs::write(dir.join("test.c"), &source)?;
         let flag = format!("--target={target}");
@@ -726,6 +727,9 @@ fn cross_compile_architectures() -> Result {
             assert!(out.status.success(), "{target} {out:?}");
         }
         let assembly = fs::read_to_string(dir.join("test.s"))?;
+        if machine == 243 {
+            assert!(assembly.contains("%pcrel_hi(") && assembly.contains("call f"));
+        }
         if machine == 183 {
             assert!(assembly.contains("adrp x") && assembly.contains("bl f"));
         }

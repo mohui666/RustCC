@@ -15,6 +15,8 @@ mod patterns;
 #[cfg(not(target_os = "none"))]
 mod pe;
 mod registers;
+mod riscv64;
+mod stack;
 mod threads;
 mod vector;
 const BASE: usize = 0x40000000;
@@ -113,6 +115,9 @@ fn startup(
     finish: Option<usize>,
     inits: usize,
 ) -> Result<()> {
+    if e.target.arch == Architecture::Riscv64 {
+        return riscv64::startup(e, n, main, finish, inits);
+    }
     if e.target.arch == Architecture::Aarch64 {
         return aarch64::startup(e, n, main, finish, inits);
     }
@@ -200,6 +205,7 @@ fn image(mut e: Encoder, data: &[u8]) -> Result<Vec<u8>> {
         return Err(error(0, "RustLinux image exceeds user memory"));
     }
     let out = &mut e.bytes;
+    out[48] = target.elf_flags();
     out[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
     for (i, v) in [
         (16, 2u16),
@@ -279,6 +285,9 @@ impl Encoder {
         }
     }
     fn relocate(&mut self, at: usize, dest: usize) -> Result<()> {
+        if self.target.arch == Architecture::Riscv64 {
+            return riscv64::patch(&mut self.bytes, at, dest);
+        }
         if self.target.arch == Architecture::Aarch64 {
             return aarch64::patch(&mut self.bytes, at, dest);
         }
@@ -286,6 +295,9 @@ impl Encoder {
         Ok(())
     }
     fn function(&mut self, f: &Function) -> Result<()> {
+        if self.target.arch == Architecture::Riscv64 {
+            return riscv64::function(self, f);
+        }
         if self.target.arch == Architecture::Aarch64 {
             return aarch64::function(self, f);
         }

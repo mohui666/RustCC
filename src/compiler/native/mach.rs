@@ -9,6 +9,7 @@ pub(super) fn cpu(target: Target) -> (u32, u32) {
     match target.arch {
         Architecture::Aarch64 => (0x0100000c, 0),
         Architecture::X86_64 => (0x01000007, 3),
+        Architecture::Riscv64 => unreachable!(),
     }
 }
 const BASE: usize = 1 << 32;

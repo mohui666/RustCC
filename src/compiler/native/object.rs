@@ -1,7 +1,7 @@
 //! RustCC relocatable objects. Each architecture owns its relocation kinds.
 //! Code uses our stack ABI. The .rcc section identifies the ABI, system
 //! call target and main signature, so we never silently mix incompatible code.
-use super::{Architecture, Encoder, aarch64, entry_offset, image, startup};
+use super::{Architecture, Encoder, aarch64, entry_offset, image, riscv64, startup};
 use crate::{
     Result, Target,
     compiler::{
@@ -268,6 +268,10 @@ impl Object {
         let mut out = String::new();
         let mut line =
             |text: &str| writeln!(out, "{text}").map_err(|_| error(0, "assembly formatting"));
+        if target.arch == Architecture::Riscv64 {
+            line(".option norvc")?;
+            line(".option norelax")?;
+        }
         for (sec, bytes) in [(1, &self.text), (2, &self.data)] {
             line(if sec == 1 { ".text" } else { ".data" })?;
             let mut labels = BTreeMap::<usize, Vec<&Symbol>>::new();
@@ -290,7 +294,17 @@ impl Object {
                     && at == pos
                 {
                     let name = &self.symbols[id].name;
-                    if target.arch == Architecture::Aarch64 {
+                    if target.arch == Architecture::Riscv64 {
+                        let reg = riscv64::pair(bytes, pos)?;
+                        if reg == 1 {
+                            line(&format!("    call {name}"))?;
+                        } else {
+                            line(&format!(".Lpc{pos}:"))?;
+                            line(&format!("    auipc x{reg}, %pcrel_hi({name})"))?;
+                            line(&format!("    addi x{reg}, x{reg}, %pcrel_lo(.Lpc{pos})"))?;
+                        }
+                        pos += 4;
+                    } else if target.arch == Architecture::Aarch64 {
                         let op = aarch64::word(bytes, pos)?;
                         if op == 0x94000000 {
                             line(&format!("    bl {name}"))?;
@@ -344,6 +358,19 @@ impl Object {
         let mut syms = vec![0; 24];
         let mut indices = vec![0; self.symbols.len()];
         let mut first = 1;
+        // R_RISCV_PCREL_LO12_I references the AUIPC instruction, not
+        // the target. Give each high half its own local anchor symbol.
+        if target.arch == Architecture::Riscv64 {
+            for &(pos, _) in &self.refs {
+                if !riscv64::call(&self.text, pos) {
+                    push32(&mut syms, strtab(&mut strings, &format!(".Lpc{pos}")));
+                    syms.extend([0, 0, 1, 0]);
+                    push64(&mut syms, pos);
+                    push64(&mut syms, 0);
+                    first += 1;
+                }
+            }
+        }
         for public in [false, true] {
             for (i, s) in self
                 .symbols
@@ -367,14 +394,29 @@ impl Object {
             }
         }
         let mut rel = Vec::new();
+        let mut anchor = 0;
         for &(pos, id) in &self.refs {
             let mut add = |at, kind, bias: i64| {
                 push64(&mut rel, at);
                 push32(&mut rel, kind);
-                push32(&mut rel, indices[id]);
+                let index = if kind == 24 {
+                    anchor += 1;
+                    anchor
+                } else {
+                    indices[id]
+                };
+                push32(&mut rel, index);
                 rel.extend_from_slice(&bias.to_le_bytes());
             };
             match target.arch {
+                Architecture::Riscv64 => {
+                    if riscv64::call(&self.text, pos) {
+                        add(pos, 19, 0); // CALL_PLT
+                    } else {
+                        add(pos, 23, 0); // PCREL_HI20
+                        add(pos + 4, 24, 0); // PCREL_LO12_I
+                    }
+                }
                 Architecture::X86_64 => add(pos, 2, -4), // R_X86_64_PC32
                 Architecture::Aarch64 => {
                     if self.text[pos..pos + 4] == 0x94000000u32.to_le_bytes() {
@@ -392,6 +434,7 @@ impl Object {
         out[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
         out[16] = 1;
         out[18] = target.machine();
+        out[48] = target.elf_flags();
         out[20] = 1;
         out[52] = 64;
         out[58] = 64;
@@ -466,6 +509,7 @@ fn read(b: &[u8], target: Target) -> Result<Object> {
     }
     if slice(b, 0, 7)? != b"\x7fELF\x02\x01\x01"
         || slice(b, 16, 4)? != [1, 0, target.machine(), 0]
+        || slice(b, 48, 4)? != [target.elf_flags(), 0, 0, 0]
         || slice(b, 58, 6)? != [64, 0, 9, 0, 8, 0]
     {
         return Err(invalid());
@@ -534,6 +578,29 @@ fn read(b: &[u8], target: Target) -> Result<Object> {
         end = at + 4;
         match target.arch {
             Architecture::X86_64 if kind == 2 && bias == usize::MAX - 3 => {}
+            Architecture::Riscv64 if at.is_multiple_of(4) && bias == 0 => {
+                let reg = riscv64::pair(&obj.text, at)?;
+                if kind == 23 && reg != 1 {
+                    let lo = rel.next().ok_or_else(invalid)?;
+                    let aux = word(lo, 8)?;
+                    let index = (aux >> 32).checked_sub(1).ok_or_else(invalid)?;
+                    let anchor = obj.symbols.get(index).ok_or_else(invalid)?;
+                    if word(lo, 0)? != at + 4
+                        || aux as u32 != 24
+                        || word(lo, 16)? != 0
+                        || anchor.section != 1
+                        || anchor.value != at
+                        || anchor.public
+                        || anchor.code
+                        || anchor.size != 0
+                    {
+                        return Err(invalid());
+                    }
+                } else if kind != 19 || reg != 1 || !obj.symbols[id - 1].code {
+                    return Err(invalid());
+                }
+                end += 4;
+            }
             Architecture::Aarch64 if at.is_multiple_of(4) && bias == 0 => {
                 let op = aarch64::word(&obj.text, at)?;
                 if kind == 275 && op & !31 == 0x90000000 {

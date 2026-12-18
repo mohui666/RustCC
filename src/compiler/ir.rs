@@ -58,6 +58,22 @@ impl K {
         if to == self {
             return self.normalize(x);
         }
+        // Preserve NaN payloads even on hosts that canonicalize FP casts.
+        // RustCC uses the high 22 payload bits for binary32, including
+        // conversions performed during folding and VM execution.
+        let bits = x as u64;
+        match (self, to) {
+            (K::D, K::F) if bits & (u64::MAX >> 1) > 0x7ff0000000000000 => {
+                return (((bits >> 32) & 0x80000000) | 0x7fc00000 | ((bits >> 29) & 0x3fffff))
+                    as i64;
+            }
+            (K::F, K::D) if bits & 0x7fffffff > 0x7f800000 => {
+                return (((bits & 0x80000000) << 32)
+                    | 0x7ff8000000000000
+                    | ((bits & 0x3fffff) << 29)) as i64;
+            }
+            _ => {}
+        }
         match to {
             K::F => {
                 let v = if self == K::D {

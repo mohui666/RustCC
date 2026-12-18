@@ -44,6 +44,6 @@ rcc --target linux -o target/lua-linux
 if [[ $(uname -sm) =~ ^Darwin\ (arm64|x86_64)$ ]]; then
     rcc --target macos -o target/lua-macos
     target/lua-macos -e "$program" | grep -Fx 'Lua 5.1 workload OK'
-elif [[ $(uname -sm) =~ ^Linux\ (x86_64|aarch64)$ ]]; then
+elif [[ $(uname -sm) =~ ^Linux\ (x86_64|aarch64|riscv64)$ ]]; then
     target/lua-linux -e "$program" | grep -Fx 'Lua 5.1 workload OK'
 fi

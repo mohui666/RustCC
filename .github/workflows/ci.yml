@@ -63,6 +63,35 @@ jobs:
             target/rcc.tar.gz
             target/benchmark.csv
             target/benchmarks/
+  riscv:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      CARGO_TARGET_RISCV64GC_UNKNOWN_LINUX_MUSL_LINKER: rust-lld
+      CARGO_TARGET_RISCV64GC_UNKNOWN_LINUX_MUSL_RUSTFLAGS: "-Ctarget-feature=+crt-static -Clink-self-contained=yes"
+      RCC: target/riscv64gc-unknown-linux-musl/release/rcc
+    steps:
+      - uses: actions/checkout@v6
+      - name: Prepare RISC-V user-mode emulation
+        run: |
+          rustup target add riscv64gc-unknown-linux-musl riscv64gc-unknown-none-elf
+          sudo apt-get update -qq
+          sudo apt-get install -y qemu-user qemu-user-binfmt
+          grep -q enabled /proc/sys/fs/binfmt_misc/qemu-riscv64
+      - name: Run compiler, tests and emitted ELF under QEMU
+        run: |
+          cargo test --locked --offline --release --target riscv64gc-unknown-linux-musl --tests -- --test-threads=1
+          "$RCC" --print-target | grep -Fx riscv64-linux
+          ./scripts/c-testsuite
+          ./scripts/lua-test
+          rustc --edition 2024 -D warnings --target riscv64gc-unknown-none-elf -C relocation-model=static -O scripts/measure.rs -o target/measure
+          target/measure target/measured "$RCC" --print-target
+          grep -Fx riscv64-linux target/measured
+          tar -czf target/rcc.tar.gz -C "$(dirname "$RCC")" rcc
+      - uses: actions/upload-artifact@v4
+        with:
+          name: riscv64-linux
+          path: target/rcc.tar.gz
   compiler:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
