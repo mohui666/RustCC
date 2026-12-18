@@ -18,14 +18,24 @@ target/release/rcc --run examples/sort.c
 target/release/rcc --emit-ir examples/sieve.c
 ```
 
-`--run` 在宿主机解释执行 IR，适用于 Apple Silicon。第一条示例输出 `Hello from RustCC! fib(20) = 6765`。生成机器码时可以清空工具搜索路径。
+在 Windows 的 PowerShell 中同样可以构建、解释执行、生成目标文件和链接。
+
+```powershell
+rustup show
+cargo build --locked --offline --release
+.\target\release\rcc.exe -O2 --run examples\hello.c
+.\target\release\rcc.exe -O2 -c examples\hello.c -o target\hello.o
+.\target\release\rcc.exe --target linux target\hello.o -o target\hello-linux
+```
+
+`--run` 在宿主机解释执行 IR，支持 Apple Silicon 和 Windows。第一条示例输出 `Hello from RustCC! fib(20) = 6765`。生成机器码时可以清空工具搜索路径。
 
 ```sh
 PATH=/nonexistent target/release/rcc --target linux examples/sieve.c -o target/sieve
 PATH=/nonexistent target/release/rcc --target rustlinux examples/sieve.c -o target/sieve-rl
 ```
 
-默认目标是 x86-64 Linux，在该平台直接执行 `./target/sieve`。macOS 不能直接运行这两种 ELF。`-O1` 默认启用常量折叠和局部加载优化，`-O0` 保留原始 IR。`-O2` 在源文件联合编译时还会内联部分简单标量函数、传播所有直接调用共同传入的常量，并为满足纯函数约束的分支递归复用结果。函数被取址或参数可能被改写时，停用对应的实参传播。`-fsyntax-only` 允许缺少入口和外部函数定义。
+默认目标是 x86-64 Linux，在该平台直接执行 `./target/sieve`。macOS 和 Windows 不能直接运行这两种 ELF。`-O1` 默认启用常量折叠和局部加载优化，`-O0` 保留原始 IR。`-O2` 在源文件联合编译时还会内联部分简单标量函数、传播所有直接调用共同传入的常量，并为满足纯函数约束的分支递归复用结果。函数被取址或参数可能被改写时，停用对应的实参传播。`-fsyntax-only` 允许缺少入口和外部函数定义。
 
 在机器码阶段，连续字节填充可使用 `rep stosb`，计数循环可使用 SSE2 分组累加并单独处理尾部。Linux 将只读可执行段和可写数据段映射到不同的虚拟页，文件中省去整页填充。对于格式能静态确定、只含简单整数和窄字符转换的 `printf` 调用，联合编译时只链接相应的精简实现。函数指针、动态格式和分离链接保留通用实现。RustLinux 客体编译器使用可拆分、合并相邻空闲块的内存池。
 

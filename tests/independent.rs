@@ -4,7 +4,15 @@ use std::{fs, process::Command};
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 const CASES: [(&str, &str, i32); 7] = [
     (include_str!("values.c"), "values OK\nsecond\nfirst\n", 0),
-    (include_str!("runtime.c"), "shell-ok\nISO runtime OK\n", 0),
+    (
+        include_str!("runtime.c"),
+        if cfg!(windows) {
+            "shell-ok\r\nISO runtime OK\n"
+        } else {
+            "shell-ok\nISO runtime OK\n"
+        },
+        0,
+    ),
     (include_str!("symbols.c"), "140 functions linked\n", 0),
     (
         include_str!("../examples/hello.c"),

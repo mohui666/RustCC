@@ -12,18 +12,18 @@
 
 ## 运行一段 C
 
-在 macOS 或 Linux 上安装 [rustup](https://rustup.rs/)，进入仓库后运行以下命令。首次构建会按[工具链配置](rust-toolchain.toml)准备 Rust 环境。
+在 macOS、Windows 或 Linux 上安装 [rustup](https://rustup.rs/)，进入仓库后运行以下命令。首次构建会按[工具链配置](rust-toolchain.toml)准备 Rust 环境。
 
 ```sh
 cargo build --release --locked --offline
-target/release/rcc --run examples/hello.c
+cargo run --release --locked --offline -- --run examples/hello.c
 ```
 
 ```text
 Hello from RustCC! fib(20) = 6765
 ```
 
-[这个例子](examples/hello.c)用递归计算斐波那契数。`--run` 直接解释执行中间表示，在 Apple Silicon 上也能运行。去掉这个参数，编译器会生成 x86-64 机器码。
+[这个例子](examples/hello.c)用递归计算斐波那契数。`--run` 直接解释执行中间表示，在 Apple Silicon 和 Windows 上也能运行。去掉这个参数，编译器会生成 x86-64 机器码。
 
 ## 从同一份源码出发
 

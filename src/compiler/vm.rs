@@ -651,8 +651,15 @@ impl Vm<'_> {
                     return Ok(1);
                 }
                 let args = self.string(p)?;
-                let result = std::process::Command::new("/bin/sh")
-                    .arg("-c")
+                #[cfg(windows)]
+                let mut shell = std::process::Command::new("cmd.exe");
+                #[cfg(windows)]
+                shell.args(["/D", "/S", "/C"]);
+                #[cfg(not(windows))]
+                let mut shell = std::process::Command::new("/bin/sh");
+                #[cfg(not(windows))]
+                shell.arg("-c");
+                let result = shell
                     .arg(String::from_utf8_lossy(&args).as_ref())
                     .output()
                     .map_err(|_| fault())?;

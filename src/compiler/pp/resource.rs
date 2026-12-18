@@ -41,12 +41,24 @@ impl Preprocessor {
         limit: usize,
         at: usize,
     ) -> Result<Option<(String, Vec<u8>)>> {
+        #[cfg(target_os = "none")]
         let relative = self.path.rsplit_once('/').map_or("", |(dir, _)| dir);
+        #[cfg(not(target_os = "none"))]
+        let relative = std::path::Path::new(&self.path)
+            .parent()
+            .and_then(std::path::Path::to_str)
+            .unwrap_or_default();
         let dirs = local
             .then_some(relative)
             .into_iter()
             .chain(self.includes.iter().map(String::as_str));
         for dir in dirs {
+            #[cfg(not(target_os = "none"))]
+            let path = std::path::Path::new(dir)
+                .join(name)
+                .to_string_lossy()
+                .into_owned();
+            #[cfg(target_os = "none")]
             let path = if name.starts_with('/') || dir.is_empty() {
                 name.into()
             } else {

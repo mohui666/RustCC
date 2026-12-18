@@ -2,7 +2,6 @@ use rustcc::Target;
 use std::{
     env, fs,
     io::{self, Write},
-    os::unix::fs::OpenOptionsExt,
     path::Path,
 };
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -19,12 +18,19 @@ fn publish(inputs: &[String], dest: &Path, bytes: &[u8], executable: bool) -> Re
         }
     }
     let tmp = dest.with_file_name(format!(".rcc-{}.tmp", std::process::id()));
-    let mut file = fs::OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .mode(if executable { 0o755 } else { 0o644 })
-        .open(&tmp)?;
-    if let Err(e) = file.write_all(bytes).and_then(|_| fs::rename(&tmp, dest)) {
+    let mut options = fs::OpenOptions::new();
+    options.create_new(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(if executable { 0o755 } else { 0o644 });
+    }
+    #[cfg(not(unix))]
+    let _ = executable;
+    let mut file = options.open(&tmp)?;
+    let written = file.write_all(bytes);
+    drop(file);
+    if let Err(e) = written.and_then(|_| fs::rename(&tmp, dest)) {
         fs::remove_file(tmp)?;
         return Err(e.into());
     }

@@ -3,6 +3,18 @@ on: [push, pull_request]
 permissions:
   contents: read
 jobs:
+  host:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - run: rustup show
+      - run: cargo test --locked --offline
+      - run: cargo run --locked --offline -- -O2 --run tests/current.c
   compiler:
     runs-on: ubuntu-24.04
     timeout-minutes: 25

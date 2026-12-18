@@ -121,7 +121,8 @@ fn cli_current_and_objects() -> Result {
     fs::write(nested.join("resource.c"), include_str!("resource.c"))?;
     fs::write(nested.join("resource.h"), include_str!("resource.h"))?;
     fs::write(nested.join("bytes.bin"), [0, 255, 128, 42])?;
-    let resource = run(&["-O2", "--run", "nested/resource.c"])?;
+    let resource_path = nested.join("resource.c");
+    let resource = run(&["-O2", "--run", resource_path.to_str().unwrap()])?;
     assert!(resource.status.success(), "{resource:?}");
     assert_eq!(resource.stdout, b"Resource OK\n");
     fs::write(dir.join("test.c"), include_str!("current.c"))?;
