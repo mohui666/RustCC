@@ -119,6 +119,22 @@ impl Encoder {
         compare(self);
         self.raw(&[0x0f, if unsigned { 0x83 } else { 0x8d }]);
         let done = self.hole();
+        // Keep one loop-invariant array base in RDI. The induction register
+        // and the x86 addressing scale then replace a multiply and add.
+        let base = code.windows(4).find_map(|ops| match ops {
+            [
+                Global(g),
+                Local(_, K::U),
+                Immediate(B::Mul, K::L, 1 | 2 | 4 | 8),
+                Bin(B::Add, K::UL),
+            ] => Some(*g),
+            _ => None,
+        });
+        if let Some(off) = base {
+            self.raw(&[0x48, 0x8d, 0x3d]);
+            let at = self.hole();
+            self.globals.push((at, off));
+        }
         let start = self.bytes.len();
         let mut stack = Vec::<Value>::new();
         let mut i = 0;
@@ -126,7 +142,65 @@ impl Encoder {
             let op = code[i];
             let depth = stack.len();
             i += 1;
-            let reg = |d: usize| TEMPS.get(d).copied();
+            let reg = |d: usize| TEMPS.get(d).copied().filter(|&r| r != 7 || base.is_none());
+            if let [
+                Global(g),
+                Local(n, K::U),
+                Immediate(B::Mul, K::L, scale @ (1 | 2 | 4 | 8)),
+                Bin(B::Add, K::UL),
+                next @ ..,
+            ] = &code[i - 1..]
+                && Some(*g) == base
+            {
+                let sib = (((*scale as u8).trailing_zeros() as u8) << 6)
+                    | ((slots.reg(*n)? & 7) << 3)
+                    | 7;
+                if let [Load(K::U | K::I), Store(K::U | K::I), Pop, ..] = next
+                    && let [Value::Address(slot)] = stack.as_slice()
+                {
+                    self.raw(&[0x46, 0x8b, 4 | ((slots.reg(*slot)? & 7) << 3), sib]);
+                    stack.clear();
+                    i += 6;
+                    continue;
+                }
+                if let [Local(src, K::U | K::I), Store(K::U | K::I), Pop, ..] = next
+                    && depth == 0
+                {
+                    self.raw(&[0x46, 0x89, 4 | ((slots.reg(*src)? & 7) << 3), sib]);
+                    i += 6;
+                    continue;
+                }
+                let dst = 4 | (reg(depth)? << 3);
+                if matches!(next.first(), Some(Load(K::U | K::I))) {
+                    self.raw(&[0x42, 0x8b, dst, sib]);
+                    stack.push(Value::Scalar);
+                    i += 4;
+                } else {
+                    self.raw(&[0x4a, 0x8d, dst, sib]);
+                    stack.push(Value::Pointer);
+                    i += 3;
+                }
+                continue;
+            }
+            if depth == 0
+                && let [
+                    Local(lhs, K::I | K::U),
+                    Kst(v),
+                    Bin(cmp, k @ (K::I | K::U)),
+                    tail @ ..,
+                ] = &code[i - 1..]
+                && cmp.comparison()
+                && (*v >= i32::MIN as i64 && *v <= u32::MAX as i64)
+            {
+                i += 2 + self.conditional_assign(
+                    tail,
+                    slots,
+                    *cmp,
+                    k.unsigned(),
+                    Some((slots.reg(*lhs)?, *v as i32)),
+                )?;
+                continue;
+            }
             match op {
                 Addr(n) if depth == 0 => stack.push(Value::Address(n)),
                 Local(n, K::I | K::U) => {
@@ -215,7 +289,7 @@ impl Encoder {
                         if depth != 2 {
                             return None;
                         }
-                        i += self.conditional_assign(&code[i..], slots, b, k.unsigned())?;
+                        i += self.conditional_assign(&code[i..], slots, b, k.unsigned(), None)?;
                         stack.clear();
                     } else {
                         self.reg_bin(dst, src, b)?;
@@ -249,6 +323,7 @@ impl Encoder {
         slots: &Slots,
         cmp: B,
         unsigned: bool,
+        literal: Option<(u8, i32)>,
     ) -> Option<usize> {
         let [
             Jz(other),
@@ -284,7 +359,7 @@ impl Encoder {
         {
             return None;
         }
-        let cc = match cmp {
+        let mut cc = match cmp {
             B::Eq => 0x94,
             B::Ne => 0x95,
             B::Lt if unsigned => 0x92,
@@ -298,10 +373,50 @@ impl Encoder {
             _ => return None,
         };
         let (dest, src) = (slots.reg(*dst)?, slots.reg(*rhs)?);
-        self.reg_rr(0x89, 2, dest, false);
-        self.reg_bin(2, src, *yes)?;
+        if literal.is_some_and(|(r, _)| r == dest) {
+            self.reg_rr(0x89, 0, dest, false);
+        }
+        if *yes == B::Add {
+            // LEA evaluates the sum without clobbering its first input.
+            self.raw(&[0x43, 0x8d, 0x14, ((src & 7) << 3) | (dest & 7)]);
+        } else {
+            self.reg_rr(0x89, 2, dest, false);
+            self.reg_bin(2, src, *yes)?;
+        }
         self.reg_bin(dest, src, *no)?;
-        self.raw(&[0x39, 0xc8, 0x44, 0x0f, cc - 0x50, 0xc2 | ((dest & 7) << 3)]);
+        if let Some((r, n)) = literal {
+            let r = if r == dest { 0 } else { r };
+            let sign = match (unsigned, cmp, n) {
+                (true, B::Lt, i32::MIN)
+                | (true, B::Le, i32::MAX)
+                | (false, B::Ge, 0)
+                | (false, B::Gt, -1) => Some(0x99),
+                (true, B::Ge, i32::MIN)
+                | (true, B::Gt, i32::MAX)
+                | (false, B::Lt, 0)
+                | (false, B::Le, -1) => Some(0x98),
+                _ => None,
+            };
+            if let Some(code) = sign {
+                cc = code;
+                self.reg_rr(0x85, r, r, false);
+            } else if n == 0 {
+                self.reg_rr(0x85, r, r, false);
+            } else {
+                if r >= 8 {
+                    self.raw(&[0x41]);
+                }
+                if let Ok(byte) = i8::try_from(n) {
+                    self.raw(&[0x83, 0xf8 | (r & 7), byte as u8]);
+                } else {
+                    self.raw(&[0x81, 0xf8 | (r & 7)]);
+                    self.int(n);
+                }
+            }
+        } else {
+            self.raw(&[0x39, 0xc8]);
+        }
+        self.raw(&[0x44, 0x0f, cc - 0x50, 0xc2 | ((dest & 7) << 3)]);
         Some(18)
     }
     fn var_frame(&mut self, reg: u8, slot: usize, store: bool) {

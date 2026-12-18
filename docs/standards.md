@@ -299,5 +299,9 @@
 | complex has no ordering | 6.5.9 | reject `invalid complex operands` | PASS |
 | complex invalid increment | 6.5.3.5 | reject `increment requires a real or pointer operand` | PASS |
 | complex macro real operands | 7.3.9.3 | reject `expected a real component` | PASS |
+| aligned vector copy boundaries | 7.26.2 | run | PASS |
+| first matching byte across vectors | 7.26.4, 7.26.5 | run | PASS |
+| conditional reduction with sign bit | 6.8.5.2 | run | PASS |
+| conditional destination operand | 6.8.5.2 | run | PASS |
 
-297 / 297 matched expectations.
+301 / 301 matched expectations.
