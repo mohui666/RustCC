@@ -254,7 +254,7 @@ impl Compiler {
             return self.convert_complex(t, BOOL);
         }
         if self.types.kind(t).real() {
-            self.f.ops.extend([Kst(0), Bin(B::Ne, K::D)]);
+            self.f.ops.extend([Kst(0), Bin(B::Ne, self.types.kind(t))]);
         }
         Ok(())
     }
@@ -476,7 +476,7 @@ impl Compiler {
             }
             self.byte_count(t);
         } else if self.types.kind(ty).real() {
-            self.emit(Kst(1f64.to_bits() as i64));
+            self.emit(Kst(K::I.cast(1, self.types.kind(ty))));
         } else {
             self.emit(Kst(1));
         }
@@ -634,7 +634,7 @@ impl Compiler {
                     let k = self.types.kind(ty);
                     if op == "-" {
                         if k.real() {
-                            self.f.ops.extend([Kst(i64::MIN), Bin(B::Xor, K::L)]);
+                            self.f.ops.extend([Kst(k.sign_mask()), Bin(B::Xor, K::L)]);
                         } else {
                             self.f.ops.extend([Kst(-1), Bin(B::Mul, k)]);
                         }
@@ -764,6 +764,8 @@ impl Compiler {
                     self.convert(got, p.ty)?;
                 } else if !varargs {
                     return Err(self.err("too many arguments"));
+                } else {
+                    self.convert(got, if got == FLOAT { DOUBLE } else { promote(got) })?;
                 }
                 argc += 1;
                 if !self.eat(",") {
@@ -915,6 +917,16 @@ impl Compiler {
             return Ok(e);
         }
         {
+            if matches!(self.s(), "__rcc_snanf" | "__rcc_snan" | "__rcc_snanl") {
+                let (ty, v) = match self.s() {
+                    "__rcc_snanf" => (FLOAT, 0x7f800001),
+                    "__rcc_snanl" => (LDOUBLE, 0x7ff0000000000001),
+                    _ => (DOUBLE, 0x7ff0000000000001),
+                };
+                self.i += 1;
+                self.emit(Kst(v));
+                return Ok(val(ty));
+            }
             if matches!(self.s(), "__rcc_inf" | "__rcc_nan") {
                 let x = if self.s() == "__rcc_inf" {
                     f64::INFINITY
@@ -1022,25 +1034,24 @@ impl Compiler {
                     return Err(self.err("invalid integer constant"));
                 }
                 let raw = token.strip_suffix(['F', 'f', 'L', 'l']).unwrap_or(token);
-                let x =
+                let single = token.ends_with(['f', 'F']);
+                let bits =
                     if let Some(hex) = raw.strip_prefix("0x").or_else(|| raw.strip_prefix("0X")) {
-                        pp::hex_float(hex)
+                        pp::hex_float(hex, single)
+                    } else if single {
+                        raw.parse::<f32>().ok().map(|v| i64::from(v.to_bits()))
                     } else {
-                        raw.parse::<f64>().ok()
+                        raw.parse::<f64>().ok().map(|v| v.to_bits() as i64)
                     }
                     .ok_or_else(|| self.err("invalid number"))?;
-                if token.ends_with(['f', 'F']) {
-                    (FLOAT, ((x as f32) as f64).to_bits() as i64)
+                let ty = if single {
+                    FLOAT
+                } else if token.ends_with(['l', 'L']) {
+                    LDOUBLE
                 } else {
-                    (
-                        if token.ends_with(['l', 'L']) {
-                            LDOUBLE
-                        } else {
-                            DOUBLE
-                        },
-                        x.to_bits() as i64,
-                    )
-                }
+                    DOUBLE
+                };
+                (ty, bits)
             };
             self.i += 1;
             self.emit(Kst(v));

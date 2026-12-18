@@ -303,5 +303,13 @@
 | first matching byte across vectors | 7.26.4, 7.26.5 | run | PASS |
 | conditional reduction with sign bit | 6.8.5.2 | run | PASS |
 | conditional destination operand | 6.8.5.2 | run | PASS |
+| stdlib once flag | 7.24 | run | PASS |
+| float dynamic rounding | 5.2.5.3.3, 7.6.5 | run | PASS |
+| float special constants | 5.2.5.3.3 | run | PASS |
+| signaling NaN representation | 7.12.3 | run | PASS |
+| float single rounding | 6.4.4.3, 6.3.1.4 | run | PASS |
+| float argument promotion | 6.5.3.3, 7.16 | run | PASS |
+| float complex lane conversions | 6.3.1.6 | run | PASS |
+| float classification without conversion | 7.12.3 | run | PASS |
 
-301 / 301 matched expectations.
+309 / 309 matched expectations.

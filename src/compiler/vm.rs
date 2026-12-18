@@ -150,20 +150,11 @@ impl Vm<'_> {
             4 => i64::from(u32::from_le_bytes(b.try_into().unwrap())),
             _ => i64::from_le_bytes(b.try_into().unwrap()),
         };
-        Ok(if k == K::F {
-            (f32::from_bits(x as u32) as f64).to_bits() as i64
-        } else {
-            k.normalize(x)
-        })
+        Ok(k.normalize(x))
     }
     fn write(&mut self, p: usize, k: K, x: i64) -> Result<()> {
         let dst = self.range(p, k.size())?;
-        let v = if k == K::F {
-            (f64::from_bits(x as u64) as f32).to_bits() as i64
-        } else {
-            x
-        };
-        self.mem[dst].copy_from_slice(&v.to_le_bytes()[..k.size()]);
+        self.mem[dst].copy_from_slice(&x.to_le_bytes()[..k.size()]);
         Ok(())
     }
     fn string(&self, p: usize) -> Result<Vec<u8>> {
@@ -336,13 +327,12 @@ impl Vm<'_> {
                     let desired = self.pop()?;
                     let expected = self.ptr()?;
                     let p = self.ptr()?;
-                    let raw = if k == K::F { K::U } else { k };
-                    let old = self.read(p, raw)?;
-                    let same = old == self.read(expected, raw)?;
+                    let old = self.read(p, k)?;
+                    let same = old == self.read(expected, k)?;
                     if same {
                         self.write(p, k, desired)?;
                     } else {
-                        self.write(expected, raw, old)?;
+                        self.write(expected, k, old)?;
                     }
                     self.push(i64::from(same));
                 }
@@ -455,8 +445,8 @@ impl Vm<'_> {
                 Bin(b, k) => {
                     let y = self.pop()?;
                     let x = self.pop()?;
-                    if k.real() && b == super::ir::B::Div && f64::from_bits(y as u64) == 0.0 {
-                        let a = f64::from_bits(x as u64);
+                    if k.real() && b == super::ir::B::Div && k.as_double(y) == 0.0 {
+                        let a = k.as_double(x);
                         if a.is_finite() {
                             self.fp |= if a == 0.0 { 1 } else { 4 };
                         }

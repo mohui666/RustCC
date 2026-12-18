@@ -1,6 +1,6 @@
 __rcc_import "math";
 #define HUGE_VAL (__rcc_inf)
-#define INFINITY ((float)HUGE_VAL)
+#define INFINITY ((float)__rcc_inf)
 #define NAN ((float)__rcc_nan)
 #define __STDC_VERSION_MATH_H__ __STDC_VERSION__
 #define HUGE_VALF ((float)HUGE_VAL)
@@ -15,14 +15,14 @@ __rcc_import "math";
 #define MATH_ERRNO 1
 #define MATH_ERREXCEPT 2
 #define math_errhandling MATH_ERRNO
-#define fpclassify(x) __rcc_classify((x),_Generic((x),float:1,default:0))
+#define fpclassify(x) _Generic((x),float:__rcc_classifyf,default:__rcc_classify)(x)
 #define isnan(x) (fpclassify(x)==FP_NAN)
 #define isinf(x) (fpclassify(x)==FP_INFINITE)
 #define isfinite(x) (fpclassify(x)>=FP_ZERO)
 #define isnormal(x) (fpclassify(x)==FP_NORMAL)
 #define issubnormal(x) (fpclassify(x)==FP_SUBNORMAL)
 #define iszero(x) (fpclassify(x)==FP_ZERO)
-#define signbit(x) __rcc_signbit(x)
+#define signbit(x) _Generic((x),float:__rcc_signbitf,default:__rcc_signbit)(x)
 #define isgreater(x,y) ((x)>(y))
 #define isgreaterequal(x,y) ((x)>=(y))
 #define isless(x,y) ((x)<(y))
@@ -37,5 +37,5 @@ __rcc_import "math";
 #define FP_LLOGB0 (-9223372036854775807L-1)
 #define FP_LLOGBNAN 9223372036854775807L
 #define iscanonical(x) ((void)(x),1)
-#define issignaling(x) __rcc_issignaling(x)
+#define issignaling(x) _Generic((x),float:__rcc_issignalingf,default:__rcc_issignaling)(x)
 #define iseqsig(x,y) __rcc_iseqsig((x),(y))

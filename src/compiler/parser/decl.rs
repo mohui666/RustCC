@@ -918,11 +918,6 @@ impl Compiler {
                 if let Some(sym) = self.scope().names.get_mut(&p.name) {
                     sym.loc = Loc::Local(temp);
                 }
-            } else if self.types.unqualified(p.ty) == FLOAT {
-                let n = (i + 1) * 8;
-                self.f
-                    .ops
-                    .extend([Addr(n), Local(n, K::D), Store(K::F), Pop]);
             }
         }
         if let Some((init, _)) = bounds {

@@ -173,7 +173,7 @@ impl Encoder {
         let [Addr(slot), Kst(x), Store(k), Pop, ..] = *ops else {
             return false;
         };
-        if k == K::F || (k.size() == 8 && i32::try_from(x).is_err()) {
+        if k.size() == 8 && i32::try_from(x).is_err() {
             return false;
         }
         self.width_prefix(k);
@@ -193,7 +193,7 @@ impl Encoder {
                 Offset(_) | Load(_) | Cast(..) | Immediate(..) | LeadingZeros if depth != 0 => {}
                 Bin(..) if depth >= 2 => depth -= 1,
                 Direct(_, n) if depth >= n as usize => depth = depth + 1 - n as usize,
-                Store(k) if depth == 1 && k != K::F && matches!(rhs.get(i + 1), Some(Pop)) => {
+                Store(k) if depth == 1 && matches!(rhs.get(i + 1), Some(Pop)) => {
                     return Some((i, k));
                 }
                 _ => return None,

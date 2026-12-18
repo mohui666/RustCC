@@ -10,13 +10,6 @@ impl Encoder {
             _ => {}
         }
     }
-    fn raw_float(&mut self, k: K) {
-        if k == K::F {
-            self.raw(&[
-                0x66, 0x48, 0x0f, 0x6e, 0xc0, 0xf2, 0x0f, 0x5a, 0xc0, 0x66, 0x0f, 0x7e, 0xc0,
-            ]);
-        }
-    }
     pub(super) fn atomic(&mut self, a: A) {
         match a {
             A::CompilerFence => {}
@@ -31,24 +24,15 @@ impl Encoder {
                 if matches!(a, A::Store(_)) {
                     self.raw(&[0x50]);
                 }
-                self.raw_float(k);
                 self.atomic_width(k);
                 self.raw(&[if k.size() == 1 { 0x86 } else { 0x87 }, 1]);
                 if matches!(a, A::Exchange(_)) {
-                    if k == K::F {
-                        self.raw(&[
-                            0x66, 0x0f, 0x6e, 0xc0, 0xf3, 0x0f, 0x5a, 0xc0, 0x66, 0x48, 0x0f, 0x7e,
-                            0xc0,
-                        ]);
-                    } else {
-                        self.normalize(k);
-                    }
+                    self.normalize(k);
                     self.raw(&[0x50]);
                 }
             }
             A::Compare(k) => {
                 self.raw(&[0x58, 0x5e, 0x5f]);
-                self.raw_float(k);
                 self.raw(&[0x48, 0x89, 0xc2]);
                 self.atomic_width(k);
                 self.raw(&[if k.size() == 1 { 0x8a } else { 0x8b }, 6, 0xf0]);

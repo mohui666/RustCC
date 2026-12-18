@@ -366,14 +366,13 @@ impl Encoder {
                     // Swap lanes and store the object in [real,imaginary] order.
                     self.raw(&[0x48, 0x8d]);
                     self.frame_offset(slot);
-                    self.raw(&[
-                        0x66, 0x0f, 0x10, 0x04, 0x24, 0x66, 0x0f, 0xc6, 0xc0, 1, 0x48, 0x83, 0xc4,
-                        16,
-                    ]);
                     if kind == K::F {
-                        self.raw(&[0x66, 0x0f, 0x5a, 0xc0, 0x66, 0x0f, 0xd6, 0]);
+                        self.raw(&[0x59, 0x5a, 0x89, 0x10, 0x89, 0x48, 4]);
                     } else {
-                        self.raw(&[0x66, 0x0f, 0x11, 0]);
+                        self.raw(&[
+                            0x66, 0x0f, 0x10, 0x04, 0x24, 0x66, 0x0f, 0xc6, 0xc0, 1, 0x48, 0x83,
+                            0xc4, 16, 0x66, 0x0f, 0x11, 0,
+                        ]);
                     }
                     self.raw(&[0x50]);
                 }
@@ -434,11 +433,7 @@ impl Encoder {
                     self.raw(match k {
                         K::I8 | K::U8 => &[0x88, 1],
                         K::I16 | K::U16 => &[0x66, 0x89, 1],
-                        K::I | K::U => &[0x89, 1],
-                        K::F => &[
-                            0x66, 0x48, 0x0f, 0x6e, 0xc0, 0xf2, 0x0f, 0x5a, 0xc0, 0xf3, 0x0f, 0x11,
-                            1,
-                        ],
+                        K::I | K::U | K::F => &[0x89, 1],
                         _ => &[0x48, 0x89, 1],
                     });
                     self.raw(&[0x50]);
@@ -502,9 +497,18 @@ impl Encoder {
                     self.raw(&[0x50]);
                 }
                 Cast(a, b) => {
-                    if a.real() && !b.real() {
-                        self.raw(&[0x66, 0x48, 0x0f, 0x6e, 0xc0]);
+                    if a.real() && b.real() {
+                        self.load_xmm(a);
+                        if a != b {
+                            self.raw(&[if a == K::F { 0xf3 } else { 0xf2 }, 0x0f, 0x5a, 0xc0]);
+                        }
+                        self.xmm_bits(b);
+                    } else if a.real() {
+                        self.load_xmm(a);
                         if b == K::UL {
+                            if a == K::F {
+                                self.raw(&[0xf3, 0x0f, 0x5a, 0xc0]);
+                            }
                             // Above 2^63, subtract that exact power before cvttsd2si.
                             self.raw(&[0x48, 0xb9]);
                             self.raw(&9223372036854775808f64.to_le_bytes());
@@ -521,28 +525,37 @@ impl Encoder {
                             self.raw(&[0xf2, 0x48, 0x0f, 0x2c, 0xc0]);
                             self.here(end);
                         } else {
-                            self.raw(&[0xf2, 0x48, 0x0f, 0x2c, 0xc0]);
+                            self.raw(&[
+                                if a == K::F { 0xf3 } else { 0xf2 },
+                                0x48,
+                                0x0f,
+                                0x2c,
+                                0xc0,
+                            ]);
                         }
-                    }
-                    if !a.real() && b.real() {
+                        self.normalize(b);
+                    } else if b.real() {
+                        let prefix = if b == K::F { 0xf3 } else { 0xf2 };
                         if a == K::UL {
                             // Shift with a sticky low bit to preserve rounding.
                             self.raw(&[0x48, 0x85, 0xc0, 0x0f, 0x89]);
                             let low = self.hole();
                             self.raw(&[
                                 0x48, 0x89, 0xc1, 0x83, 0xe1, 1, 0x48, 0xd1, 0xe8, 0x48, 0x09,
-                                0xc8, 0xf2, 0x48, 0x0f, 0x2a, 0xc0, 0xf2, 0x0f, 0x58, 0xc0, 0xe9,
+                                0xc8, prefix, 0x48, 0x0f, 0x2a, 0xc0, prefix, 0x0f, 0x58, 0xc0,
+                                0xe9,
                             ]);
                             let end = self.hole();
                             self.here(low);
-                            self.raw(&[0xf2, 0x48, 0x0f, 0x2a, 0xc0]);
+                            self.raw(&[prefix, 0x48, 0x0f, 0x2a, 0xc0]);
                             self.here(end);
                         } else {
-                            self.raw(&[0xf2, 0x48, 0x0f, 0x2a, 0xc0]);
+                            self.raw(&[prefix, 0x48, 0x0f, 0x2a, 0xc0]);
                         }
-                        self.raw(&[0x66, 0x48, 0x0f, 0x7e, 0xc0]);
+                        self.xmm_bits(b);
+                    } else {
+                        self.normalize(b);
                     }
-                    self.normalize(b);
                     self.raw(&[0x50]);
                 }
                 Update(slot, k, delta) => {
@@ -676,8 +689,7 @@ impl Encoder {
             I16 => &[0x48, 0x0f, 0xbf],
             U16 => &[0x0f, 0xb7],
             I => &[0x48, 0x63],
-            U => &[0x8b],
-            F => &[0xf3, 0x0f, 0x5a],
+            U | F => &[0x8b],
             _ => &[0x48, 0x8b],
         });
         if let Some(n) = slot {
@@ -685,9 +697,20 @@ impl Encoder {
         } else {
             self.raw(&[0]);
         }
-        if k == F {
-            self.raw(&[0x66, 0x48, 0x0f, 0x7e, 0xc0]);
-        }
+    }
+    fn load_xmm(&mut self, k: K) {
+        self.raw(if k == K::F {
+            &[0x66, 0x0f, 0x6e, 0xc0]
+        } else {
+            &[0x66, 0x48, 0x0f, 0x6e, 0xc0]
+        });
+    }
+    fn xmm_bits(&mut self, k: K) {
+        self.raw(if k == K::F {
+            &[0x66, 0x0f, 0x7e, 0xc0]
+        } else {
+            &[0x66, 0x48, 0x0f, 0x7e, 0xc0]
+        });
     }
     fn normalize(&mut self, k: K) {
         use K::*;
@@ -697,11 +720,7 @@ impl Encoder {
             I16 => &[0x48, 0x0f, 0xbf, 0xc0],
             U16 => &[0x0f, 0xb7, 0xc0],
             I => &[0x48, 0x63, 0xc0],
-            U => &[0x89, 0xc0],
-            F => &[
-                0x66, 0x48, 0x0f, 0x6e, 0xc0, 0xf2, 0x0f, 0x5a, 0xc0, 0xf3, 0x0f, 0x5a, 0xc0, 0x66,
-                0x48, 0x0f, 0x7e, 0xc0,
-            ],
+            U | F => &[0x89, 0xc0],
             _ => &[],
         });
     }
@@ -709,12 +728,20 @@ impl Encoder {
         use B::*;
         self.raw(&[0x59, 0x58]);
         if k.real() {
-            self.raw(&[0x66, 0x48, 0x0f, 0x6e, 0xc0, 0x66, 0x48, 0x0f, 0x6e, 0xc9]);
+            self.load_xmm(k);
+            self.raw(if k == K::F {
+                &[0x66, 0x0f, 0x6e, 0xc9]
+            } else {
+                &[0x66, 0x48, 0x0f, 0x6e, 0xc9]
+            });
         }
         if b.comparison() {
             let u = k.unsigned() || k.real();
             if k.real() {
-                self.raw(&[0x66, 0x0f, 0x2e, 0xc1]);
+                if k == K::D {
+                    self.raw(&[0x66]);
+                }
+                self.raw(&[0x0f, 0x2e, 0xc1]);
             } else {
                 self.raw(&[0x48, 0x39, 0xc8]);
             }
@@ -747,7 +774,8 @@ impl Encoder {
                 Div => 0x5e,
                 _ => return Err(error(0, "invalid float operator")),
             };
-            self.raw(&[0xf2, 0x0f, op, 0xc1, 0x66, 0x48, 0x0f, 0x7e, 0xc0]);
+            self.raw(&[if k == K::F { 0xf3 } else { 0xf2 }, 0x0f, op, 0xc1]);
+            self.xmm_bits(k);
         } else {
             self.raw(match b {
                 Add => &[0x48, 1, 0xc8],

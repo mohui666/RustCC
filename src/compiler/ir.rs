@@ -1,5 +1,6 @@
-//! Typed operations use an 8-byte evaluation stack. Float values are
-//! promoted to binary64 between memory accesses. Aggregates use addresses.
+//! Each evaluation slot holds the object's raw bits, extended to 8 bytes.
+//! Only explicit casts and C's usual conversions change floating precision.
+//! Aggregates use addresses.
 use alloc::{string::String, vec, vec::Vec};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum K {
@@ -38,30 +39,54 @@ impl K {
             I16 => x as i16 as i64,
             U16 => x as u16 as i64,
             I => x as i32 as i64,
-            U => x as u32 as i64,
-            F => ((f64::from_bits(x as u64) as f32) as f64).to_bits() as i64,
+            U | F => x as u32 as i64,
             _ => x,
         }
     }
+    pub fn sign_mask(self) -> i64 {
+        if self == K::F { 1 << 31 } else { i64::MIN }
+    }
+    pub fn as_double(self, x: i64) -> f64 {
+        if self == K::F {
+            f64::from(f32::from_bits(x as u32))
+        } else {
+            f64::from_bits(x as u64)
+        }
+    }
     pub fn cast(self, x: i64, to: K) -> i64 {
-        if to.real() && !self.real() {
-            to.normalize(
-                (if self.unsigned() {
-                    (x as u64) as f64
+        if to == self {
+            return self.normalize(x);
+        }
+        match to {
+            K::F => {
+                let v = if self == K::D {
+                    f64::from_bits(x as u64) as f32
+                } else if self.unsigned() {
+                    x as u64 as f32
+                } else {
+                    x as f32
+                };
+                i64::from(v.to_bits())
+            }
+            K::D => {
+                let v = if self == K::F {
+                    self.as_double(x)
+                } else if self.unsigned() {
+                    x as u64 as f64
                 } else {
                     x as f64
+                };
+                v.to_bits() as i64
+            }
+            _ if self.real() => {
+                let d = self.as_double(x);
+                to.normalize(if to.unsigned() {
+                    d as u64 as i64
+                } else {
+                    d as i64
                 })
-                .to_bits() as i64,
-            )
-        } else if self.real() && !to.real() {
-            let d = f64::from_bits(x as u64);
-            to.normalize(if to.unsigned() {
-                d as u64 as i64
-            } else {
-                d as i64
-            })
-        } else {
-            to.normalize(x)
+            }
+            _ => to.normalize(x),
         }
     }
 }
@@ -116,30 +141,28 @@ impl B {
     }
     pub fn eval(self, k: K, x: i64, y: i64) -> Option<i64> {
         use B::*;
-        if k.real() {
-            let (a, b) = (f64::from_bits(x as u64), f64::from_bits(y as u64));
-            return Some(
-                k.normalize(
-                    match self {
-                        Add => a + b,
-                        Sub => a - b,
-                        Mul => a * b,
-                        Div => a / b,
-                        _ => {
-                            return Some(i64::from(match self {
-                                Eq => a == b,
-                                Ne => a != b,
-                                Lt => a < b,
-                                Le => a <= b,
-                                Gt => a > b,
-                                Ge => a >= b,
-                                _ => return None,
-                            }));
-                        }
-                    }
-                    .to_bits() as i64,
-                ),
-            );
+        macro_rules! floating {
+            ($t:ty, $word:ty) => {{
+                let (a, b) = (<$t>::from_bits(x as $word), <$t>::from_bits(y as $word));
+                Some(match self {
+                    Add => (a + b).to_bits() as i64,
+                    Sub => (a - b).to_bits() as i64,
+                    Mul => (a * b).to_bits() as i64,
+                    Div => (a / b).to_bits() as i64,
+                    Eq => i64::from(a == b),
+                    Ne => i64::from(a != b),
+                    Lt => i64::from(a < b),
+                    Le => i64::from(a <= b),
+                    Gt => i64::from(a > b),
+                    Ge => i64::from(a >= b),
+                    _ => return None,
+                })
+            }};
+        }
+        match k {
+            K::F => return floating!(f32, u32),
+            K::D => return floating!(f64, u64),
+            _ => {}
         }
         let (a, b) = (x as u64, y as u64);
         let unsigned = k.unsigned();

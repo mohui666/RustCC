@@ -109,6 +109,7 @@ fn main() {
                     && matches!(
                         name,
                         "fabs"
+                            | "copysign"
                             | "sqrt"
                             | "nextafter"
                             | "nextup"

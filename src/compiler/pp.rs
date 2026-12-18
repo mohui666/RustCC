@@ -820,7 +820,8 @@ pub fn precedence(s: &str) -> u8 {
 
 // Convert hexadecimal significands directly in base two. Count discarded
 // bits for round-to-nearest-even, including subnormal results.
-pub fn hex_float(s: &str) -> Option<f64> {
+pub fn hex_float(s: &str, single: bool) -> Option<i64> {
+    let (fraction, bias) = if single { (23, 127) } else { (52, 1023) };
     let (mant, exp) = s.split_once(['p', 'P'])?;
     let mut power = exp.parse::<i32>().ok()? as i64;
     let mut point = false;
@@ -848,18 +849,18 @@ pub fn hex_float(s: &str) -> Option<f64> {
         return None;
     }
     if bits == 0 {
-        return Some(0.0);
+        return Some(0);
     }
     let high = 63 - i64::from(bits.leading_zeros());
     let exponent = power + high;
-    if exponent > 1023 {
-        return Some(f64::INFINITY);
+    if exponent > bias {
+        return Some((2 * bias + 1) << fraction);
     }
-    if exponent < -1075 {
-        return Some(0.0);
+    if exponent < -bias - fraction {
+        return Some(0);
     }
-    let target = exponent.max(-1022);
-    let shift = target - 52 - power;
+    let target = exponent.max(1 - bias);
+    let shift = target - fraction - power;
     let value = if shift > 0 {
         let wide = u128::from(bits);
         let q = (wide >> shift) as u64;
@@ -869,5 +870,5 @@ pub fn hex_float(s: &str) -> Option<f64> {
     } else {
         bits << (-shift)
     };
-    Some(f64::from_bits((((target + 1022) as u64) << 52) + value))
+    Some(((target + bias - 1) << fraction) + value as i64)
 }

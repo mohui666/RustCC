@@ -1,6 +1,6 @@
-__rcc_import "stdatomic";
 #ifndef __RCC_STDATOMIC
 #define __RCC_STDATOMIC
+__rcc_import "stdatomic";
 #define __STDC_VERSION_STDATOMIC_H__ __STDC_VERSION__
 
 #define ATOMIC_BOOL_LOCK_FREE 2

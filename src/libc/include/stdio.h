@@ -1,5 +1,6 @@
 __rcc_import "stdio";
 #define NULL ((void*)0)
+#define _PRINTF_NAN_LEN_MAX 4
 #define EOF (-1)
 #define BUFSIZ 1024
 #define SEEK_SET 0

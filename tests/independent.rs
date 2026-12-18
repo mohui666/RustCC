@@ -131,7 +131,7 @@ fn separate_compilation_and_linking() -> Result {
     };
     fs::write(
         dir.join("common.h"),
-        "extern int value;\nint sum(int,int);\n",
+        "extern int value;\nint sum(int,int);\nfloat invert(float);\n",
     )?;
     fs::write(
         dir.join("main.c"),
@@ -142,13 +142,17 @@ fn separate_compilation_and_linking() -> Result {
 #include <stdlib.h>
 static int local=8;
 int main(int argc,char **argv) {
+    union {unsigned u;float value;} bits;
+    bits.u=0x7f812345U;
+    bits.value=invert(bits.value);
+    if(bits.u!=0xff812345U || invert(2.25f)!=-2.25f)return 1;
     printf("%s %s %d %d %s\n",__DATE__,__TIME__,sum(NUM,DELTA)+value+local,argc,argv[1]);
     return 0;
 }"#,
     )?;
     fs::write(
         dir.join("lib.c"),
-        "int value=5;static int local=3;int sum(int a,int b) {return a+b+local;}\n",
+        "float invert(float x){return -x;}int value=5;static int local=3;int sum(int a,int b) {return a+b+local;}\n",
     )?;
     let expected = b"Jan  1 1970 00:00:00 60 2 hello\n";
     let vm = rcc(&[
@@ -513,4 +517,48 @@ fn reduction_across_binary64_exponents() -> Result {
         }
     }
     Ok(())
+}
+
+// This inventory is maintained against Annex B, independently of the
+// compiler's import table. A second include must also be harmless.
+#[test]
+fn isolated_standard_headers() {
+    use std::{collections::BTreeMap, fmt::Write};
+    let mut units = BTreeMap::new();
+    for line in include_str!("headers.tsv")
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+    {
+        let [header, kind, names] = line.split('\t').collect::<Vec<_>>().try_into().unwrap();
+        let src = units.entry(header).or_insert_with(|| {
+            format!("#include <{header}.h>\n#include <{header}.h>\nint main(void){{\n")
+        });
+        for name in names.split_ascii_whitespace() {
+            match kind {
+                "empty" => assert_eq!(name, "-"),
+                "type" => writeln!(src, "(void)sizeof({name});").unwrap(),
+                "struct" => writeln!(src, "(void)sizeof(struct {name} *);").unwrap(),
+                "constant" => writeln!(src, "static_assert(({name})==({name}));").unwrap(),
+                "macro" => writeln!(src, "#ifndef {name}\n#error missing {name}\n#endif").unwrap(),
+                "function" => writeln!(src, "(void)&{name};").unwrap(),
+                _ => panic!("bad header check {kind}"),
+            }
+        }
+    }
+    assert_eq!(units.len(), 31);
+    let mut errors = Vec::new();
+    for (header, mut src) in units {
+        src.push_str("return 0;}\n");
+        match analyze(&src) {
+            Ok(program) => {
+                for target in [Target::Linux, Target::RustLinux] {
+                    if let Err(e) = program.executable(target) {
+                        errors.push(format!("{header}.h: {}", e.message));
+                    }
+                }
+            }
+            Err(e) => errors.push(e.render(&format!("{header}.c"), &src)),
+        }
+    }
+    assert!(errors.is_empty(), "{}", errors.join("\n"));
 }

@@ -19,6 +19,7 @@ typedef int sig_atomic_t;
 typedef enum {memory_order_relaxed, memory_order_consume, memory_order_acquire,
     memory_order_release, memory_order_acq_rel, memory_order_seq_cst} memory_order;
 typedef struct { _Atomic bool __state; } atomic_flag;
+typedef struct { _Atomic int state; } once_flag;
 typedef char *va_list;
 typedef long fpos_t;
 typedef long jmp_buf[8];
@@ -61,7 +62,6 @@ typedef int (*thrd_start_t)(void *);
 typedef void (*tss_dtor_t)(void *);
 typedef enum {mtx_plain=0,mtx_recursive=1,mtx_timed=2} __mutex_type;
 typedef enum {thrd_success,thrd_nomem,thrd_timedout,thrd_busy,thrd_error} __thread_status;
-typedef struct { _Atomic int state; } once_flag;
 typedef struct { _Atomic thrd_t owner; int type; unsigned depth; } mtx_t;
 typedef struct { _Atomic unsigned waiters; } cnd_t;
 struct __thread {
@@ -1406,7 +1406,9 @@ double fmax(double x,double y){return x>y||y!=y?x:y;}
 /*@*/
 float sqrtf(float x){return sqrt(x);}
 /*@*/
-float fabsf(float x){return fabs(x);}
+float fabsf(float x){union {float x;unsigned u;} v;v.x=x;v.u&=0x7fffffffU;return v.x;}
+/*@*/
+float copysignf(float x,float y){return __rcc_signbitf(y)?-fabsf(x):fabsf(x);}
 /*@*/
 int timespec_get(struct timespec *t,int base){
     return base==1&&t&&__rcc_now(t)==0?base:0;
@@ -1641,6 +1643,11 @@ size_t c32rtomb(char *d,unsigned int c,mbstate_t *st){return wcrtomb(d,(wchar_t)
 /*@*/
 int fegetround(void){return __rcc_getfp()&24576;}
 /*@*/
+int __rcc_rounds(void){
+    int mode=fegetround();
+    return !mode?1:mode==8192?3:mode==16384?2:0;
+}
+/*@*/
 int fesetround(int mode){if(mode&~24576)return 1;return __rcc_setfp((__rcc_getfp()&~24576)|mode);}
 /*@*/
 int fetestexcept(int mask){return __rcc_getfp()&mask&61;}
@@ -1694,11 +1701,21 @@ void *aligned_alloc(size_t alignment,size_t n){
     return malloc(n);
 }
 /*@*/
-int __rcc_classify(double x,int single){
-    if(x!=x)return 0;if(x==0)return 2;
-    if(x<0)x=-x;if(x==__rcc_inf)return 1;
-    return x<(single?0x1p-126:0x1p-1022)?3:4;
+int __rcc_classify(double x){
+    union {double x;unsigned long u;} v;v.x=x;
+    unsigned long u=v.u&0x7fffffffffffffffUL;
+    if(u<0x10000000000000UL)return u?3:2;
+    return u<0x7ff0000000000000UL?4:u==0x7ff0000000000000UL?1:0;
 }
+/*@*/
+int __rcc_classifyf(float x){
+    union {float x;unsigned u;} v;v.x=x;
+    unsigned u=v.u&0x7fffffffU;
+    if(u<0x800000U)return u?3:2;
+    return u<0x7f800000U?4:u==0x7f800000U?1:0;
+}
+/*@*/
+int __rcc_signbitf(float x){union {float x;unsigned u;} v;v.x=x;return v.u>>31;}
 /*@*/
 int __rcc_signbit(double x){union {double x;unsigned long bits;} u;u.x=x;return u.bits>>63;}
 /*@*/
@@ -1793,7 +1810,7 @@ long llogb(double x){
     return ilogb(x);
 }
 /*@*/
-double logb(double x){return x==0?-__rcc_inf:!__rcc_classify(x,0)?x:fabs(x)==__rcc_inf?fabs(x):(double)ilogb(x);}
+double logb(double x){return x==0?-__rcc_inf:!__rcc_classify(x)?x:fabs(x)==__rcc_inf?fabs(x):(double)ilogb(x);}
 /*@*/
 double scalbn(double x,int n){return ldexp(x,n);}
 /*@*/
@@ -2144,6 +2161,11 @@ void __rcc_unreachable(void){__exit(134);}
 int __rcc_iseqsig(double x,double y){
     if(x!=x||y!=y){feraiseexcept(1);return 0;}
     return x==y;
+}
+/*@*/
+int __rcc_issignalingf(float x){
+    union {float f;unsigned u;} v;v.f=x;
+    return (v.u&0x7fc00000U)==0x7f800000U&&(v.u&0x3fffffU)!=0;
 }
 /*@*/
 int __rcc_issignaling(double x){

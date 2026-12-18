@@ -1,5 +1,10 @@
 #define FLT_RADIX 2
-#define FLT_ROUNDS 1
+#define FLT_ROUNDS (__rcc_rounds())
+#define INFINITY ((float)__rcc_inf)
+#define NAN ((float)__rcc_nan)
+#define FLT_SNAN __rcc_snanf
+#define DBL_SNAN __rcc_snan
+#define LDBL_SNAN __rcc_snanl
 #define FLT_MANT_DIG 24
 #define FLT_DIG 6
 #define FLT_EPSILON 1.192092896e-7F
@@ -20,9 +25,9 @@
 #define DBL_MAX_10_EXP 308
 #define LDBL_MANT_DIG DBL_MANT_DIG
 #define LDBL_DIG DBL_DIG
-#define LDBL_EPSILON DBL_EPSILON
-#define LDBL_MIN DBL_MIN
-#define LDBL_MAX DBL_MAX
+#define LDBL_EPSILON 0x1p-52L
+#define LDBL_MIN 0x1p-1022L
+#define LDBL_MAX 0x1.fffffffffffffp1023L
 #define LDBL_MIN_EXP DBL_MIN_EXP
 #define LDBL_MAX_EXP DBL_MAX_EXP
 #define LDBL_MIN_10_EXP DBL_MIN_10_EXP

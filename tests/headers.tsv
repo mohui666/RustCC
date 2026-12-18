@@ -1,0 +1,234 @@
+# C23 hosted library, ISO/IEC 9899:2024 Annex B. One translation unit per header.
+# header	check	identifiers. Record tags use struct, enum members use constant.
+# Selected facilities include complex, threads, atomics and binary floating point.
+# Decimal floating point and the optional bounds-checking interfaces are excluded.
+assert	macro	__STDC_VERSION_ASSERT_H__ assert
+complex	macro	CMPLX CMPLXF CMPLXL I _Complex_I __STDC_VERSION_COMPLEX_H__ complex
+complex	function	cabs cabsf cabsl cacos cacosf cacosh cacoshf cacoshl
+complex	function	cacosl carg cargf cargl casin casinf casinh casinhf
+complex	function	casinhl casinl catan catanf catanh catanhf catanhl catanl
+complex	function	ccos ccosf ccosh ccoshf ccoshl ccosl cexp cexpf
+complex	function	cexpl cimag cimagf cimagl clog clogf clogl conj
+complex	function	conjf conjl cpow cpowf cpowl cproj cprojf cprojl
+complex	function	creal crealf creall csin csinf csinh csinhf csinhl
+complex	function	csinl csqrt csqrtf csqrtl ctan ctanf ctanh ctanhf
+complex	function	ctanhl ctanl
+ctype	function	isalnum isalpha isblank iscntrl isdigit isgraph islower isprint
+ctype	function	ispunct isspace isupper isxdigit tolower toupper
+errno	macro	EDOM EILSEQ ERANGE errno
+fenv	type	femode_t fenv_t fexcept_t
+fenv	macro	FE_ALL_EXCEPT FE_DFL_ENV FE_DFL_MODE FE_DIVBYZERO FE_DOWNWARD FE_INEXACT FE_INVALID FE_OVERFLOW
+fenv	macro	FE_TONEAREST FE_TOWARDZERO FE_UNDERFLOW FE_UPWARD __STDC_VERSION_FENV_H__
+fenv	function	feclearexcept fegetenv fegetexceptflag fegetmode fegetround feholdexcept feraiseexcept fesetenv
+fenv	function	fesetexcept fesetexceptflag fesetmode fesetround fetestexcept fetestexceptflag feupdateenv
+float	macro	DBL_DECIMAL_DIG DBL_DIG DBL_EPSILON DBL_HAS_SUBNORM DBL_IS_IEC_60559 DBL_MANT_DIG DBL_MAX DBL_MAX_10_EXP
+float	macro	DBL_MAX_EXP DBL_MIN DBL_MIN_10_EXP DBL_MIN_EXP DBL_NORM_MAX DBL_SNAN DBL_TRUE_MIN DECIMAL_DIG
+float	macro	FLT_DECIMAL_DIG FLT_DIG FLT_EPSILON FLT_EVAL_METHOD FLT_HAS_SUBNORM FLT_IS_IEC_60559 FLT_MANT_DIG FLT_MAX
+float	macro	FLT_MAX_10_EXP FLT_MAX_EXP FLT_MIN FLT_MIN_10_EXP FLT_MIN_EXP FLT_NORM_MAX FLT_RADIX FLT_ROUNDS
+float	macro	FLT_SNAN FLT_TRUE_MIN INFINITY LDBL_DECIMAL_DIG LDBL_DIG LDBL_EPSILON LDBL_HAS_SUBNORM LDBL_IS_IEC_60559
+float	macro	LDBL_MANT_DIG LDBL_MAX LDBL_MAX_10_EXP LDBL_MAX_EXP LDBL_MIN LDBL_MIN_10_EXP LDBL_MIN_EXP LDBL_NORM_MAX
+float	macro	LDBL_SNAN LDBL_TRUE_MIN NAN __STDC_VERSION_FLOAT_H__
+inttypes	type	imaxdiv_t
+inttypes	macro	PRIB16 PRIB32 PRIB64 PRIB8 PRIBFAST16 PRIBFAST32 PRIBFAST64 PRIBFAST8
+inttypes	macro	PRIBLEAST16 PRIBLEAST32 PRIBLEAST64 PRIBLEAST8 PRIBMAX PRIBPTR PRIX16 PRIX32
+inttypes	macro	PRIX64 PRIX8 PRIXFAST16 PRIXFAST32 PRIXFAST64 PRIXFAST8 PRIXLEAST16 PRIXLEAST32
+inttypes	macro	PRIXLEAST64 PRIXLEAST8 PRIXMAX PRIXPTR PRIb16 PRIb32 PRIb64 PRIb8
+inttypes	macro	PRIbFAST16 PRIbFAST32 PRIbFAST64 PRIbFAST8 PRIbLEAST16 PRIbLEAST32 PRIbLEAST64 PRIbLEAST8
+inttypes	macro	PRIbMAX PRIbPTR PRId16 PRId32 PRId64 PRId8 PRIdFAST16 PRIdFAST32
+inttypes	macro	PRIdFAST64 PRIdFAST8 PRIdLEAST16 PRIdLEAST32 PRIdLEAST64 PRIdLEAST8 PRIdMAX PRIdPTR
+inttypes	macro	PRIi16 PRIi32 PRIi64 PRIi8 PRIiFAST16 PRIiFAST32 PRIiFAST64 PRIiFAST8
+inttypes	macro	PRIiLEAST16 PRIiLEAST32 PRIiLEAST64 PRIiLEAST8 PRIiMAX PRIiPTR PRIo16 PRIo32
+inttypes	macro	PRIo64 PRIo8 PRIoFAST16 PRIoFAST32 PRIoFAST64 PRIoFAST8 PRIoLEAST16 PRIoLEAST32
+inttypes	macro	PRIoLEAST64 PRIoLEAST8 PRIoMAX PRIoPTR PRIu16 PRIu32 PRIu64 PRIu8
+inttypes	macro	PRIuFAST16 PRIuFAST32 PRIuFAST64 PRIuFAST8 PRIuLEAST16 PRIuLEAST32 PRIuLEAST64 PRIuLEAST8
+inttypes	macro	PRIuMAX PRIuPTR PRIx16 PRIx32 PRIx64 PRIx8 PRIxFAST16 PRIxFAST32
+inttypes	macro	PRIxFAST64 PRIxFAST8 PRIxLEAST16 PRIxLEAST32 PRIxLEAST64 PRIxLEAST8 PRIxMAX PRIxPTR
+inttypes	macro	SCNb16 SCNb32 SCNb64 SCNb8 SCNbFAST16 SCNbFAST32 SCNbFAST64 SCNbFAST8
+inttypes	macro	SCNbLEAST16 SCNbLEAST32 SCNbLEAST64 SCNbLEAST8 SCNbMAX SCNbPTR SCNd16 SCNd32
+inttypes	macro	SCNd64 SCNd8 SCNdFAST16 SCNdFAST32 SCNdFAST64 SCNdFAST8 SCNdLEAST16 SCNdLEAST32
+inttypes	macro	SCNdLEAST64 SCNdLEAST8 SCNdMAX SCNdPTR SCNi16 SCNi32 SCNi64 SCNi8
+inttypes	macro	SCNiFAST16 SCNiFAST32 SCNiFAST64 SCNiFAST8 SCNiLEAST16 SCNiLEAST32 SCNiLEAST64 SCNiLEAST8
+inttypes	macro	SCNiMAX SCNiPTR SCNo16 SCNo32 SCNo64 SCNo8 SCNoFAST16 SCNoFAST32
+inttypes	macro	SCNoFAST64 SCNoFAST8 SCNoLEAST16 SCNoLEAST32 SCNoLEAST64 SCNoLEAST8 SCNoMAX SCNoPTR
+inttypes	macro	SCNu16 SCNu32 SCNu64 SCNu8 SCNuFAST16 SCNuFAST32 SCNuFAST64 SCNuFAST8
+inttypes	macro	SCNuLEAST16 SCNuLEAST32 SCNuLEAST64 SCNuLEAST8 SCNuMAX SCNuPTR SCNx16 SCNx32
+inttypes	macro	SCNx64 SCNx8 SCNxFAST16 SCNxFAST32 SCNxFAST64 SCNxFAST8 SCNxLEAST16 SCNxLEAST32
+inttypes	macro	SCNxLEAST64 SCNxLEAST8 SCNxMAX SCNxPTR __STDC_VERSION_INTTYPES_H__
+inttypes	function	imaxabs imaxdiv strtoimax strtoumax wcstoimax wcstoumax
+iso646	macro	and and_eq bitand bitor compl not not_eq or
+iso646	macro	or_eq xor xor_eq
+limits	macro	BITINT_MAXWIDTH BOOL_MAX BOOL_WIDTH CHAR_BIT CHAR_MAX CHAR_MIN CHAR_WIDTH INT_MAX
+limits	macro	INT_MIN INT_WIDTH LLONG_MAX LLONG_MIN LLONG_WIDTH LONG_MAX LONG_MIN LONG_WIDTH
+limits	macro	MB_LEN_MAX SCHAR_MAX SCHAR_MIN SCHAR_WIDTH SHRT_MAX SHRT_MIN SHRT_WIDTH UCHAR_MAX
+limits	macro	UCHAR_WIDTH UINT_MAX UINT_WIDTH ULLONG_MAX ULLONG_WIDTH ULONG_MAX ULONG_WIDTH USHRT_MAX
+limits	macro	USHRT_WIDTH __STDC_VERSION_LIMITS_H__
+locale	struct	lconv
+locale	macro	LC_ALL LC_COLLATE LC_CTYPE LC_MONETARY LC_NUMERIC LC_TIME NULL
+locale	function	localeconv setlocale
+math	type	double_t float_t
+math	macro	FP_ILOGB0 FP_ILOGBNAN FP_INFINITE FP_INT_DOWNWARD FP_INT_TONEAREST FP_INT_TONEARESTFROMZERO FP_INT_TOWARDZERO FP_INT_UPWARD
+math	macro	FP_LLOGB0 FP_LLOGBNAN FP_NAN FP_NORMAL FP_SUBNORMAL FP_ZERO HUGE_VAL HUGE_VALF
+math	macro	HUGE_VALL INFINITY MATH_ERREXCEPT MATH_ERRNO NAN __STDC_VERSION_MATH_H__ fpclassify iscanonical
+math	macro	iseqsig isfinite isgreater isgreaterequal isinf isless islessequal islessgreater
+math	macro	isnan isnormal issignaling issubnormal isunordered iszero math_errhandling signbit
+math	function	acos acosf acosh acoshf acoshl acosl acospi acospif
+math	function	acospil asin asinf asinh asinhf asinhl asinl asinpi
+math	function	asinpif asinpil atan atan2 atan2f atan2l atan2pi atan2pif
+math	function	atan2pil atanf atanh atanhf atanhl atanl atanpi atanpif
+math	function	atanpil canonicalize canonicalizef canonicalizel cbrt cbrtf cbrtl ceil
+math	function	ceilf ceill compoundn compoundnf compoundnl copysign copysignf copysignl
+math	function	cos cosf cosh coshf coshl cosl cospi cospif
+math	function	cospil daddl ddivl dfmal dmull dsqrtl dsubl erf
+math	function	erfc erfcf erfcl erff erfl exp exp10 exp10f
+math	function	exp10l exp10m1 exp10m1f exp10m1l exp2 exp2f exp2l exp2m1
+math	function	exp2m1f exp2m1l expf expl expm1 expm1f expm1l fabs
+math	function	fabsf fabsl fadd faddl fdim fdimf fdiml fdiv
+math	function	fdivl ffma ffmal floor floorf floorl fma fmaf
+math	function	fmal fmax fmaxf fmaximum fmaximum_mag fmaximum_mag_num fmaximum_mag_numf fmaximum_mag_numl
+math	function	fmaximum_magf fmaximum_magl fmaximum_num fmaximum_numf fmaximum_numl fmaximumf fmaximuml fmaxl
+math	function	fmin fminf fminimum fminimum_mag fminimum_mag_num fminimum_mag_numf fminimum_mag_numl fminimum_magf
+math	function	fminimum_magl fminimum_num fminimum_numf fminimum_numl fminimumf fminimuml fminl fmod
+math	function	fmodf fmodl fmul fmull frexp frexpf frexpl fromfp
+math	function	fromfpf fromfpl fromfpx fromfpxf fromfpxl fsqrt fsqrtl fsub
+math	function	fsubl hypot hypotf hypotl ilogb ilogbf ilogbl ldexp
+math	function	ldexpf ldexpl lgamma lgammaf lgammal llogb llogbf llogbl
+math	function	llrint llrintf llrintl llround llroundf llroundl log log10
+math	function	log10f log10l log10p1 log10p1f log10p1l log1p log1pf log1pl
+math	function	log2 log2f log2l log2p1 log2p1f log2p1l logb logbf
+math	function	logbl logf logl logp1 logp1f logp1l lrint lrintf
+math	function	lrintl lround lroundf lroundl modf modff modfl nan
+math	function	nanf nanl nearbyint nearbyintf nearbyintl nextafter nextafterf nextafterl
+math	function	nextdown nextdownf nextdownl nexttoward nexttowardf nexttowardl nextup nextupf
+math	function	nextupl pow powf powl pown pownf pownl powr
+math	function	powrf powrl remainder remainderf remainderl remquo remquof remquol
+math	function	rint rintf rintl rootn rootnf rootnl round roundeven
+math	function	roundevenf roundevenl roundf roundl rsqrt rsqrtf rsqrtl scalbln
+math	function	scalblnf scalblnl scalbn scalbnf scalbnl sin sinf sinh
+math	function	sinhf sinhl sinl sinpi sinpif sinpil sqrt sqrtf
+math	function	sqrtl tan tanf tanh tanhf tanhl tanl tanpi
+math	function	tanpif tanpil tgamma tgammaf tgammal trunc truncf truncl
+math	function	ufromfp ufromfpf ufromfpl ufromfpx ufromfpxf ufromfpxl
+setjmp	type	jmp_buf
+setjmp	macro	__STDC_VERSION_SETJMP_H__ setjmp
+setjmp	function	longjmp
+signal	type	sig_atomic_t
+signal	macro	SIGABRT SIGFPE SIGILL SIGINT SIGSEGV SIGTERM SIG_DFL SIG_ERR
+signal	macro	SIG_IGN
+signal	function	raise signal
+stdalign	empty	-
+stdarg	type	va_list
+stdarg	macro	__STDC_VERSION_STDARG_H__ va_arg va_copy va_end va_start
+stdatomic	type	atomic_bool atomic_char atomic_char16_t atomic_char32_t atomic_char8_t atomic_flag atomic_int atomic_int_fast16_t
+stdatomic	type	atomic_int_fast32_t atomic_int_fast64_t atomic_int_fast8_t atomic_int_least16_t atomic_int_least32_t atomic_int_least64_t atomic_int_least8_t atomic_intmax_t
+stdatomic	type	atomic_intptr_t atomic_llong atomic_long atomic_ptrdiff_t atomic_schar atomic_short atomic_size_t atomic_uchar
+stdatomic	type	atomic_uint atomic_uint_fast16_t atomic_uint_fast32_t atomic_uint_fast64_t atomic_uint_fast8_t atomic_uint_least16_t atomic_uint_least32_t atomic_uint_least64_t
+stdatomic	type	atomic_uint_least8_t atomic_uintmax_t atomic_uintptr_t atomic_ullong atomic_ulong atomic_ushort atomic_wchar_t memory_order
+stdatomic	constant	memory_order_acq_rel memory_order_acquire memory_order_consume memory_order_relaxed memory_order_release memory_order_seq_cst
+stdatomic	macro	ATOMIC_BOOL_LOCK_FREE ATOMIC_CHAR16_T_LOCK_FREE ATOMIC_CHAR32_T_LOCK_FREE ATOMIC_CHAR8_T_LOCK_FREE ATOMIC_CHAR_LOCK_FREE ATOMIC_FLAG_INIT ATOMIC_INT_LOCK_FREE ATOMIC_LLONG_LOCK_FREE
+stdatomic	macro	ATOMIC_LONG_LOCK_FREE ATOMIC_POINTER_LOCK_FREE ATOMIC_SHORT_LOCK_FREE ATOMIC_WCHAR_T_LOCK_FREE __STDC_VERSION_STDATOMIC_H__ atomic_compare_exchange_strong atomic_compare_exchange_strong_explicit atomic_compare_exchange_weak
+stdatomic	macro	atomic_compare_exchange_weak_explicit atomic_exchange atomic_exchange_explicit atomic_fetch_add atomic_fetch_add_explicit atomic_fetch_and atomic_fetch_and_explicit atomic_fetch_or
+stdatomic	macro	atomic_fetch_or_explicit atomic_fetch_sub atomic_fetch_sub_explicit atomic_fetch_xor atomic_fetch_xor_explicit atomic_init atomic_is_lock_free atomic_load
+stdatomic	macro	atomic_load_explicit atomic_store atomic_store_explicit kill_dependency
+stdatomic	function	atomic_flag_clear atomic_flag_clear_explicit atomic_flag_test_and_set atomic_flag_test_and_set_explicit atomic_signal_fence atomic_thread_fence
+stdbit	macro	__STDC_ENDIAN_BIG__ __STDC_ENDIAN_LITTLE__ __STDC_ENDIAN_NATIVE__ __STDC_VERSION_STDBIT_H__ stdc_bit_ceil stdc_bit_floor stdc_bit_width stdc_count_ones
+stdbit	macro	stdc_count_zeros stdc_first_leading_one stdc_first_leading_zero stdc_first_trailing_one stdc_first_trailing_zero stdc_has_single_bit stdc_leading_ones stdc_leading_zeros
+stdbit	macro	stdc_trailing_ones stdc_trailing_zeros
+stdbit	function	stdc_bit_ceil_uc stdc_bit_ceil_ui stdc_bit_ceil_ul stdc_bit_ceil_ull stdc_bit_ceil_us stdc_bit_floor_uc stdc_bit_floor_ui stdc_bit_floor_ul
+stdbit	function	stdc_bit_floor_ull stdc_bit_floor_us stdc_bit_width_uc stdc_bit_width_ui stdc_bit_width_ul stdc_bit_width_ull stdc_bit_width_us stdc_count_ones_uc
+stdbit	function	stdc_count_ones_ui stdc_count_ones_ul stdc_count_ones_ull stdc_count_ones_us stdc_count_zeros_uc stdc_count_zeros_ui stdc_count_zeros_ul stdc_count_zeros_ull
+stdbit	function	stdc_count_zeros_us stdc_first_leading_one_uc stdc_first_leading_one_ui stdc_first_leading_one_ul stdc_first_leading_one_ull stdc_first_leading_one_us stdc_first_leading_zero_uc stdc_first_leading_zero_ui
+stdbit	function	stdc_first_leading_zero_ul stdc_first_leading_zero_ull stdc_first_leading_zero_us stdc_first_trailing_one_uc stdc_first_trailing_one_ui stdc_first_trailing_one_ul stdc_first_trailing_one_ull stdc_first_trailing_one_us
+stdbit	function	stdc_first_trailing_zero_uc stdc_first_trailing_zero_ui stdc_first_trailing_zero_ul stdc_first_trailing_zero_ull stdc_first_trailing_zero_us stdc_has_single_bit_uc stdc_has_single_bit_ui stdc_has_single_bit_ul
+stdbit	function	stdc_has_single_bit_ull stdc_has_single_bit_us stdc_leading_ones_uc stdc_leading_ones_ui stdc_leading_ones_ul stdc_leading_ones_ull stdc_leading_ones_us stdc_leading_zeros_uc
+stdbit	function	stdc_leading_zeros_ui stdc_leading_zeros_ul stdc_leading_zeros_ull stdc_leading_zeros_us stdc_trailing_ones_uc stdc_trailing_ones_ui stdc_trailing_ones_ul stdc_trailing_ones_ull
+stdbit	function	stdc_trailing_ones_us stdc_trailing_zeros_uc stdc_trailing_zeros_ui stdc_trailing_zeros_ul stdc_trailing_zeros_ull stdc_trailing_zeros_us
+stdbool	macro	__bool_true_false_are_defined
+stdckdint	macro	__STDC_VERSION_STDCKDINT_H__ ckd_add ckd_mul ckd_sub
+stddef	type	max_align_t nullptr_t ptrdiff_t size_t wchar_t
+stddef	macro	NULL __STDC_VERSION_STDDEF_H__ offsetof unreachable
+stdint	type	int16_t int32_t int64_t int8_t int_fast16_t int_fast32_t int_fast64_t int_fast8_t
+stdint	type	int_least16_t int_least32_t int_least64_t int_least8_t intmax_t intptr_t uint16_t uint32_t
+stdint	type	uint64_t uint8_t uint_fast16_t uint_fast32_t uint_fast64_t uint_fast8_t uint_least16_t uint_least32_t
+stdint	type	uint_least64_t uint_least8_t uintmax_t uintptr_t
+stdint	macro	INT16_C INT16_MAX INT16_MIN INT16_WIDTH INT32_C INT32_MAX INT32_MIN INT32_WIDTH
+stdint	macro	INT64_C INT64_MAX INT64_MIN INT64_WIDTH INT8_C INT8_MAX INT8_MIN INT8_WIDTH
+stdint	macro	INTMAX_C INTMAX_MAX INTMAX_MIN INTMAX_WIDTH INTPTR_MAX INTPTR_MIN INTPTR_WIDTH INT_FAST16_MAX
+stdint	macro	INT_FAST16_MIN INT_FAST16_WIDTH INT_FAST32_MAX INT_FAST32_MIN INT_FAST32_WIDTH INT_FAST64_MAX INT_FAST64_MIN INT_FAST64_WIDTH
+stdint	macro	INT_FAST8_MAX INT_FAST8_MIN INT_FAST8_WIDTH INT_LEAST16_MAX INT_LEAST16_MIN INT_LEAST16_WIDTH INT_LEAST32_MAX INT_LEAST32_MIN
+stdint	macro	INT_LEAST32_WIDTH INT_LEAST64_MAX INT_LEAST64_MIN INT_LEAST64_WIDTH INT_LEAST8_MAX INT_LEAST8_MIN INT_LEAST8_WIDTH PTRDIFF_MAX
+stdint	macro	PTRDIFF_MIN PTRDIFF_WIDTH SIG_ATOMIC_MAX SIG_ATOMIC_MIN SIG_ATOMIC_WIDTH SIZE_MAX SIZE_WIDTH UINT16_C
+stdint	macro	UINT16_MAX UINT16_WIDTH UINT32_C UINT32_MAX UINT32_WIDTH UINT64_C UINT64_MAX UINT64_WIDTH
+stdint	macro	UINT8_C UINT8_MAX UINT8_WIDTH UINTMAX_C UINTMAX_MAX UINTMAX_WIDTH UINTPTR_MAX UINTPTR_WIDTH
+stdint	macro	UINT_FAST16_MAX UINT_FAST16_WIDTH UINT_FAST32_MAX UINT_FAST32_WIDTH UINT_FAST64_MAX UINT_FAST64_WIDTH UINT_FAST8_MAX UINT_FAST8_WIDTH
+stdint	macro	UINT_LEAST16_MAX UINT_LEAST16_WIDTH UINT_LEAST32_MAX UINT_LEAST32_WIDTH UINT_LEAST64_MAX UINT_LEAST64_WIDTH UINT_LEAST8_MAX UINT_LEAST8_WIDTH
+stdint	macro	WCHAR_MAX WCHAR_MIN WCHAR_WIDTH WINT_MAX WINT_MIN WINT_WIDTH __STDC_VERSION_STDINT_H__
+stdio	type	FILE fpos_t size_t
+stdio	macro	BUFSIZ EOF FILENAME_MAX FOPEN_MAX L_tmpnam NULL SEEK_CUR SEEK_END
+stdio	macro	SEEK_SET TMP_MAX _IOFBF _IOLBF _IONBF _PRINTF_NAN_LEN_MAX __STDC_VERSION_STDIO_H__ stderr
+stdio	macro	stdin stdout
+stdio	function	clearerr fclose feof ferror fflush fgetc fgetpos fgets
+stdio	function	fopen fprintf fputc fputs fread freopen fscanf fseek
+stdio	function	fsetpos ftell fwrite getc getchar perror printf putc
+stdio	function	putchar puts remove rename rewind scanf setbuf setvbuf
+stdio	function	snprintf sprintf sscanf tmpfile tmpnam ungetc vfprintf vfscanf
+stdio	function	vprintf vscanf vsnprintf vsprintf vsscanf
+stdlib	type	div_t ldiv_t lldiv_t once_flag size_t wchar_t
+stdlib	macro	EXIT_FAILURE EXIT_SUCCESS MB_CUR_MAX NULL ONCE_FLAG_INIT RAND_MAX __STDC_VERSION_STDLIB_H__
+stdlib	function	_Exit abort abs aligned_alloc at_quick_exit atexit atof atoi
+stdlib	function	atol atoll bsearch call_once calloc div exit free
+stdlib	function	free_aligned_sized free_sized getenv labs ldiv llabs lldiv malloc
+stdlib	function	mblen mbstowcs mbtowc memalignment qsort quick_exit rand realloc
+stdlib	function	srand strfromd strfromf strfroml strtod strtof strtol strtold
+stdlib	function	strtoll strtoul strtoull system wcstombs wctomb
+stdnoreturn	macro	noreturn
+string	type	size_t
+string	macro	NULL __STDC_VERSION_STRING_H__
+string	function	memccpy memchr memcmp memcpy memmove memset memset_explicit strcat
+string	function	strchr strcmp strcoll strcpy strcspn strdup strerror strlen
+string	function	strncat strncmp strncpy strndup strpbrk strrchr strspn strstr
+string	function	strtok strxfrm
+tgmath	macro	__STDC_VERSION_TGMATH_H__ acos acosh acospi asin asinh asinpi atan
+tgmath	macro	atan2 atan2pi atanh atanpi carg cbrt ceil cimag
+tgmath	macro	compoundn conj copysign cos cosh cospi cproj creal
+tgmath	macro	dadd ddiv dfma dmul dsqrt dsub erf erfc
+tgmath	macro	exp exp10 exp10m1 exp2 exp2m1 expm1 fabs fadd
+tgmath	macro	fdim fdiv ffma floor fma fmax fmaximum fmaximum_mag
+tgmath	macro	fmaximum_mag_num fmaximum_num fmin fminimum fminimum_mag fminimum_mag_num fminimum_num fmod
+tgmath	macro	fmul frexp fromfp fromfpx fsqrt fsub hypot ilogb
+tgmath	macro	ldexp lgamma llogb llrint llround log log10 log10p1
+tgmath	macro	log1p log2 log2p1 logb logp1 lrint lround nearbyint
+tgmath	macro	nextafter nextdown nexttoward nextup pow pown powr remainder
+tgmath	macro	remquo rint rootn round roundeven rsqrt scalbln scalbn
+tgmath	macro	sin sinh sinpi sqrt tan tanh tanpi tgamma
+tgmath	macro	trunc ufromfp ufromfpx
+threads	type	cnd_t mtx_t once_flag thrd_start_t thrd_t tss_dtor_t tss_t
+threads	constant	mtx_plain mtx_recursive mtx_timed thrd_busy thrd_error thrd_nomem thrd_success thrd_timedout
+threads	macro	ONCE_FLAG_INIT TSS_DTOR_ITERATIONS
+threads	function	call_once cnd_broadcast cnd_destroy cnd_init cnd_signal cnd_timedwait cnd_wait mtx_destroy
+threads	function	mtx_init mtx_lock mtx_timedlock mtx_trylock mtx_unlock thrd_create thrd_current thrd_detach
+threads	function	thrd_equal thrd_exit thrd_join thrd_sleep thrd_yield tss_create tss_delete tss_get
+threads	function	tss_set
+time	type	clock_t size_t time_t
+time	struct	timespec tm
+time	macro	CLOCKS_PER_SEC NULL TIME_UTC __STDC_VERSION_TIME_H__
+time	function	asctime clock ctime difftime gmtime gmtime_r localtime localtime_r
+time	function	mktime strftime time timegm timespec_get timespec_getres
+uchar	type	char16_t char32_t char8_t mbstate_t size_t
+uchar	macro	__STDC_VERSION_UCHAR_H__
+uchar	function	c16rtomb c32rtomb c8rtomb mbrtoc16 mbrtoc32 mbrtoc8
+wchar	type	mbstate_t size_t wchar_t wint_t
+wchar	struct	tm
+wchar	macro	NULL WCHAR_MAX WCHAR_MIN WCHAR_UTF32 WCHAR_WIDTH WEOF __STDC_VERSION_WCHAR_H__
+wchar	function	btowc fgetwc fgetws fputwc fputws fwide fwprintf fwscanf
+wchar	function	getwc getwchar mbrlen mbrtowc mbsinit mbsrtowcs putwc putwchar
+wchar	function	swprintf swscanf ungetwc vfwprintf vfwscanf vswprintf vswscanf vwprintf
+wchar	function	vwscanf wcrtomb wcscat wcschr wcscmp wcscoll wcscpy wcscspn
+wchar	function	wcsftime wcslen wcsncat wcsncmp wcsncpy wcspbrk wcsrchr wcsrtombs
+wchar	function	wcsspn wcsstr wcstod wcstof wcstok wcstol wcstold wcstoll
+wchar	function	wcstoul wcstoull wcsxfrm wctob wmemchr wmemcmp wmemcpy wmemmove
+wchar	function	wmemset wprintf wscanf
+wctype	type	wctrans_t wctype_t wint_t
+wctype	macro	WEOF
+wctype	function	iswalnum iswalpha iswblank iswcntrl iswctype iswdigit iswgraph iswlower
+wctype	function	iswprint iswpunct iswspace iswupper iswxdigit towctrans towlower towupper
+wctype	function	wctrans wctype

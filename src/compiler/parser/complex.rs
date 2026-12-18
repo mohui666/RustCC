@@ -23,12 +23,13 @@ impl Compiler {
             self.emit(Kst(0));
         } else if to == BOOL {
             self.split_pair(from);
+            let k = self.types.kind(component(from));
             self.f.ops.extend([
                 Kst(0),
-                Bin(B::Ne, K::D),
+                Bin(B::Ne, k),
                 Swap,
                 Kst(0),
-                Bin(B::Ne, K::D),
+                Bin(B::Ne, k),
                 Bin(B::Or, K::I),
             ]);
             return Ok(());
@@ -39,16 +40,22 @@ impl Compiler {
             return Ok(());
         } else {
             self.split_pair(from);
+            let cast = Cast(
+                self.types.kind(component(from)),
+                self.types.kind(component(to)),
+            );
+            self.f.ops.extend([cast, Swap, cast, Swap]);
         }
         self.pair(to)
     }
     pub(super) fn negate_complex(&mut self, ty: T) -> Result<()> {
         self.split_pair(ty);
+        let k = self.types.kind(component(ty));
         self.f.ops.extend([
-            Kst(i64::MIN),
+            Kst(k.sign_mask()),
             Bin(B::Xor, K::L),
             Swap,
-            Kst(i64::MIN),
+            Kst(k.sign_mask()),
             Bin(B::Xor, K::L),
             Swap,
         ]);
@@ -133,8 +140,10 @@ impl Compiler {
                 return Err(self.err("missing complex runtime"));
             };
             for (slot, t) in [(left, a), (right, b)] {
-                self.part(slot, t, false, real)?;
-                self.part(slot, t, true, real)?;
+                for imag in [false, true] {
+                    self.part(slot, t, imag, real)?;
+                    self.convert(real, DOUBLE)?;
+                }
             }
             let out = self.slot(16)?;
             self.f.ops.extend([Addr(out), Direct(id, 5)]);
@@ -150,7 +159,7 @@ impl Compiler {
                 } else {
                     self.part(right, b, true, real)?;
                     if op == B::Sub {
-                        self.f.ops.extend([Kst(i64::MIN), Bin(B::Xor, K::L)]);
+                        self.f.ops.extend([Kst(k.sign_mask()), Bin(B::Xor, K::L)]);
                     }
                 }
             } else {

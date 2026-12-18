@@ -20,6 +20,9 @@ use alloc::{
 };
 use core::fmt::Write;
 
+// Float arguments and results carry binary32 object bits.
+const ABI_TAG: &[u8; 4] = b"RCC3";
+
 #[derive(Default)]
 pub(crate) struct Linkage {
     pub functions: BTreeSet<usize>,
@@ -289,7 +292,7 @@ impl Object {
             push32(&mut rel, indices[id]);
             rel.extend_from_slice(&(-4i64).to_le_bytes());
         }
-        let mut meta = b"RCC2".to_vec();
+        let mut meta = ABI_TAG.to_vec();
         meta.extend([tag(target), self.argc as u8]);
         let mut out = vec![0; 64];
         out[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
@@ -366,7 +369,7 @@ fn read(b: &[u8], target: Target) -> Result<Object> {
     }
     let section = |i: usize| slice(b, word(headers, i * 64 + 24)?, word(headers, i * 64 + 32)?);
     let meta = section(6)?;
-    if meta.len() != 6 || &meta[..4] != b"RCC2" || meta[4] != tag(target) {
+    if meta.len() != 6 || &meta[..4] != ABI_TAG || meta[4] != tag(target) {
         return Err(invalid());
     }
     let mut obj = Object {
