@@ -9,11 +9,8 @@ mod standard;
 use alloc::{format, string::String, vec::Vec};
 pub use standard::{STANDARD, VERSION, standard_option};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Target {
-    Linux,
-    RustLinux,
-}
+mod target;
+pub use target::{Architecture, OperatingSystem, Target};
 
 #[derive(Debug)]
 pub struct Diagnostic {
@@ -55,7 +52,10 @@ pub use compiler::native::object::{
 };
 pub use compiler::pp::{Preprocessor, Word};
 pub fn analyze(source: &str) -> Result<Program> {
-    let mut pp = Preprocessor::new()?;
+    analyze_for_target(source, Target::Linux)
+}
+pub fn analyze_for_target(source: &str, target: Target) -> Result<Program> {
+    let mut pp = Preprocessor::for_target(target)?;
     let mut p = build_units(alloc::vec![pp.process(source, "input.c", 0)?], false)?;
     pp.warnings.append(&mut p.0.warnings);
     p.0.warnings = pp.warnings;
@@ -142,7 +142,7 @@ impl Program {
     }
 }
 pub fn compile(source: &str, target: Target) -> Result<Vec<u8>> {
-    let mut program = analyze(source)?;
+    let mut program = analyze_for_target(source, target)?;
     program.optimize();
     program.executable(target)
 }

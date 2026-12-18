@@ -1,7 +1,8 @@
-//! x86-64 machine code encoder. No external assembler, linker or libc.
+//! Machine code selection, relocation and executable images.
 use super::ir::{A, B, Bytes, Function, K, Module, Op::*, Sys};
-use crate::{Result, Target, error};
+use crate::{Architecture, Result, Target, error};
 use alloc::{vec, vec::Vec};
+mod aarch64;
 mod atomic;
 mod bytes;
 mod compact;
@@ -12,13 +13,12 @@ mod registers;
 mod threads;
 mod vector;
 const BASE: usize = 0x40000000;
-const PAGE: usize = 4096;
 // ELF header and two program headers. The guest loader uses a dedicated page.
 fn entry_offset(target: Target) -> usize {
-    if target == Target::Linux {
+    if target.is_linux() {
         64 + 2 * 56
     } else {
-        PAGE
+        target.page()
     }
 }
 struct Encoder {
@@ -89,7 +89,7 @@ pub fn emit(m: &Module, target: Target) -> Result<Vec<u8>> {
         e.function(f)?;
     }
     for (pos, id) in core::mem::take(&mut e.functions) {
-        e.patch(pos, starts[id]);
+        e.relocate(pos, starts[id])?;
     }
     image(e, &m.data)
 }
@@ -100,7 +100,10 @@ fn startup(
     finish: Option<usize>,
     inits: usize,
 ) -> Result<()> {
-    if e.target == Target::Linux {
+    if e.target.arch == Architecture::Aarch64 {
+        return aarch64::startup(e, n, main, finish, inits);
+    }
+    if e.target.is_linux() {
         e.raw(&[
             0x4c, 0x8b, 0x24, 0x24, 0x4c, 0x8d, 0x6c, 0x24, 8, 0x4f, 0x8d, 0x74, 0xe5, 8,
         ]);
@@ -136,15 +139,16 @@ fn startup(
 }
 fn image(mut e: Encoder, data: &[u8]) -> Result<Vec<u8>> {
     let target = e.target;
+    let page = target.page();
     let code_len = e.bytes.len();
     // Linux maps each segment at a page-congruent offset. Share the last
     // file page, keeping RX and private RW on distinct virtual pages.
     // RustLinux's loader requires page-aligned file offsets as well.
-    let (data_file, data_start) = if target == Target::Linux {
+    let (data_file, data_start) = if target.is_linux() {
         let offset = code_len.next_multiple_of(16);
-        (offset, offset + PAGE)
+        (offset, offset + page)
     } else {
-        let offset = code_len.next_multiple_of(PAGE);
+        let offset = code_len.next_multiple_of(page);
         (offset, offset)
     };
     e.bytes.resize(data_file, 0);
@@ -153,7 +157,7 @@ fn image(mut e: Encoder, data: &[u8]) -> Result<Vec<u8>> {
     let data = &data[..initialized];
     e.bytes.extend_from_slice(data);
     for (pos, off) in core::mem::take(&mut e.globals) {
-        e.patch(pos, data_start + off);
+        e.relocate(pos, data_start + off)?;
     }
     let mem = e.heap
         + if e.needs_heap {
@@ -170,7 +174,13 @@ fn image(mut e: Encoder, data: &[u8]) -> Result<Vec<u8>> {
     }
     let out = &mut e.bytes;
     out[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
-    for (i, v) in [(16, 2u16), (18, 62), (52, 64), (54, 56), (56, 2)] {
+    for (i, v) in [
+        (16, 2u16),
+        (18, u16::from(target.machine())),
+        (52, 64),
+        (54, 56),
+        (56, 2),
+    ] {
         out[i..i + 2].copy_from_slice(&v.to_le_bytes());
     }
     for (i, v) in [(20, 1u32), (64, 1), (68, 5), (120, 1), (124, 6)] {
@@ -183,13 +193,13 @@ fn image(mut e: Encoder, data: &[u8]) -> Result<Vec<u8>> {
         (88, BASE),
         (96, code_len),
         (104, code_len),
-        (112, PAGE),
+        (112, page),
         (128, data_file),
         (136, BASE + data_start),
         (144, BASE + data_start),
         (152, data.len()),
         (160, mem),
-        (168, PAGE),
+        (168, page),
     ] {
         out[i..i + 8].copy_from_slice(&(v as u64).to_le_bytes());
     }
@@ -233,7 +243,7 @@ impl Encoder {
     }
     fn syscall(&mut self, linux: i32, guest: i32) {
         self.raw(&[0xb8]);
-        if self.target == Target::Linux {
+        if self.target.is_linux() {
             self.int(linux);
             self.raw(&[0x0f, 5]);
         } else {
@@ -241,7 +251,17 @@ impl Encoder {
             self.raw(&[0xcd, 0x80]);
         }
     }
+    fn relocate(&mut self, at: usize, dest: usize) -> Result<()> {
+        if self.target.arch == Architecture::Aarch64 {
+            return aarch64::patch(&mut self.bytes, at, dest);
+        }
+        self.patch(at, dest);
+        Ok(())
+    }
     fn function(&mut self, f: &Function) -> Result<()> {
+        if self.target.arch == Architecture::Aarch64 {
+            return aarch64::function(self, f);
+        }
         let varargs = f.ops.iter().any(|op| matches!(op, Va));
         // Fixed-arity calls already own writable argument slots above RBP.
         // Only variadic calls need the runtime count to find those slots.
@@ -841,7 +861,7 @@ impl Encoder {
             }
             Map => {
                 self.raw(&[0x5e]); // RSI = length
-                if self.target == Target::Linux {
+                if self.target.is_linux() {
                     // mmap(NULL, length, PROT_READ|PROT_WRITE,
                     //      MAP_PRIVATE|MAP_ANONYMOUS, -1, 0)
                     self.raw(&[
@@ -856,7 +876,7 @@ impl Encoder {
             }
             Unmap => {
                 self.raw(&[0x5e, 0x5f]);
-                if self.target == Target::Linux {
+                if self.target.is_linux() {
                     self.syscall(11, 0);
                 } else {
                     self.raw(&[0x31, 0xc0]);
@@ -884,7 +904,7 @@ impl Encoder {
             Env => self.raw(&[0x4c, 0x89, 0xf0]),
             Clock => {
                 self.raw(&[0x48, 0x83, 0xec, 16]);
-                if self.target == Target::Linux {
+                if self.target.is_linux() {
                     // CLOCK_PROCESS_CPUTIME_ID, then seconds * 1e6 + ns / 1000.
                     self.raw(&[0xbf, 2, 0, 0, 0, 0x48, 0x89, 0xe6]);
                     self.syscall(228, 0);

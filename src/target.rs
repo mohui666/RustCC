@@ -1,0 +1,89 @@
+//! A target names a CPU and a system independently of the compiler host.
+//! A system may provide more than one ABI as new ports are brought up.
+use crate::{Result, error};
+use alloc::format;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Architecture {
+    X86_64,
+    Aarch64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OperatingSystem {
+    Linux,
+    RustLinux,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Target {
+    pub(crate) arch: Architecture,
+    pub(crate) os: OperatingSystem,
+}
+impl Target {
+    pub const X86_64_LINUX: Self = Self::linux(Architecture::X86_64);
+    pub const AARCH64_LINUX: Self = Self::linux(Architecture::Aarch64);
+    #[allow(non_upper_case_globals)]
+    pub const RustLinux: Self = Self {
+        os: OperatingSystem::RustLinux,
+        arch: Architecture::X86_64,
+    };
+    #[allow(non_upper_case_globals)]
+    pub const Linux: Self = if cfg!(target_arch = "aarch64") {
+        Self::AARCH64_LINUX
+    } else {
+        Self::X86_64_LINUX
+    };
+    pub const ALL: &'static [Self] = &[Self::X86_64_LINUX, Self::AARCH64_LINUX, Self::RustLinux];
+    pub const fn linux(arch: Architecture) -> Self {
+        Self {
+            arch,
+            os: OperatingSystem::Linux,
+        }
+    }
+    pub const fn architecture(self) -> Architecture {
+        self.arch
+    }
+    pub const fn operating_system(self) -> OperatingSystem {
+        self.os
+    }
+    pub const fn name(self) -> &'static str {
+        match (self.arch, self.os) {
+            (Architecture::X86_64, OperatingSystem::Linux) => "x86_64-linux",
+            (Architecture::Aarch64, OperatingSystem::Linux) => "aarch64-linux",
+            (_, OperatingSystem::RustLinux) => "x86_64-rustlinux",
+        }
+    }
+    pub fn parse(name: &str) -> Result<Self> {
+        match name {
+            "linux" => Ok(Self::Linux),
+            "rustlinux" => Ok(Self::RustLinux),
+            "arm64-linux" => Ok(Self::AARCH64_LINUX),
+            _ => Self::ALL
+                .iter()
+                .copied()
+                .find(|t| t.name() == name)
+                .ok_or_else(|| {
+                    error(
+                        0,
+                        format!("unsupported target '{name}', use --list-targets"),
+                    )
+                }),
+        }
+    }
+    pub(crate) const fn is_linux(self) -> bool {
+        matches!(self.os, OperatingSystem::Linux)
+    }
+    pub(crate) const fn machine(self) -> u8 {
+        match self.arch {
+            Architecture::X86_64 => 62,
+            Architecture::Aarch64 => 183,
+        }
+    }
+    pub(crate) const fn page(self) -> usize {
+        match self.arch {
+            Architecture::Aarch64 => 65536, // works with 4, 16, and 64 KiB kernels
+            Architecture::X86_64 => 4096,
+        }
+    }
+}

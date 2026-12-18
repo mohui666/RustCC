@@ -1,0 +1,240 @@
+use super::super::super::ir::Op;
+use super::*;
+
+impl Arm<'_> {
+    pub(super) fn mem(&mut self, load: bool, k: K, r: u32, base: u32, off: i64) {
+        let size = k.size() as i64;
+        let op = if load {
+            match k {
+                K::I8 => 0x39800000,
+                K::U8 => 0x39400000,
+                K::I16 => 0x79800000,
+                K::U16 => 0x79400000,
+                K::I => 0xb9800000,
+                K::U | K::F => 0xb9400000,
+                _ => 0xf9400000,
+            }
+        } else {
+            0x39000000 | size.trailing_zeros() << 30
+        };
+        if off >= 0 && off % size == 0 && off / size < 4096 {
+            self.emit(op | ((off / size) as u32) << 10 | base << 5 | r);
+        } else if (-256..256).contains(&off) {
+            self.emit((op & !0x01000000) | ((off as u32 & 511) << 12) | base << 5 | r);
+        } else {
+            self.add(17, base, off);
+            self.emit(op | 17 << 5 | r);
+        }
+    }
+    // x0 = original destination. Load both 128-bit vectors before either
+    // store, including when the input and output overlap by a single byte.
+    pub(super) fn move_bytes(&mut self, fill: bool) {
+        if fill {
+            self.mov(3, 0);
+            self.emit(0x4e010c20); // dup v0.16b,w1
+            self.block(true, false);
+        } else {
+            self.code(&[0xcb010003, 0xeb02007f]);
+            let forward = self.hole(0x54000002);
+            self.code(&[0x8b020003, 0x8b020021]);
+            self.block(false, true);
+            let done = self.hole(0x14000000);
+            self.here(forward);
+            self.mov(3, 0);
+            self.block(false, false);
+            self.here(done);
+        }
+    }
+    fn block(&mut self, fill: bool, backward: bool) {
+        self.emit(0xf100805f); // cmp x2,#32
+        let tail = self.hole(0x54000003);
+        let start = self.pos();
+        if fill {
+            self.emit(0xac810060);
+        } else if backward {
+            self.code(&[0xadff0420, 0xadbf0460]);
+        } else {
+            self.code(&[0xacc10420, 0xac810460]);
+        }
+        self.code(&[0xd1008042, 0xf100805f]);
+        self.back(0x54000002, start);
+        self.here(tail);
+        let done = self.hole(0xb4000002);
+        let start = self.pos();
+        if fill {
+            self.emit(0x38001461);
+        } else if backward {
+            self.code(&[0x385ffc24, 0x381ffc64]);
+        } else {
+            self.code(&[0x38401424, 0x38001464]);
+        }
+        self.add(2, 2, -1);
+        self.back(0xb5000002, start);
+        self.here(done);
+    }
+    pub(super) fn bytes(&mut self, op: Bytes) {
+        if op == Bytes::Length {
+            self.pop(0);
+            self.mov(3, 0);
+            let start = self.pos();
+            self.emit(0x38401465);
+            self.back(0x35000005, start);
+            self.emit(0xcb000060);
+            self.add(0, 0, -1);
+        } else {
+            self.pop(2);
+            self.pop(1);
+            self.pop(0);
+            if matches!(op, Bytes::Compare | Bytes::Find) {
+                let find = op == Bytes::Find;
+                self.mov(3, 0);
+                self.imm(0, 0);
+                if find {
+                    self.emit(0x12001c21);
+                }
+                let empty = self.hole(0xb4000002);
+                let start = self.pos();
+                self.emit(0x38401465);
+                if find {
+                    self.emit(0x6b0100bf);
+                } else {
+                    self.code(&[0x38401424, 0x6b0400bf]);
+                }
+                let found = self.hole(if find { 0x54000000 } else { 0x54000001 });
+                self.add(2, 2, -1);
+                self.back(0xb5000002, start);
+                let done = self.hole(0x14000000);
+                self.here(found);
+                if find {
+                    self.add(0, 3, -1);
+                } else {
+                    self.emit(0xcb0400a0);
+                }
+                self.here(done);
+                self.here(empty);
+            } else {
+                self.move_bytes(op == Bytes::Fill);
+            }
+        }
+        self.push(0);
+    }
+    pub(super) fn tls(&mut self, n: usize) {
+        self.pop(1);
+        self.emit(0x92400e62);
+        self.add(2, 2, 1);
+        self.imm(3, n as i64 + 8);
+        self.emit(0x9b030440);
+        self.mem(true, K::UL, 4, 0, -8);
+        self.emit(0xeb13009f);
+        let ready = self.hole(0x54000000);
+        self.mem(false, K::UL, 19, 0, -8);
+        self.imm(2, n as i64);
+        self.move_bytes(false);
+        self.here(ready);
+        self.push(0);
+    }
+    pub(super) fn vla(&mut self, op: Op, slot: usize) {
+        let at = -(slot as i64);
+        match op {
+            StackAlloc(_) => {
+                self.pop(0);
+                self.mem(false, K::UL, 0, 29, at + 8);
+                self.add(1, 0, 15);
+                self.code(&[0x927cec21, 0xcb2163ff]);
+                self.mov(0, 31);
+                self.mem(false, K::UL, 0, 29, at);
+            }
+            StackFree(_) => {
+                self.mem(true, K::UL, 0, 29, at);
+                self.mem(true, K::UL, 1, 29, at + 8);
+                self.add(1, 1, 15);
+                self.code(&[0x927cec21, 0x8b21601f]);
+            }
+            _ => {
+                self.mem(true, K::UL, 0, 29, at);
+                self.mem(true, K::UL, 2, 29, at + 8);
+                self.imm(1, 0);
+                self.move_bytes(true);
+            }
+        }
+    }
+    pub(super) fn atomic(&mut self, a: A) {
+        let k = match a {
+            A::CompilerFence => return,
+            A::Fence => {
+                self.emit(0xd5033bbf);
+                return;
+            }
+            A::Lock => {
+                self.address(0, 0, false);
+                self.imm(1, 1);
+                let start = self.pos();
+                self.emit(0x085ffc03);
+                self.back(0x35000003, start);
+                self.emit(0x0804fc01);
+                self.back(0x35000004, start);
+                return;
+            }
+            A::Unlock => {
+                self.address(0, 0, false);
+                self.emit(0x089ffc1f);
+                return;
+            }
+            A::Load(k) => {
+                self.pop(0);
+                self.emit(0x08dffc00 | k.size().trailing_zeros() << 30);
+                self.normalize(k, 0);
+                self.push(0);
+                return;
+            }
+            A::Compare(k) => {
+                self.pop(2);
+                self.pop(1);
+                self.pop(0);
+                self.mem(true, k, 5, 1, 0);
+                k
+            }
+            A::Exchange(k) | A::Store(k) => {
+                self.pop(1);
+                self.pop(0);
+                k
+            }
+            A::FetchAdd(k, _) => {
+                self.pop(2);
+                self.pop(0);
+                k
+            }
+        };
+        // Paired acquire/release exclusives work on baseline Armv8-A.
+        let size = k.size().trailing_zeros() << 30;
+        let start = self.pos();
+        self.emit(0x085ffc03 | size);
+        self.normalize(k, 3);
+        if matches!(a, A::Compare(_)) {
+            self.emit(0xeb05007f);
+            let failed = self.hole(0x54000001);
+            self.emit(0x0804fc02 | size);
+            self.back(0x35000004, start);
+            self.imm(0, 1);
+            let done = self.hole(0x14000000);
+            self.here(failed);
+            self.emit(0xd5033f5f);
+            self.mem(false, k, 3, 1, 0);
+            self.imm(0, 0);
+            self.here(done);
+            self.push(0);
+        } else {
+            if matches!(a, A::FetchAdd(..)) {
+                self.emit(0x8b020061);
+                self.normalize(k, 1);
+            }
+            self.emit(0x0804fc01 | size);
+            self.back(0x35000004, start);
+            self.push(if matches!(a, A::Exchange(_) | A::FetchAdd(_, true)) {
+                3
+            } else {
+                1
+            });
+        }
+    }
+}

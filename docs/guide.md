@@ -2,7 +2,7 @@
 
 [返回首页](../README.md) · [标准矩阵](standards.md) · [扩展标准支持](contributing.md)
 
-RustCC 主线只实现最新正式发布的 ISO C 标准，当前目标为 C23（ISO/IEC 9899:2024）。当前开发版可以编译 Lua 5.1.5 的 30 个原始 C 文件，并运行生成的解释器。它直接生成 Linux 和 [RustLinux 0.12](https://github.com/mohui666/RustLinux) 的 x86-64 静态 ELF，也可以在 RustLinux 内编译和运行 C 程序。
+RustCC 主线只实现最新正式发布的 ISO C 标准，当前目标为 C23（ISO/IEC 9899:2024）。当前开发版可以编译 Lua 5.1.5 的 30 个原始 C 文件，并运行生成的解释器。它可以在 macOS、Windows 和 Linux 上交叉编译，直接生成 x86-64、AArch64 的 Linux 静态 ELF。也可以在 [RustLinux 0.12](https://github.com/mohui666/RustLinux) 内编译和运行 x86-64 程序。
 
 根目录的 Cargo 包没有第三方依赖。编译 C 时，预处理、词法分析、语法解析、类型检查、中间表示、优化、机器码编码、地址回填、程序入口、目标文件链接和 ELF 写出都在进程内完成。[标准库](../src/libc/runtime.c) 由 RustCC 自己编译，无需安装 C 编译器、汇编器、系统链接器或 C 库。
 
@@ -35,7 +35,11 @@ PATH=/nonexistent target/release/rcc --target linux examples/sieve.c -o target/s
 PATH=/nonexistent target/release/rcc --target rustlinux examples/sieve.c -o target/sieve-rl
 ```
 
-默认目标是 x86-64 Linux，在该平台直接执行 `./target/sieve`。macOS 和 Windows 不能直接运行这两种 ELF。`-O1` 默认启用常量折叠和局部加载优化，`-O0` 保留原始 IR。`-O2` 在源文件联合编译时还会内联部分简单标量函数、传播所有直接调用共同传入的常量，并为满足纯函数约束的分支递归复用结果。函数被取址或参数可能被改写时，停用对应的实参传播。`-fsyntax-only` 允许缺少入口和外部函数定义。
+用 `rcc --list-targets` 列出可用组合，`--target 名称` 和 `--target=名称` 均可。默认目标 `linux` 在 AArch64 宿主选择 `aarch64-linux`，在 x86-64 宿主选择 `x86_64-linux`。在其他主机交叉编译时可写全目标名。`rustlinux` 对应 `x86_64-rustlinux`。Linux 直接执行同架构的 `./target/sieve`。编译器会拒绝混用不同处理器或系统的目标文件。
+
+[目标配置](../src/target.rs)决定预处理宏和机器码。Linux 定义 `__linux__`，RustLinux 定义 `__rustlinux__`。处理器宏分别是 `__x86_64__` 和 `__aarch64__`。[AArch64 后端](../src/compiler/native/aarch64.rs)使用 16 字节对齐的栈，使用成对的 NEON 加载与存储处理重叠复制，用独占访问完成原子更新。Linux 的 ARM64 ELF 段在文件偏移与虚拟地址上按 64 KiB 保持同余，重定位包含 `CALL26` 和 `ADRP/ADD` 地址对，见 [Arm ELF 规范](https://github.com/ARM-software/abi-aa/blob/main/aaelf64/aaelf64.rst)。
+
+`-O1` 默认启用常量折叠和局部加载优化，`-O0` 保留原始 IR。`-O2` 在源文件联合编译时还会内联部分简单标量函数、传播所有直接调用共同传入的常量，并为满足纯函数约束的分支递归复用结果。函数被取址或参数可能被改写时，停用对应的实参传播。`-fsyntax-only` 允许缺少入口和外部函数定义。
 
 在机器码阶段，连续字节填充可使用 `rep stosb`，计数循环可使用 SSE2 分组累加并单独处理尾部。Linux 将只读可执行段和可写数据段映射到不同的虚拟页，文件中省去整页填充。对于格式能静态确定、只含简单整数和窄字符转换的 `printf` 调用，联合编译时只链接相应的精简实现。函数指针、动态格式和分离链接保留通用实现。RustLinux 客体编译器使用可拆分、合并相邻空闲块的内存池。
 
@@ -120,7 +124,7 @@ cargo test --offline --locked
 ./scripts/benchmark
 ```
 
-完整验证在 Linux x86-64 上运行。首次需联网获取锁定的 [c-testsuite](https://github.com/c-testsuite/c-testsuite/tree/5c7275656d751de0e68b2d340a95b5681858ed07)、Lua 源码包、[Unicode 字符数据库](https://www.unicode.org/Public/18.0.0/ucd/)和 RustLinux，并准备上述内核工具及 expect。在 macOS 上使用 `./scripts/certify --local` 生成仅含宿主与 RustLinux 的部分报告。已有可 SSH 登录的 Linux x86-64 时，先安装 Rust 构建目标 `rustup target add x86_64-unknown-linux-musl`，再执行 `./scripts/certify --linux 主机别名`。远端需要 Bash、tar、GNU coreutils 和 shasum。测试文件置于独立临时目录，结束时清理。
+完整验证包括 Linux 原生测试和 QEMU 中的 x86-64 RustLinux。首次需联网获取锁定的 [c-testsuite](https://github.com/c-testsuite/c-testsuite/tree/5c7275656d751de0e68b2d340a95b5681858ed07)、Lua 源码包、[Unicode 字符数据库](https://www.unicode.org/Public/18.0.0/ucd/)和 RustLinux，并准备上述内核工具及 expect。在 macOS 上使用 `./scripts/certify --local` 生成仅含宿主与 RustLinux 的部分报告。有可通过 SSH 登录的 Linux 时，按远端处理器运行 `rustup target add x86_64-unknown-linux-musl` 或 `rustup target add aarch64-unknown-linux-musl`，再执行 `./scripts/certify --linux 主机别名`。远端需要 Bash、tar、GNU coreutils 和 sha256sum 或 shasum。测试文件置于独立临时目录，结束时清理。
 
 每次验证都会在 `target/certification/` 创建独立目录。查看 `status.tsv` 的最终 `result` 字段。只有全部步骤成功且源码哈希保持一致才会得到 `PASS`。该结果仅涵盖项目内的用例，不代表 ISO 全标准认证。
 
@@ -132,10 +136,10 @@ cargo test --offline --locked
 | [上游语料](../scripts/c-testsuite) | 对所有单文件输入执行程序并逐字节比较输出，或核对指定的约束诊断。 |
 | [Lua](../scripts/lua-test) | 运行原始源码构建的解释器，在 Linux 上联合编译，在 RustLinux 上运行逐文件编译并链接的产物。 |
 
-性能测试要求 Linux x86-64、GCC、Clang 和 rustc。脚本轮换三个编译器的执行次序，均使用 `-O2`，为 GCC 和 Clang 加上 `-s`。每次都核对程序输出。计时范围是进程启动到退出，使用 `wait4` 取得峰值 RSS，分别报告五次测量的中位数与 ELF 文件字节数。GCC 和 Clang 默认动态链接，RustCC 静态链接。`target/benchmarks/` 的每次记录包含主机、编译器、输入哈希、每轮原始结果和中位数。[静态测量程序](../scripts/measure.rs)通过系统调用启动被测程序，以减小启动器对内存读数的影响。`wait4` 的峰值包含启动成本，微小程序可能低于内核统计分辨率，读数为 0 不代表没有使用内存。每轮另执行一次相同程序并核对输出，在退出事件暂停进程，用 [smaps_rollup](https://www.kernel.org/doc/html/latest/filesystems/proc.html) 读取退出前的驻留集 `exit_RSS_KiB`。这次采样独立于计时，表示一个时点，环境禁止采样时记为 `NA`。数值只适用于对应工作负载和运行环境，虚拟机内的结果需注明虚拟化方式。
+性能测试要求 x86-64 或 AArch64 Linux、GCC、Clang 和 rustc。ARM64 测量器还需 `rustup target add aarch64-unknown-none`。脚本轮换三个编译器的执行次序，均使用 `-O2`，为 GCC 和 Clang 加上 `-s`。每次都核对程序输出。计时范围是进程启动到退出，使用 `wait4` 取得峰值 RSS，分别报告五次测量的中位数与 ELF 文件字节数。GCC 和 Clang 默认动态链接，RustCC 静态链接。`target/benchmarks/` 的每次记录包含主机、编译器、输入哈希、每轮原始结果和中位数。[静态测量程序](../scripts/measure.rs)通过系统调用启动被测程序，以减小启动器对内存读数的影响。`wait4` 的峰值包含启动成本，微小程序可能低于内核统计分辨率，读数为 0 不代表没有使用内存。每轮另执行一次相同程序并核对输出，在退出事件暂停进程，用 [smaps_rollup](https://www.kernel.org/doc/html/latest/filesystems/proc.html) 读取退出前的驻留集 `exit_RSS_KiB`。这次采样独立于计时，表示一个时点，环境禁止采样时记为 `NA`。数值只适用于对应工作负载和运行环境，虚拟机内的结果需注明虚拟化方式。
 
 ## 仍有限制
 
 - 实现尚未覆盖全部 C23 约束、属性语义和库行为。整数精度上限为 64 位，`long double` 使用二进制双精度。部分环境、超越函数和格式转换仍需边界验证。
 - 区域设置提供 `C` 和 `C.UTF-8`，货币、排序与日期格式沿用 C 环境。复数支持不包含可选的独立虚数类型，尚未声明符合 IEC 60559 的全部特殊值与异常要求。
-- 生成目标限于 x86-64。RustCC 目标文件采用自有调用约定，与系统编译器的目标文件不能混用。RustLinux 编译器受客体地址空间、内存分配及文件系统限制。
+- RustCC 目标文件采用自有调用约定，与系统编译器的目标文件不能混用。RustLinux 编译器受客体地址空间、内存分配及文件系统限制。

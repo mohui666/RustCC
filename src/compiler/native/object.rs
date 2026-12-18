@@ -1,7 +1,7 @@
-//! RustCC relocatable x86-64 objects. Symbol references use R_X86_64_PC32.
+//! RustCC relocatable ELF objects. Each architecture owns its relocation kinds.
 //! Code uses our stack ABI. The .rcc section identifies the ABI, system
 //! call target and main signature, so we never silently mix incompatible code.
-use super::{Encoder, entry_offset, image, startup};
+use super::{Architecture, Encoder, aarch64, entry_offset, image, startup};
 use crate::{
     Result, Target,
     compiler::{
@@ -184,7 +184,7 @@ pub fn relocatable_with_warnings(
 ) -> Result<Vec<u8>> {
     let obj = compile(units, false, target, optimize, warnings)?;
     if assembly {
-        obj.assembly()
+        obj.assembly(target)
     } else {
         Ok(obj.elf(target))
     }
@@ -205,7 +205,7 @@ fn tag(target: Target) -> u8 {
     u8::from(target == Target::RustLinux)
 }
 impl Object {
-    fn assembly(&self) -> Result<Vec<u8>> {
+    fn assembly(&self, target: Target) -> Result<Vec<u8>> {
         let mut out = String::new();
         let mut line =
             |text: &str| writeln!(out, "{text}").map_err(|_| error(0, "assembly formatting"));
@@ -230,7 +230,20 @@ impl Object {
                     && let Some(&(at, id)) = refs.peek().copied()
                     && at == pos
                 {
-                    line(&format!("    .long {} - . - 4", self.symbols[id].name))?;
+                    let name = &self.symbols[id].name;
+                    if target.arch == Architecture::Aarch64 {
+                        let op = aarch64::word(bytes, pos)?;
+                        if op == 0x94000000 {
+                            line(&format!("    bl {name}"))?;
+                        } else {
+                            let reg = op & 31;
+                            line(&format!("    adrp x{reg}, {name}"))?;
+                            line(&format!("    add x{reg}, x{reg}, :lo12:{name}"))?;
+                            pos += 4;
+                        }
+                    } else {
+                        line(&format!("    .long {name} - . - 4"))?;
+                    }
                     refs.next();
                     pos += 4;
                 } else {
@@ -287,17 +300,30 @@ impl Object {
         }
         let mut rel = Vec::new();
         for &(pos, id) in &self.refs {
-            push64(&mut rel, pos);
-            push32(&mut rel, 2);
-            push32(&mut rel, indices[id]);
-            rel.extend_from_slice(&(-4i64).to_le_bytes());
+            let mut add = |at, kind, bias: i64| {
+                push64(&mut rel, at);
+                push32(&mut rel, kind);
+                push32(&mut rel, indices[id]);
+                rel.extend_from_slice(&bias.to_le_bytes());
+            };
+            match target.arch {
+                Architecture::X86_64 => add(pos, 2, -4), // R_X86_64_PC32
+                Architecture::Aarch64 => {
+                    if self.text[pos..pos + 4] == 0x94000000u32.to_le_bytes() {
+                        add(pos, 283, 0); // R_AARCH64_CALL26
+                    } else {
+                        add(pos, 275, 0); // ADR_PREL_PG_HI21
+                        add(pos + 4, 277, 0); // ADD_ABS_LO12_NC
+                    }
+                }
+            }
         }
         let mut meta = ABI_TAG.to_vec();
         meta.extend([tag(target), self.argc as u8]);
         let mut out = vec![0; 64];
         out[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
         out[16] = 1;
-        out[18] = 62;
+        out[18] = target.machine();
         out[20] = 1;
         out[52] = 64;
         out[58] = 64;
@@ -357,7 +383,7 @@ fn word(b: &[u8], off: usize) -> Result<usize> {
 }
 fn read(b: &[u8], target: Target) -> Result<Object> {
     if slice(b, 0, 7)? != b"\x7fELF\x02\x01\x01"
-        || slice(b, 16, 4)? != [1, 0, 62, 0]
+        || slice(b, 16, 4)? != [1, 0, target.machine(), 0]
         || slice(b, 58, 6)? != [64, 0, 9, 0, 8, 0]
     {
         return Err(invalid());
@@ -413,13 +439,39 @@ fn read(b: &[u8], target: Target) -> Result<Object> {
             code: s[4] & 15 == 2,
         });
     }
-    for r in rel.as_chunks::<24>().0 {
+    let mut rel = rel.as_chunks::<24>().0.iter();
+    let mut end = 0;
+    while let Some(r) = rel.next() {
         let at = word(r, 0)?;
         slice(&obj.text, at, 4)?;
         let info = word(r, 8)?;
         let id = info >> 32;
-        if id == 0 || id > obj.symbols.len() || info as u32 != 2 || word(r, 16)? != usize::MAX - 3 {
+        if id == 0 || id > obj.symbols.len() || at < end {
             return Err(invalid());
+        }
+        let kind = info as u32;
+        let bias = word(r, 16)?;
+        end = at + 4;
+        match target.arch {
+            Architecture::X86_64 if kind == 2 && bias == usize::MAX - 3 => {}
+            Architecture::Aarch64 if at.is_multiple_of(4) && bias == 0 => {
+                let op = aarch64::word(&obj.text, at)?;
+                if kind == 275 && op & !31 == 0x90000000 {
+                    let low = rel.next().ok_or_else(invalid)?;
+                    let reg = op & 31;
+                    if word(low, 0)? != at + 4
+                        || word(low, 8)? != (id << 32 | 277)
+                        || word(low, 16)? != 0
+                        || aarch64::word(&obj.text, at + 4)? != (0x91000000 | reg << 5 | reg)
+                    {
+                        return Err(invalid());
+                    }
+                    end += 4;
+                } else if kind != 283 || op != 0x94000000 || !obj.symbols[id - 1].code {
+                    return Err(invalid());
+                }
+            }
+            _ => return Err(invalid()),
         }
         obj.refs.push((at, id - 1));
     }
@@ -525,7 +577,7 @@ pub fn link_with_warnings(
     startup(&mut entry, argc, main_id, finish, main_id)?;
     let start = entry.bytes.len();
     for (at, id) in core::mem::take(&mut entry.functions) {
-        entry.patch(at, start + inits[id]);
+        entry.relocate(at, start + inits[id])?;
     }
     entry.raw(&e.bytes);
     for (obj, (code, base, bss_base)) in objects.iter().zip(offsets) {
@@ -549,7 +601,7 @@ pub fn link_with_warnings(
                 return Err(error(0, format!("conflicting symbol '{}'", s.name)));
             }
             if section == 1 {
-                entry.patch(at, start + value);
+                entry.relocate(at, start + value)?;
             } else {
                 entry.globals.push((at, value));
             }

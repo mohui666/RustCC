@@ -199,7 +199,7 @@ impl Encoder {
         self.raw(&[0xb9]);
         self.int(bound);
         self.raw(&[0x44, 0x29, 0xc1]);
-        if self.target == Target::Linux {
+        if self.target.is_linux() {
             self.avx_update(vector_op);
         }
         self.raw(&[0x83, 0xf9, 4, 0x0f, 0x82]);

@@ -118,7 +118,7 @@ extern "C" fn _start(argc: usize, argv: *const *const u8) -> ! {
         .unwrap_or_else(|_| fail("rcc: invalid input path"));
     let input = read_file(path, usize::MAX).unwrap_or_else(|| fail("rcc: cannot open input"));
     let source = core::str::from_utf8(&input).unwrap_or_else(|_| fail("rcc: invalid UTF-8"));
-    let mut pp = match Preprocessor::new() {
+    let mut pp = match Preprocessor::for_target(Target::RustLinux) {
         Ok(pp) => pp,
         Err(e) => fail(&e.message),
     };

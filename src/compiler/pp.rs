@@ -64,18 +64,63 @@ fn fixed_macro(s: &str) -> bool {
 pub fn ident(s: &str) -> bool {
     s.chars().next().is_some_and(unicode::start)
 }
-fn translate(src: &str) -> Result<String> {
-    let mut bytes = Vec::with_capacity(src.len());
-    let mut raw = src.as_bytes();
-    while let Some((&b, tail)) = raw.split_first() {
-        if b != 13 {
-            bytes.push(b);
+// Translation phases 1 and 2 retain physical offsets for diagnostics.
+// CRLF already occupies two bytes of whitespace. Only a spliced newline
+// changes offsets, so unspliced files need no additional lookup table.
+struct Translated {
+    text: String,
+    splices: Vec<(usize, usize)>,
+}
+impl Translated {
+    fn original(&self, at: usize) -> usize {
+        let i = self.splices.partition_point(|p| p.0 <= at);
+        if i == 0 {
+            at
+        } else {
+            at + self.splices[i - 1].1
         }
-        raw = tail;
     }
-    let mut out = String::from_utf8(bytes)
-        .map_err(|_| error(0, "invalid source encoding"))?
-        .replace("\\\n", "");
+    fn lex(&self, line: &str, at: usize) -> Result<Vec<Word>> {
+        if self.splices.is_empty() {
+            return tokens(line, at);
+        }
+        let mut words = tokens(line, at).map_err(|mut e| {
+            e.offset = self.original(e.offset);
+            e
+        })?;
+        for word in &mut words {
+            word.at = self.original(word.at);
+        }
+        Ok(words)
+    }
+}
+fn translate(src: &str) -> Result<Translated> {
+    let mut bytes = Vec::with_capacity(src.len());
+    let mut splices = Vec::new();
+    let raw = src.as_bytes();
+    let mut i = 0;
+    if src.starts_with('\u{feff}') {
+        bytes.extend_from_slice(b"   ");
+        i = 3;
+    }
+    while i < raw.len() {
+        if raw[i] == b'\\' && matches!(raw.get(i + 1), Some(b'\r' | b'\n')) {
+            i += if raw[i + 1..].starts_with(b"\r\n") {
+                3
+            } else {
+                2
+            };
+            splices.push((bytes.len(), i - bytes.len()));
+            continue;
+        }
+        bytes.push(if raw[i] == b'\r' && raw.get(i + 1) != Some(&b'\n') {
+            b'\n'
+        } else {
+            raw[i]
+        });
+        i += 1;
+    }
+    let mut out = String::from_utf8(bytes).map_err(|_| error(0, "invalid source encoding"))?;
     let mut i = 0;
     let mut quote = 0;
     while i < out.len() {
@@ -100,10 +145,12 @@ fn translate(src: &str) -> Result<String> {
             i = end;
             continue;
         } else if out.as_bytes()[i..].starts_with(b"/*") {
-            let end = out[i + 2..]
-                .find("*/")
-                .ok_or_else(|| error(i, "unterminated comment"))?
-                + i
+            let end = out[i + 2..].find("*/").ok_or_else(|| {
+                error(
+                    i + splices.iter().rev().find(|p| p.0 <= i).map_or(0, |p| p.1),
+                    "unterminated comment",
+                )
+            })? + i
                 + 4;
             let fill: String = out.as_bytes()[i..end]
                 .iter()
@@ -115,7 +162,7 @@ fn translate(src: &str) -> Result<String> {
         }
         i += 1;
     }
-    Ok(out)
+    Ok(Translated { text: out, splices })
 }
 pub fn tokens(line: &str, offset: usize) -> Result<Vec<Word>> {
     let b = line.as_bytes();
@@ -266,7 +313,21 @@ mod macros;
 mod resource;
 impl Preprocessor {
     pub fn new() -> Result<Self> {
+        Self::for_target(crate::Target::Linux)
+    }
+    pub fn for_target(target: crate::Target) -> Result<Self> {
+        use crate::{Architecture, OperatingSystem};
         let mut pp = Self::default();
+        let arch = match target.architecture() {
+            Architecture::Aarch64 => "#define __aarch64__ 1\n",
+            Architecture::X86_64 => "#define __x86_64__ 1\n#define __amd64__ 1\n",
+        };
+        let os = match target.operating_system() {
+            OperatingSystem::Linux => "#define __linux__ 1\n#define __unix__ 1\n",
+            OperatingSystem::RustLinux => "#define __rustlinux__ 1\n",
+        };
+        pp.process(arch, "<cpu>", 0)?;
+        pp.process(os, "<system>", 0)?;
         pp.process("#define __STDC_EMBED_NOT_FOUND__ 0\n#define __STDC_EMBED_FOUND__ 1\n#define __STDC_EMBED_EMPTY__ 2\n","<builtins>",0)?;
         Ok(pp)
     }
@@ -522,19 +583,28 @@ impl Preprocessor {
         let mut pending = Vec::new();
         let mut active = true;
         let mut levels: Vec<(bool, bool, bool)> = Vec::new();
-        let mut pos = 0;
+        let mut offset = 0;
+        let mut splice = 0;
         self.line = 0;
-        for line in text.split_inclusive('\n') {
+        for line in text.text.split_inclusive('\n') {
+            let start = offset;
+            offset += line.len();
+            let pos = text.original(start);
             self.line += 1;
+            let first_line = self.line;
+            let first_splice = splice;
+            while splice < text.splices.len() && text.splices[splice].0 < offset {
+                splice += 1;
+                self.line += 1;
+            }
             if let Some(s) = line
                 .trim_start()
                 .strip_prefix('#')
                 .or_else(|| line.trim_start().strip_prefix("%:"))
             {
                 self.flush(&mut pending, &mut out)?;
-                let words = tokens(s, pos)?;
+                let words = text.lex(s, offset - s.len())?;
                 let Some((first, t)) = words.split_first() else {
-                    pos += line.len();
                     continue;
                 };
                 let arg = t.first().map_or("", |w| w.s.as_str());
@@ -711,15 +781,17 @@ impl Preprocessor {
                     _ => return Err(error(pos, "unknown preprocessing directive")),
                 }
             } else if active {
-                self.lines.push((pos, self.line));
-                let words = tokens(line, pos)?;
+                self.lines.push((pos, first_line));
+                for (i, &(at, removed)) in text.splices[first_splice..splice].iter().enumerate() {
+                    self.lines.push((at + removed, first_line + i + 1));
+                }
+                let words = text.lex(line, start)?;
                 pending.extend(words);
             }
-            pos += line.len();
         }
         self.flush(&mut pending, &mut out)?;
         if !levels.is_empty() {
-            return Err(error(pos, "missing #endif"));
+            return Err(error(src.len(), "missing #endif"));
         }
         self.path = orig;
         self.line = saved;

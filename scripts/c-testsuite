@@ -25,7 +25,7 @@ else
 fi
 cd "$tmp"
 native=0
-if [[ $(uname -sm) == "Linux x86_64" ]]; then native=1; fi
+if [[ $(uname -sm) =~ ^Linux\ (x86_64|aarch64)$ ]]; then native=1; fi
 rcc() { env -i PATH=/no-tools "$bin" "$@" </dev/null; }
 run() {
     rcc "${flags[@]}" --run "$file" >vm.out 2>diagnostic && cmp -s vm.out "$file.expected" || return 1

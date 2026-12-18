@@ -64,7 +64,10 @@ fn language_matrix() -> Result {
                     }
                     let elf = program.executable(Target::Linux).map_err(|e| e.message)?;
                     assert_eq!(&elf[..4], b"\x7fELF");
-                    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+                    #[cfg(all(
+                        target_os = "linux",
+                        any(target_arch = "x86_64", target_arch = "aarch64")
+                    ))]
                     {
                         use std::os::unix::fs::PermissionsExt;
                         let path = std::env::temp_dir()
@@ -137,7 +140,10 @@ fn cli_current_and_objects() -> Result {
         assert!(obj.status.success(), "{mode} {obj:?}");
         let link = run(&["test.o", "-o", "result"])?;
         assert!(link.status.success(), "{mode} {link:?}");
-        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        #[cfg(all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ))]
         {
             let native = run_native(&dir)?;
             assert!(native.status.success());
@@ -158,7 +164,10 @@ fn cli_current_and_objects() -> Result {
     fs::remove_dir_all(dir)?;
     Ok(())
 }
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
 fn run_native(dir: &std::path::Path) -> std::io::Result<std::process::Output> {
     Command::new(dir.join("result")).output()
 }

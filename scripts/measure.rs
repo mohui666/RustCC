@@ -1,4 +1,4 @@
-//! Linux x86-64 benchmark helper. A child can inherit the launcher's
+//! Linux benchmark helper. A child can inherit the launcher's
 //! resident pages before exec. Keep this executable static and freestanding,
 //! with no allocator, loader or standard-library startup. Measure all
 //! compilers and their generated programs through this same path.
@@ -7,6 +7,15 @@
 use core::arch::{asm, global_asm};
 use core::mem::MaybeUninit;
 
+#[cfg(target_arch = "aarch64")]
+global_asm!(
+    ".global _start",
+    "_start:",
+    "mov x0,sp",
+    "bl measure",
+    "brk #0"
+);
+#[cfg(target_arch = "x86_64")]
 global_asm!(
     ".global _start",
     "_start:",
@@ -16,23 +25,52 @@ global_asm!(
     "ud2",
 );
 
-const READ: usize = 0;
-const WRITE: usize = 1;
-const PTRACE: usize = 101;
+#[cfg(target_arch = "x86_64")]
+mod abi {
+    pub const READ: usize = 0;
+    pub const WRITE: usize = 1;
+    pub const PTRACE: usize = 101;
+    pub const OPENAT: usize = 257;
+    pub const DUP3: usize = 292;
+    pub const CLONE: usize = 56;
+    pub const EXECVE: usize = 59;
+    pub const EXIT: usize = 60;
+    pub const WAIT4: usize = 61;
+    pub const CLOCK_GETTIME: usize = 228;
+}
+#[cfg(target_arch = "aarch64")]
+mod abi {
+    pub const READ: usize = 63;
+    pub const WRITE: usize = 64;
+    pub const PTRACE: usize = 117;
+    pub const OPENAT: usize = 56;
+    pub const DUP3: usize = 24;
+    pub const CLONE: usize = 220;
+    pub const EXECVE: usize = 221;
+    pub const EXIT: usize = 93;
+    pub const WAIT4: usize = 260;
+    pub const CLOCK_GETTIME: usize = 113;
+}
+use abi::*;
+const AT_FDCWD: usize = (-100isize) as usize;
 const TRACEME: usize = 0;
 const SETOPTIONS: usize = 0x4200;
 const TRACEEXIT: usize = 0x40;
 const CONT: usize = 7;
 const EVENT_EXIT: i32 = 6;
 const SIGTRAP: i32 = 5;
-const OPEN: usize = 2;
-const DUP2: usize = 33;
-const FORK: usize = 57;
-const EXECVE: usize = 59;
-const EXIT: usize = 60;
-const WAIT4: usize = 61;
-const CLOCK_GETTIME: usize = 228;
-
+#[cfg(target_arch = "aarch64")]
+unsafe fn syscall(number: usize, a: usize, b: usize, c: usize, d: usize) -> isize {
+    let result: isize;
+    // SAFETY: Native Linux syscall ABI. Each caller supplies the pointers
+    // and sizes for its operation. x4 is the unused child_tid for clone.
+    unsafe {
+        asm!("svc #0",in("x8")number,inlateout("x0")a=>result,in("x1")b,
+            in("x2")c,in("x3")d,in("x4")0usize);
+    }
+    result
+}
+#[cfg(target_arch = "x86_64")]
 unsafe fn syscall(number: usize, a: usize, b: usize, c: usize, d: usize) -> isize {
     let result: isize;
     // SAFETY: Linux x86-64 system call ABI. All pointers are supplied by
@@ -46,7 +84,10 @@ unsafe fn syscall(number: usize, a: usize, b: usize, c: usize, d: usize) -> isiz
 fn exit(status: usize) -> ! {
     // SAFETY: This process has just one thread. SYS_exit never returns.
     unsafe {
-        asm!("syscall","ud2",in("rax") EXIT,in("rdi") status, options(noreturn));
+        #[cfg(target_arch = "x86_64")]
+        asm!("syscall", "ud2", in("rax") EXIT,in("rdi") status, options(noreturn));
+        #[cfg(target_arch = "aarch64")]
+        asm!("svc #0", "brk #0", in("x8") EXIT,in("x0") status, options(noreturn));
     }
 }
 fn fail(msg: &str) -> ! {
@@ -90,7 +131,7 @@ fn resident(pid: usize) -> Option<usize> {
     // SAFETY: path is zero terminated and the read buffer has the stated
     // capacity. Only one such fd is opened and the helper then exits.
     let n = unsafe {
-        let fd = syscall(OPEN, path[i - 6..].as_ptr() as usize, 0, 0, 0);
+        let fd = syscall(OPENAT, AT_FDCWD, path[i - 6..].as_ptr() as usize, 0, 0);
         if fd < 0 {
             return None;
         }
@@ -150,21 +191,21 @@ unsafe extern "C" fn measure(stack: *const usize) -> ! {
     };
     // SAFETY: out is the capture pathname. O_CLOEXEC closes the extra fd
     // when the new program starts. Its stdin is /dev/null from the script.
-    let fd = unsafe { syscall(OPEN, out, 1 | 64 | 512 | 0x80000, 0o644, 0) };
+    let fd = unsafe { syscall(OPENAT, AT_FDCWD, out, 1 | 64 | 512 | 0x80000, 0o644) };
     if fd < 0 {
         fail("measure: cannot create capture\n");
     }
     let start = now();
     // SAFETY: This freestanding process has no threads or shared locks.
-    let pid = unsafe { syscall(FORK, 0, 0, 0, 0) };
+    let pid = unsafe { syscall(CLONE, 17, 0, 0, 0) };
     if pid < 0 {
         fail("measure: fork failed\n");
     }
     if pid == 0 {
         // SAFETY: args and env are the null-terminated vectors above.
         unsafe {
-            if syscall(DUP2, fd as usize, 1, 0, 0) < 0 {
-                fail("measure: dup2 failed\n");
+            if syscall(DUP3, fd as usize, 1, 0, 0) < 0 {
+                fail("measure: dup3 failed\n");
             }
             if profile {
                 // Restricted environments can decline. The same program

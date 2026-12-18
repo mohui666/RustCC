@@ -51,7 +51,10 @@ fn compare_vm_and_machine_code() -> Result {
                 elf,
                 program.executable(Target::Linux).map_err(|e| e.message)?
             );
-            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+            #[cfg(all(
+                target_os = "linux",
+                any(target_arch = "x86_64", target_arch = "aarch64")
+            ))]
             {
                 let actual = run_native("native", &elf, &[])?;
                 assert_eq!(actual.status.code(), Some(status));
@@ -182,7 +185,19 @@ int main(int argc,char **argv) {
     }
     let obj = fs::read(dir.join("main.o"))?;
     assert_eq!(&obj[..7], b"\x7fELF\x02\x01\x01");
-    assert_eq!(&obj[16..20], &[1, 0, 62, 0]);
+    assert_eq!(
+        &obj[16..20],
+        &[
+            1,
+            0,
+            if cfg!(target_arch = "aarch64") {
+                183
+            } else {
+                62
+            },
+            0
+        ]
+    );
     assert!(rcc(&["-c", "lib.c"])?.status.success());
     fs::remove_file(dir.join("main.c"))?;
     assert!(!rcc(&["main.o"])?.status.success());
@@ -198,7 +213,10 @@ int main(int argc,char **argv) {
             "{}",
             String::from_utf8_lossy(&linked.stderr)
         );
-        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        #[cfg(all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ))]
         {
             let out = Command::new(dir.join("a.out")).arg("hello").output()?;
             assert!(out.status.success());
@@ -251,7 +269,10 @@ fn large_static_storage_stays_virtual() -> Result {
             "file padded with zeros: {file}"
         );
     }
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[cfg(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ))]
     for file in ["linked", "direct"] {
         assert!(Command::new(dir.join(file)).status()?.success());
     }
@@ -482,7 +503,10 @@ fn cross_unit_test(tag: &str, a: &str, b: &str) -> Result {
             String::from_utf8_lossy(&result.stderr)
         );
     }
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[cfg(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ))]
     for file in ["whole", "linked"] {
         let status = Command::new(dir.join(file)).status()?;
         assert!(status.success(), "{file} {status}");
@@ -503,7 +527,10 @@ fn allocation_and_fragmentation() -> Result {
             p.run().map_err(|e| e.message)?,
             (0, b"heap pass\n".to_vec())
         );
-        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        #[cfg(all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ))]
         {
             let elf = p.executable(Target::Linux).map_err(|e| e.message)?;
             let out = run_native("allocator", &elf, &["full"])?;
@@ -637,7 +664,7 @@ fn isolated_standard_headers() {
         src.push_str("return 0;}\n");
         match analyze(&src) {
             Ok(program) => {
-                for target in [Target::Linux, Target::RustLinux] {
+                for &target in Target::ALL {
                     if let Err(e) = program.executable(target) {
                         errors.push(format!("{header}.h: {}", e.message));
                     }
@@ -649,7 +676,10 @@ fn isolated_standard_headers() {
     assert!(errors.is_empty(), "{}", errors.join("\n"));
 }
 
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
 fn run_native(name: &str, elf: &[u8], args: &[&str]) -> Result<std::process::Output> {
     use std::os::unix::fs::PermissionsExt;
     let path = std::env::temp_dir().join(format!("rustcc-{}-{name}", std::process::id()));
@@ -685,7 +715,10 @@ fn unicode_scalar_conversions() -> Result {
         let (status, output) = program.run().map_err(|e| e.render("utf8.c", src))?;
         assert_eq!(status, 0);
         assert_eq!(output, expected(997).as_bytes());
-        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        #[cfg(all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ))]
         {
             let elf = program.executable(Target::Linux).map_err(|e| e.message)?;
             let actual = run_native("utf8", &elf, &["all"])?;
@@ -694,4 +727,76 @@ fn unicode_scalar_conversions() -> Result {
         }
     }
     Ok(())
+}
+
+#[test]
+fn cross_compile_architectures() -> Result {
+    let dir = std::env::temp_dir().join(format!("rustcc-arch-{}", std::process::id()));
+    fs::create_dir(&dir)?;
+    let rcc = |args: &[&str]| {
+        Command::new(
+            std::env::var_os("RUSTCC_TEST_BIN").unwrap_or_else(|| env!("CARGO_BIN_EXE_rcc").into()),
+        )
+        .args(args)
+        .current_dir(&dir)
+        .env_clear()
+        .env("PATH", "/no-tools")
+        .output()
+    };
+    for (target, cpu, os, machine) in [
+        ("x86_64-linux", "__x86_64__", "__linux__", 62),
+        ("aarch64-linux", "__aarch64__", "__linux__", 183),
+        ("x86_64-rustlinux", "__x86_64__", "__rustlinux__", 62),
+    ] {
+        let source = format!(
+            "#if !defined({cpu}) || !defined({os}) || __linux__ == __rustlinux__ || __x86_64__ == __aarch64__\n#error wrong platform\n#endif\nint k=42;int f(){{return k;}}int main(){{return f()-42;}}\n"
+        );
+        fs::write(dir.join("test.c"), &source)?;
+        let flag = format!("--target={target}");
+        for action in ["-S", "-c"] {
+            let out = rcc(&[&flag, action, "test.c"])?;
+            assert!(out.status.success(), "{target} {out:?}");
+        }
+        let assembly = fs::read_to_string(dir.join("test.s"))?;
+        if machine == 183 {
+            assert!(assembly.contains("adrp x") && assembly.contains("bl f"));
+        }
+        let obj = fs::read(dir.join("test.o"))?;
+        assert_eq!(&obj[16..20], &[1, 0, machine, 0]);
+        for &link in Target::ALL {
+            let out = rcc(&["--target", link.name(), "test.o", "-o", "app"])?;
+            assert_eq!(
+                out.status.success(),
+                target == link.name(),
+                "{target} {link:?} {out:?}"
+            );
+            if out.status.success() {
+                let bytes = fs::read(dir.join("app"))?;
+                assert_eq!(&bytes[16..20], &[2, 0, machine, 0]);
+            }
+        }
+        let t = Target::parse(target).unwrap();
+        assert_eq!(compile(&source, t).unwrap()[18], machine);
+    }
+    assert!(!rcc(&["--target", "unknown-os", "test.c"])?.status.success());
+    fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+#[test]
+fn physical_locations_after_translation() {
+    for newline in ["\n", "\r\n"] {
+        for source in [
+            "int main(){\n    return missing + 1;\n}",
+            "int main(){return \\\n           missing + 1;\n}",
+        ] {
+            let source = source.replace('\n', newline);
+            let diagnostic = analyze(&source).err().unwrap();
+            assert_eq!(diagnostic.offset, source.find("missing").unwrap());
+            let message = diagnostic.render("input.c", &source);
+            assert!(message.starts_with("input.c:2:12: error:"), "{message}");
+        }
+        let src = "int main(){return __LINE__ + \\\n    __LINE__ - 3;}".replace('\n', newline);
+        assert_eq!(analyze(&src).unwrap().run().unwrap().0, 0);
+    }
 }

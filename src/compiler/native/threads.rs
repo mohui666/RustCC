@@ -27,7 +27,7 @@ impl Encoder {
     }
     pub(super) fn thread_op(&mut self, sys: Sys) {
         use Sys::*;
-        let linux = self.target == Target::Linux;
+        let linux = self.target.is_linux();
         match sys {
             Parallel => self.raw(&[0xb8, u8::from(linux), 0, 0, 0]),
             Scheduler => {

@@ -6,7 +6,7 @@ export LC_ALL=C
 export PATH="$HOME/.cargo/bin:$PATH"
 unset RCC RCC_CORPUS RUSTCC_TEST_BIN
 linux=local
-if [[ $(uname -sm) != "Linux x86_64" ]]; then linux=missing; fi
+if [[ ! $(uname -sm) =~ ^Linux\ (x86_64|aarch64)$ ]]; then linux=missing; fi
 case ${1:-} in
     --linux) shift; [[ $# -ge 1 ]] || exit 2; linux=ssh ;;
     --local) shift; if [[ $linux == missing ]]; then linux=skip; fi ;;
@@ -14,7 +14,7 @@ case ${1:-} in
     *) echo "usage: scripts/certify [--local | --linux [ssh options] host]" >&2; exit 2 ;;
 esac
 if [[ $linux == missing ]]; then
-    echo 'Full checks need Linux x86_64. Use --linux [ssh options] host or --local for a partial report.' >&2
+    echo 'Full checks need Linux x86_64 or aarch64. Use --linux [ssh options] host or --local for a partial report.' >&2
     exit 2
 fi
 mkdir -p target/certification

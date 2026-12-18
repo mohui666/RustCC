@@ -3,7 +3,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export LC_ALL=C
-[[ $(uname -sm) == 'Linux x86_64' ]] || { echo 'requires Linux x86_64' >&2; exit 1; }
+case $(uname -sm) in
+    'Linux x86_64'|'Linux aarch64') triple=$(uname -m)-unknown-none;;
+    *) echo 'requires Linux x86_64 or aarch64' >&2; exit 1;;
+esac
 mkdir -p target
 dir=$(mktemp -d target/perf.XXXXXX)
 trap 'rm -rf "$dir"' EXIT
@@ -13,7 +16,7 @@ if [[ -z ${RCC:-} ]]; then
 fi
 if [[ -z ${MEASURE:-} ]]; then
     MEASURE=$dir/measure
-    rustc --edition 2024 -D warnings --target x86_64-unknown-none -C relocation-model=static -C strip=symbols -O scripts/measure.rs -o "$MEASURE"
+    rustc --edition 2024 -D warnings --target "$triple" -C relocation-model=static -C strip=symbols -O scripts/measure.rs -o "$MEASURE"
 fi
 compilers=("$RCC" "${GCC:-gcc}" "${CLANG:-clang}")
 # The small static launcher calls execve directly, without a PATH search.
@@ -26,7 +29,7 @@ printf 'Benchmark details in %s\n' "$report" >&2
 {
     date -u +%FT%TZ
     uname -smr
-    awk -F: '/^model name/{print $2} /^flags/{print "CPU flags" $2;exit}' /proc/cpuinfo
+    awk -F: '/^model name/{print $2} /^(flags|Features)/{print "CPU flags" $2;exit}' /proc/cpuinfo
     if command -v git >/dev/null && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
         git rev-parse HEAD
     fi

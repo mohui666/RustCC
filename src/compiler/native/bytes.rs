@@ -30,7 +30,7 @@ impl Encoder {
     fn copy_blocks(&mut self, op: Bytes) {
         let fill = op == Bytes::Fill;
         self.raw(&[0x59, if fill { 0x58 } else { 0x5e }, 0x5f, 0x57]);
-        let fast = (self.target == Target::Linux).then(|| self.avx_copy(op));
+        let fast = (self.target.is_linux()).then(|| self.avx_copy(op));
         let done = if op == Bytes::Move {
             // If (dst-src) >= count the ranges are safe for forward copy.
             self.raw(&[0x48, 0x89, 0xfa, 0x48, 0x29, 0xf2, 0x48, 0x39, 0xca]);
@@ -99,7 +99,7 @@ impl Encoder {
         } else {
             self.raw(&[0x59, 0x58, 0x5f]);
         }
-        let fast = (!length && self.target == Target::Linux).then(|| self.avx_search(cmp));
+        let fast = (!length && self.target.is_linux()).then(|| self.avx_search(cmp));
         let short = if length {
             None
         } else {

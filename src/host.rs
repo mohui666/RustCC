@@ -66,16 +66,22 @@ pub fn entry() -> Result<u8> {
             }
             "--help" | "-h" => {
                 println!(
-                    "rcc [--target linux|rustlinux] [-std=c23] [-pedantic-errors] [-O0|-O1|-O2] [-E|-c|-S] [-I dir] [-Dname=value] [-Uname] source.c ... [-o a.out]\nrcc [--run|--emit-ir|-fsyntax-only|-E] source.c ... [-- program arguments]\n--run interprets IR on the host. Both executable targets are x86-64 ELF.\n--list-features lists ISO test cases and expectations."
+                    "rcc [--target TARGET] [-std=c23] [-pedantic-errors] [-O0|-O1|-O2] [-E|-c|-S] [-I dir] [-Dname=value] [-Uname] source.c ... [-o a.out]\nrcc [--run|--emit-ir|-fsyntax-only|-E] source.c ... [-- program arguments]\n--run interprets IR on the host. --list-targets lists CPU and system pairs. The linux alias uses the host CPU.\n--list-features lists ISO test cases and expectations."
                 );
                 return Ok(0);
             }
-            "--target" => {
-                target = match args.next().as_deref() {
-                    Some("linux") => Target::Linux,
-                    Some("rustlinux") => Target::RustLinux,
-                    _ => return Err("rcc: expected linux or rustlinux".into()),
+            "--list-targets" => {
+                for t in Target::ALL {
+                    println!("{}", t.name());
                 }
+                return Ok(0);
+            }
+            "--target" => {
+                target = Target::parse(&args.next().ok_or("rcc: missing target")?)
+                    .map_err(|e| e.message)?
+            }
+            _ if arg.starts_with("--target=") => {
+                target = Target::parse(&arg[9..]).map_err(|e| e.message)?
             }
             "-E" | "-c" | "-S" | "--run" | "--emit-ir" | "-fsyntax-only" => {
                 if mode.replace(arg).is_some() {
@@ -139,7 +145,7 @@ pub fn entry() -> Result<u8> {
             continue;
         }
         let source = fs::read_to_string(input).map_err(|e| format!("{input}: {e}"))?;
-        let mut pp = rustcc::Preprocessor::new().map_err(|e| e.message)?;
+        let mut pp = rustcc::Preprocessor::for_target(target).map_err(|e| e.message)?;
         pp.includes.clone_from(&includes);
 
         pp.process(&defines, "<command>", 0)

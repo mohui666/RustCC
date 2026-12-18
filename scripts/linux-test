@@ -4,11 +4,17 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ $# -ge 1 ]] || { echo 'usage: scripts/linux-test [ssh options] host' >&2; exit 2; }
+host=("$@")
+platform=$(ssh "${host[@]}" uname -sm)
+case "$platform" in
+    'Linux x86_64') triple=x86_64-unknown-linux-musl;;
+    'Linux aarch64') triple=aarch64-unknown-linux-musl;;
+    *) echo "Unsupported Linux test host: $platform" >&2; exit 2;;
+esac
 export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld
-triple=x86_64-unknown-linux-musl
+export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld
 out=target/$triple/release
 stage=$(mktemp -d "${TMPDIR:-/tmp}/rustcc-test.XXXXXX")
-host=("$@")
 remote=''
 cleanup() {
     rm -rf "$stage"
@@ -30,7 +36,7 @@ cp tests/workload.lua "$stage/tests/"
 pin=$(sed -n 's/^pin=//p' scripts/c-testsuite)
 git -C target/c-testsuite archive "$pin" tests/single-exec >"$stage/suite.tar"
 cp target/lua.tar.gz "$stage/target/"
-remote=$(ssh "${host[@]}" 'test "$(uname -sm)" = "Linux x86_64" && mktemp -d /tmp/rustcc-test.XXXXXX')
+remote=$(ssh "${host[@]}" 'mktemp -d /tmp/rustcc-test.XXXXXX')
 [[ $remote =~ ^/tmp/rustcc-test\.[a-zA-Z0-9]+$ ]] || exit 1
 options=()
 if [[ $(uname -s) == Darwin ]]; then options=(--no-xattrs); fi
