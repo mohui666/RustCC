@@ -43,6 +43,7 @@ pub fn header(name: &str) -> Option<&'static str> {
         "stdlib.h" => h!("stdlib.h"),
         "string.h" => h!("string.h"),
         "time.h" => h!("time.h"),
+        "threads.h" => h!("threads.h"),
         _ => return None,
     })
 }
@@ -147,10 +148,14 @@ pub fn select(units: &[Vec<Word>]) -> Result<(Vec<Word>, Vec<&'static str>)> {
             selected[id] = true;
         }
     };
+    let mut threads = false;
     let mut plain = true;
     let mut real = true;
     for unit in units {
         for (i, w) in unit.iter().enumerate() {
+            if w.s == "\"threads\"" {
+                threads = true;
+            }
             if super::pp::ident(&w.s) {
                 match w.s.as_str() {
                     "printf" => {
@@ -175,6 +180,10 @@ pub fn select(units: &[Vec<Word>]) -> Result<(Vec<Word>, Vec<&'static str>)> {
     let mut bodies = Vec::new();
     while let Some(id) = work.pop() {
         let f = &FUNCTIONS[id];
+        threads |= f.name == "call_once"
+            || ["thrd_", "mtx_", "cnd_", "tss_"]
+                .iter()
+                .any(|p| f.name.starts_with(p));
         declarations.push_str(f.decl);
         declarations.push_str(";\n");
         let (body, deps) =
@@ -194,6 +203,9 @@ pub fn select(units: &[Vec<Word>]) -> Result<(Vec<Word>, Vec<&'static str>)> {
         }
     }
     let mut prefix = tokens(GLOBALS, 0)?;
+    if threads {
+        prefix.extend(tokens(THREAD_GLOBALS, 0)?);
+    }
     prefix.extend(tokens("struct timespec {time_t tv_sec;long tv_nsec;};", 0)?);
     prefix.extend(tokens(&declarations, 0)?);
     for t in &mut prefix {

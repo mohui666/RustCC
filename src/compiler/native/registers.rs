@@ -5,10 +5,11 @@
 use super::*;
 use crate::compiler::ir::Op;
 
-// The private ABI reserves r12..r15 for process arguments and SIMD capabilities. There are no calls
+// The private ABI reserves RBX for the thread token and R12..R15 for process arguments
+// and SIMD capabilities. There are no calls
 // inside these regions. Temporary registers are indexed by expression depth.
 const VARS: [u8; 4] = [8, 9, 10, 11];
-const TEMPS: [u8; 6] = [0, 1, 2, 6, 7, 3];
+const TEMPS: [u8; 5] = [0, 1, 2, 6, 7];
 #[derive(Clone, Copy, PartialEq)]
 enum Value {
     Address(usize),

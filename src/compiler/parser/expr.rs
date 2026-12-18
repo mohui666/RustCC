@@ -1176,6 +1176,17 @@ impl Compiler {
             return Ok(val(ULONG));
         }
         if let Some(sys) = match name.as_str() {
+            "__rcc_thread_id" if self.runtime => Some(Sys::Thread),
+            "__rcc_parallel" if self.runtime => Some(Sys::Parallel),
+            "__rcc_spawn" if self.runtime => Some(Sys::Spawn),
+            "__rcc_scheduler" if self.runtime => Some(Sys::Scheduler),
+            "__rcc_context" if self.runtime => Some(Sys::Context),
+            "__rcc_yield" if self.runtime => Some(Sys::Yield),
+            "__rcc_thread_exit" if self.runtime => Some(Sys::ThreadExit),
+            "__rcc_wait_thread" if self.runtime => Some(Sys::WaitThread),
+            "__rcc_resolution" if self.runtime => Some(Sys::Resolution),
+            "__rcc_now" if self.runtime => Some(Sys::Now),
+            "__rcc_sleep" if self.runtime => Some(Sys::Sleep),
             "__rcc_getfp" => Some(Sys::GetFp),
             "__rcc_setfp" => Some(Sys::SetFp),
             "__read" => Some(Sys::Read),
@@ -1200,7 +1211,10 @@ impl Compiler {
             self.need("(")?;
             let n = match sys {
                 Sys::Read | Sys::Write | Sys::Open | Sys::Seek => 3,
-                Sys::Restore | Sys::Rename => 2,
+                Sys::Context => 5,
+                Sys::Spawn => 4,
+                Sys::Restore | Sys::Rename | Sys::WaitThread | Sys::Sleep => 2,
+                Sys::Thread | Sys::Parallel | Sys::ThreadExit | Sys::Yield => 0,
                 Sys::GetFp
                 | Sys::Argc
                 | Sys::Argv
@@ -1230,11 +1244,14 @@ impl Compiler {
             Loc::Alias => return Err(self.err("type used as expression")),
             Loc::Dynamic(slot) => self.emit(Local(slot, K::UL)),
             Loc::Local(n) => self.emit(Addr(n)),
-            Loc::Global(n) => {
+            Loc::Global(n) | Loc::Thread(n) => {
                 if self.globals.names.contains_key(&name) {
                     self.external.entry(name).or_default().push(at);
                 }
                 self.emit(Global(n));
+                if matches!(sym.loc, Loc::Thread(_)) {
+                    self.emit(ThreadLocal(self.types.size(sym.ty).next_multiple_of(8)));
+                }
             }
             Loc::Frozen(addr, n) => {
                 self.emit(addr);

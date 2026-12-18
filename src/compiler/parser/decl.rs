@@ -5,6 +5,9 @@ enum Storage {
     External,
     Internal,
     Alias,
+    Thread,
+    ThreadStatic,
+    ThreadExtern,
 }
 const INFER: T = usize::MAX;
 const ATOMIC_INFER: T = usize::MAX - 1;
@@ -70,6 +73,7 @@ impl Compiler {
     fn spec(&mut self) -> Result<(T, Storage, usize, bool)> {
         let mut frozen = false;
         let mut atomic = false;
+        let mut thread = false;
         let mut incompatible = false;
         let mut width = None;
         let mut auto = false;
@@ -128,9 +132,10 @@ impl Compiler {
                 "volatile" | "register" | "restrict" => incompatible = true,
                 "thread_local" | "_Thread_local" => {
                     incompatible = true;
-                    if storage == Storage::Auto {
-                        storage = Storage::Internal;
+                    if thread {
+                        return Err(self.err("duplicate thread_local"));
                     }
+                    thread = true;
                 }
                 "auto" => auto = true,
                 "constexpr" => {
@@ -290,6 +295,14 @@ impl Compiler {
         };
         if frozen && (incompatible || matches!(storage, Storage::Alias | Storage::External)) {
             return Err(self.err("invalid constexpr declaration"));
+        }
+        if thread {
+            storage = match storage {
+                Storage::Auto if !auto => Storage::Thread,
+                Storage::Internal => Storage::ThreadStatic,
+                Storage::External => Storage::ThreadExtern,
+                _ => return Err(self.err("invalid thread_local storage")),
+            };
         }
         self.readonly = readonly;
         Ok((ty, storage, requested, frozen))
@@ -853,6 +866,7 @@ impl Compiler {
         self.f.variadic = varargs;
         self.f.returns_record = self.types.record(ret);
         self.f.volatile = self.volatile;
+        self.f.runtime = self.runtime;
         self.labels.clear();
         self.scopes.push(Scope::default());
         for arg in &params {
@@ -1103,6 +1117,19 @@ impl Compiler {
             return Ok(());
         }
         let (base, mut storage, requested, frozen) = self.spec()?;
+        let thread = matches!(
+            storage,
+            Storage::Thread | Storage::ThreadStatic | Storage::ThreadExtern
+        );
+        storage = match storage {
+            Storage::Thread if !file => {
+                return Err(self.err("block thread_local requires static or extern"));
+            }
+            Storage::Thread => Storage::Auto,
+            Storage::ThreadStatic => Storage::Internal,
+            Storage::ThreadExtern => Storage::External,
+            other => other,
+        };
         if matches!(base, INFER | ATOMIC_INFER) {
             return self.deduced(file, base, storage, requested, frozen);
         }
@@ -1119,6 +1146,9 @@ impl Compiler {
         loop {
             self.readonly = qualifier;
             let (name, mut ty) = self.declarator(base)?;
+            if thread && (self.types.function(ty) || self.types.variable(ty)) {
+                return Err(self.err("invalid thread_local type"));
+            }
             let readonly = frozen || self.readonly;
             if frozen
                 && (self.types.function(ty)
@@ -1224,6 +1254,14 @@ impl Compiler {
                     ty = self.types.add(Type::Array(elem, count));
                 }
                 let n = self.types.size(ty);
+                let storage_bytes = if thread { thread_storage(n) } else { n };
+                let location = |offset| {
+                    if thread {
+                        Loc::Thread(offset)
+                    } else {
+                        Loc::Global(offset)
+                    }
+                };
                 let persistent = file || matches!(storage, Storage::External | Storage::Internal);
                 let loc = if let Type::Vla(_, bytes) = self.types[ty] {
                     if persistent || initialized && !(self.s() == "{" && self.next() == "}") {
@@ -1241,9 +1279,12 @@ impl Compiler {
                 } else if !persistent {
                     Loc::Local(self.slot(n)?)
                 } else if storage == Storage::Internal {
-                    Loc::Global(self.data(n)?)
+                    location(self.data(storage_bytes)?)
                 } else {
                     let sym = if let Some(sym) = self.globals.names.get(&name).copied() {
+                        if matches!(sym.loc, Loc::Thread(_)) != thread {
+                            return Err(self.err("conflicting thread_local declarations"));
+                        }
                         if !self.types.compatible(sym.ty, ty) {
                             return Err(
                                 self.err(&format!("conflicting global declaration for {name}"))
@@ -1251,9 +1292,9 @@ impl Compiler {
                         }
                         if n > 0
                             && self.types.size(sym.ty) == 0
-                            && let Loc::Global(old) = sym.loc
+                            && let Loc::Global(old) | Loc::Thread(old) = sym.loc
                         {
-                            let new = self.data(n)?;
+                            let new = self.data(storage_bytes)?;
                             for f in self
                                 .module
                                 .funcs
@@ -1269,7 +1310,7 @@ impl Compiler {
                             let sym = Symbol {
                                 readonly,
                                 ty,
-                                loc: Loc::Global(new),
+                                loc: location(new),
                             };
                             self.globals.names.insert(name.to_owned(), sym);
                             sym
@@ -1280,7 +1321,7 @@ impl Compiler {
                         let sym = Symbol {
                             readonly,
                             ty,
-                            loc: Loc::Global(self.data(n.max(1))?),
+                            loc: location(self.data(storage_bytes.max(1))?),
                         };
                         self.globals.names.insert(name.to_owned(), sym);
                         sym
@@ -1302,7 +1343,7 @@ impl Compiler {
                     .statics
                     .names
                     .insert(name.clone(), Symbol { ty, loc, readonly })
-                    && !matches!(old.loc, Loc::Global(_))
+                    && !matches!(old.loc, Loc::Global(_) | Loc::Thread(_))
                 {
                     return Err(self.err("conflicting object declaration"));
                 }
@@ -1312,7 +1353,7 @@ impl Compiler {
                     }
                     let addr = match loc {
                         Loc::Local(n) => Addr(n),
-                        Loc::Global(n) => Global(n),
+                        Loc::Global(n) | Loc::Thread(n) => Global(n),
                         _ => return Err(self.err("invalid object")),
                     };
                     if self.s() == "{" {

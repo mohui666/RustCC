@@ -30,6 +30,7 @@ enum Loc {
     Local(usize),
     Dynamic(usize),
     Global(usize),
+    Thread(usize),
     Function(usize),
 }
 #[derive(Clone, Copy, Debug)]
@@ -284,13 +285,17 @@ impl Compiler {
                 Loc::Function(id) => {
                     links.functions.insert(id);
                 }
-                Loc::Global(pos) => {
+                Loc::Global(pos) | Loc::Thread(pos) => {
                     links.objects.insert(
                         pos + self.module.zero_base(),
                         (
                             name.clone(),
                             self.defined.contains_key(name),
-                            self.types.size(sym.ty),
+                            if matches!(sym.loc, Loc::Thread(_)) {
+                                thread_storage(self.types.size(sym.ty))
+                            } else {
+                                self.types.size(sym.ty)
+                            },
                         ),
                     );
                 }
@@ -345,4 +350,11 @@ impl Compiler {
         });
         Ok(self.module)
     }
+}
+
+// A template and sixteen separately aligned slots. Each slot has a
+// generation token so reusing a thread ID resets its initial value.
+fn thread_storage(bytes: usize) -> usize {
+    let n = bytes.saturating_add(7) & !7;
+    n.saturating_add(n.saturating_add(8).saturating_mul(16))
 }

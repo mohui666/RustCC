@@ -456,3 +456,15 @@ fn atomic_record_linkage() -> Result {
         ),
     )
 }
+
+#[test]
+fn thread_local_linkage() -> Result {
+    cross_unit_test(
+        "thread-local",
+        "#include <threads.h>\nthread_local int value=8;
+        int worker(void *p){if(&value==p||value!=8)return 1;value++;thrd_yield();return value;}",
+        "#include <threads.h>\nextern thread_local int value; int worker(void *);
+        int main(){thrd_t t;int r;value=42;
+            return thrd_create(&t,worker,&value)||thrd_join(t,&r)||r!=9||value!=42;}",
+    )
+}

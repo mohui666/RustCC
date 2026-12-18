@@ -37,7 +37,8 @@ struct lconv {
     char int_p_cs_precedes,int_p_sep_by_space,int_n_cs_precedes,int_n_sep_by_space;
     char int_p_sign_posn,int_n_sign_posn;
 };
-int __rcc_errno;
+thread_local int __rcc_errno;
+_Atomic int __heap_lock;
 FILE __in, __out={1}, __err={2};
 unsigned __seed=1;
 __handler __signals[32];
@@ -54,6 +55,31 @@ struct lconv __locale;
 int __tmpnum;
 char __tmpname[32];
 char __datebuf[80];
+/* threads.h */
+typedef unsigned long thrd_t,tss_t;
+typedef int (*thrd_start_t)(void *);
+typedef void (*tss_dtor_t)(void *);
+typedef enum {mtx_plain=0,mtx_recursive=1,mtx_timed=2} __mutex_type;
+typedef enum {thrd_success,thrd_nomem,thrd_timedout,thrd_busy,thrd_error} __thread_status;
+typedef struct { _Atomic int state; } once_flag;
+typedef struct { _Atomic thrd_t owner; int type; unsigned depth; } mtx_t;
+typedef struct { _Atomic unsigned waiters; } cnd_t;
+struct __thread {
+    _Atomic int state,running;
+    _Atomic thrd_t token;
+    thrd_start_t start;
+    void *arg,*stack;
+    int result;
+    unsigned fp;
+    long context[6];
+};
+struct __thread __tasks[16]={{1,1,16}};
+_Atomic int __live=1;
+struct __key { _Atomic tss_t token; _Atomic(tss_dtor_t) dtor; };
+struct __key __keys[32];
+_Atomic unsigned long __generation;
+thread_local tss_t __key_id[32];
+thread_local void *__value[32];
 /*@*/
 int isupper(int c){return c>='A' && c<='Z';}
 /*@*/
@@ -132,7 +158,7 @@ char *strtok(char *s,const char *sep){
 /*@*/
 char *strerror(int n){if(n==0)return "Success";if(n==33)return "Domain error";if(n==34)return "Range error";if(n==2)return "No such file";return "Unknown error";}
 /*@*/
-void *malloc(size_t n){
+void *__rcc_allocate(size_t n){
     struct __alloc *p,**link=&__free;
     if(!__arena)__arena=(char *)__heap();
     if(n>524272UL){__rcc_errno=12;return 0;}
@@ -147,7 +173,20 @@ void *malloc(size_t n){
     p->n=n;__used+=n+sizeof(*p);return p+1;
 }
 /*@*/
-void free(void *ptr){struct __alloc *p;if(!ptr)return;p=(struct __alloc *)ptr-1;p->next=__free;__free=p;}
+void __rcc_lock_heap(void){while(__rcc_atomic_exchange(&__heap_lock,1))__rcc_yield();}
+/*@*/
+void *malloc(size_t n){
+    void *ptr;
+    __rcc_lock_heap();ptr=__rcc_allocate(n);__heap_lock=0;
+    return ptr;
+}
+/*@*/
+void free(void *ptr){
+    struct __alloc *p;
+    if(!ptr)return;
+    p=(struct __alloc *)ptr-1;
+    __rcc_lock_heap();p->next=__free;__free=p;__heap_lock=0;
+}
 /*@*/
 void *calloc(size_t n,size_t size){
     void *p;if(size&&n>~0UL/size)return 0;p=malloc(n*size);if(p)memset(p,0,n*size);return p;
@@ -1294,7 +1333,7 @@ float sqrtf(float x){return sqrt(x);}
 float fabsf(float x){return fabs(x);}
 /*@*/
 int timespec_get(struct timespec *t,int base){
-    if(base!=1)return 0;t->tv_sec=__time();t->tv_nsec=0;return 1;
+    return base==1&&t&&__rcc_now(t)==0?base:0;
 }
 /*@*/
 int at_quick_exit(__callback f){if(__nquick==32)return 1;__quick[__nquick++]=f;return 0;}
@@ -1320,9 +1359,7 @@ void free_sized(void *ptr,size_t size){free(ptr);}
 void free_aligned_sized(void *ptr,size_t alignment,size_t size){free(ptr);}
 /*@*/
 int timespec_getres(struct timespec *t,int base){
-    if(base!=1)return 0;
-    if(t){t->tv_sec=1;t->tv_nsec=0;}
-    return base;
+    return base==1&&(!t||__rcc_resolution(t)==0)?base:0;
 }
 /*@*/
 unsigned long __rcc_bits(unsigned long x,int width,int op){
@@ -2348,3 +2385,223 @@ bool atomic_flag_test_and_set_explicit(volatile atomic_flag *p,memory_order orde
 void atomic_flag_clear(volatile atomic_flag *p){__rcc_atomic_store(&p->__state,false);}
 /*@*/
 void atomic_flag_clear_explicit(volatile atomic_flag *p,memory_order order){__rcc_atomic_store(&p->__state,false);}
+
+/*@*/
+thrd_t thrd_current(void){return __rcc_thread_id();}
+/*@*/
+int thrd_equal(thrd_t a,thrd_t b){return a==b;}
+/*@*/
+void __rcc_thread_main(thrd_t id){
+    struct __thread *t=&__tasks[id&15];
+    while(t->state<0)__rcc_yield();
+    __rcc_setfp(t->fp);
+    thrd_exit(t->start(t->arg));
+}
+/*@*/
+int thrd_create(thrd_t *out,thrd_start_t start,void *arg){
+    unsigned i;
+    for(i=1;i<16;i++){
+        struct __thread *t=&__tasks[i];
+        int state=t->state;
+        thrd_t id;
+        if(state!=0&&(state!=3||t->running))continue;
+        if(!__rcc_atomic_compare(&t->state,&state,-1))continue;
+        if(state==3&&t->running){t->state=3;continue;}
+        if(__rcc_parallel())t->stack=(char *)__heap()+524288UL*(i+1);
+        else if(!t->stack){
+            char *p=malloc(24576);
+            if(!p){t->state=0;return thrd_nomem;}
+            t->stack=p+24576;
+        }
+        id=(t->token&~15UL)+16+i;
+        t->token=id;t->start=start;t->arg=arg;t->context[0]=0;
+        t->fp=__rcc_getfp();
+        t->running=1;
+        ++__live;
+        if(__rcc_parallel()&&__rcc_spawn(__rcc_thread_main,id,t->stack,&t->running)<0){
+            --__live;t->running=0;t->state=0;return thrd_error;
+        }
+        if(!__rcc_parallel())__rcc_scheduler(thrd_yield);
+        *out=id;t->state=1;
+        return thrd_success;
+    }
+    return thrd_nomem;
+}
+/*@*/
+void thrd_yield(void){
+    unsigned from=thrd_current()&15,i=(from+1)&15;
+    if(__rcc_parallel()){__rcc_yield();return;}
+    while(i!=from&&!__tasks[i].running)i=(i+1)&15;
+    if(i!=from){
+        struct __thread *t=&__tasks[i];
+        __rcc_context(__tasks[from].context,t->context,t->stack,t->token,__rcc_thread_main);
+    }
+}
+/*@*/
+int thrd_detach(thrd_t id){
+    struct __thread *t=&__tasks[id&15];
+    int state=1;
+    if(t->token!=id||!__rcc_atomic_compare(&t->state,&state,3))return thrd_error;
+    return thrd_success;
+}
+/*@*/
+int thrd_join(thrd_t id,int *res){
+    struct __thread *t=&__tasks[id&15];
+    int state=1,tid;
+    if(id==thrd_current()||t->token!=id||!__rcc_atomic_compare(&t->state,&state,2))return thrd_error;
+    while((tid=t->running)!=0){
+        if(__rcc_parallel()&&(id&15))__rcc_wait_thread(&t->running,tid);
+        else thrd_yield();
+    }
+    if(res)*res=t->result;
+    t->state=0;
+    return thrd_success;
+}
+/*@*/
+int tss_create(tss_t *key,tss_dtor_t dtor){
+    int i;
+    for(i=0;i<32;i++){
+        tss_t empty=0,id;
+        if(!__rcc_atomic_compare(&__keys[i].token,&empty,~0UL))continue;
+        id=(++__generation<<5)|i;
+        __keys[i].dtor=dtor;__keys[i].token=id;*key=id;
+        return thrd_success;
+    }
+    return thrd_error;
+}
+/*@*/
+void tss_delete(tss_t key){tss_t old=key;__rcc_atomic_compare(&__keys[key&31].token,&old,0);}
+/*@*/
+int tss_set(tss_t key,void *v){
+    int i=key&31;
+    if(!key||__keys[i].token!=key)return thrd_error;
+    __key_id[i]=key;__value[i]=v;
+    return thrd_success;
+}
+/*@*/
+void *tss_get(tss_t key){
+    int i=key&31;
+    return __key_id[i]==key&&__keys[i].token==key?__value[i]:0;
+}
+/*@*/
+[[noreturn]] void thrd_exit(int res){
+    int i,pass,any;
+    unsigned slot=thrd_current()&15;
+    struct __thread *t=&__tasks[slot];
+    for(pass=0;pass<4;pass++){
+        any=0;
+        for(i=0;i<32;i++){
+            void *v=__value[i];
+            if(v&&__key_id[i]==__keys[i].token){
+                tss_dtor_t dtor=__keys[i].dtor;
+                if(dtor){__value[i]=0;dtor(v);any=1;}
+            }
+        }
+        if(!any)break;
+    }
+    t->result=res;
+    if(--__live==0)exit(0);
+    if(__rcc_parallel()){
+        if(!slot)t->running=0;
+        __rcc_thread_exit();
+    }
+    t->running=0;
+    for(;;)thrd_yield();
+}
+/*@*/
+int __rcc_expired(const struct timespec *ts){
+    struct timespec now;
+    if(!ts)return 0;
+    if(timespec_get(&now,1)!=1)return 1;
+    return now.tv_sec>ts->tv_sec||(now.tv_sec==ts->tv_sec&&now.tv_nsec>=ts->tv_nsec);
+}
+/*@*/
+int thrd_sleep(const struct timespec *duration,struct timespec *remaining){
+    struct timespec end;
+    long r;
+    if(!duration||duration->tv_sec<0||duration->tv_nsec<0||duration->tv_nsec>=1000000000)return -2;
+    if(__rcc_parallel()){
+        r=__rcc_sleep(duration,remaining);
+        return r==0?0:r==-4?-1:-2;
+    }
+    if(!timespec_get(&end,1))return -2;
+    if(duration->tv_sec>9223372036854775806L-end.tv_sec)return -2;
+    end.tv_sec+=duration->tv_sec;end.tv_nsec+=duration->tv_nsec;
+    if(end.tv_nsec>=1000000000){end.tv_sec++;end.tv_nsec-=1000000000;}
+    while(!__rcc_expired(&end))thrd_yield();
+    return 0;
+}
+/*@*/
+void call_once(once_flag *flag,__callback cb){
+    int expected=0;
+    if(__rcc_atomic_compare(&flag->state,&expected,1)){cb();flag->state=2;}
+    else while(flag->state!=2)thrd_yield();
+}
+/*@*/
+int mtx_init(mtx_t *m,int type){
+    if(type&~3)return thrd_error;
+    m->type=type;m->depth=0;m->owner=0;
+    return thrd_success;
+}
+/*@*/
+void mtx_destroy(mtx_t *m){m->owner=0;}
+/*@*/
+int mtx_trylock(mtx_t *m){
+    thrd_t id=thrd_current(),free_id=0;
+    if(__rcc_atomic_compare(&m->owner,&free_id,id))m->depth=1;
+    else if(free_id==id&&(m->type&mtx_recursive)){
+        if(m->depth==~0U)return thrd_error;
+        m->depth++;
+    }else return thrd_busy;
+    return thrd_success;
+}
+/*@*/
+int mtx_lock(mtx_t *m){
+    int r;
+    while((r=mtx_trylock(m))==thrd_busy)thrd_yield();
+    return r;
+}
+/*@*/
+int mtx_timedlock(mtx_t *m,const struct timespec *ts){
+    int r;
+    while((r=mtx_trylock(m))==thrd_busy){
+        if(__rcc_expired(ts))return thrd_timedout;
+        thrd_yield();
+    }
+    return r;
+}
+/*@*/
+int mtx_unlock(mtx_t *m){
+    if(m->owner!=thrd_current())return thrd_error;
+    if(!--m->depth)m->owner=0;
+    return thrd_success;
+}
+/*@*/
+int cnd_init(cnd_t *c){c->waiters=0;return thrd_success;}
+/*@*/
+void cnd_destroy(cnd_t *c){c->waiters=0;}
+/*@*/
+int cnd_broadcast(cnd_t *c){c->waiters=0;return thrd_success;}
+/*@*/
+int cnd_signal(cnd_t *c){
+    unsigned mask=c->waiters;
+    while(mask&&!__rcc_atomic_compare(&c->waiters,&mask,mask&(mask-1))){}
+    return thrd_success;
+}
+/*@*/
+int cnd_timedwait(cnd_t *c,mtx_t *m,const struct timespec *ts){
+    unsigned bit=1U<<(thrd_current()&15);
+    int r=thrd_success;
+    __rcc_atomic_or(&c->waiters,bit);
+    if(mtx_unlock(m)!=thrd_success){__rcc_atomic_and(&c->waiters,~bit);return thrd_error;}
+    while(c->waiters&bit){
+        if(__rcc_expired(ts)){
+            if(__rcc_atomic_and(&c->waiters,~bit)&bit)r=thrd_timedout;
+            break;
+        }
+        thrd_yield();
+    }
+    return mtx_lock(m)==thrd_success?r:thrd_error;
+}
+/*@*/
+int cnd_wait(cnd_t *c,mtx_t *m){return cnd_timedwait(c,m,0);}

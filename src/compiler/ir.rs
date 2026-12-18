@@ -170,6 +170,17 @@ impl B {
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Sys {
+    Thread,
+    Parallel,
+    Spawn,
+    ThreadExit,
+    Yield,
+    Context,
+    Scheduler,
+    WaitThread,
+    Now,
+    Resolution,
+    Sleep,
     GetFp,
     SetFp,
     Read,
@@ -215,6 +226,7 @@ pub enum Bytes {
 pub enum Op {
     Memory(Bytes),
     Atomic(A),
+    ThreadLocal(usize),
     Kst(i64),
     LeadingZeros,
     Addr(usize),
@@ -258,6 +270,7 @@ pub struct Function {
     pub frame: usize,
     pub labels: usize,
     pub volatile: bool,
+    pub runtime: bool,
     pub ops: Vec<Op>,
 }
 impl Function {
@@ -556,6 +569,15 @@ impl Module {
     /// floating environment or other process state is allowed in the proof.
     pub fn memoize_recursion(&mut self) {
         use Op::*;
+        // The memo table is shared static storage. Do not introduce
+        // unsynchronized writes into otherwise pure threaded code.
+        if self
+            .funcs
+            .iter()
+            .any(|f| f.runtime && f.name == "thrd_create")
+        {
+            return;
+        }
         const LINES: usize = 64;
         let zero = self.zero_base();
         for (id, f) in self.funcs.iter_mut().enumerate() {

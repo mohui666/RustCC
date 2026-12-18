@@ -10,20 +10,35 @@ struct Frame {
     base: usize,
     end: usize,
     va: usize,
+    discard: bool,
+}
+struct Task {
+    stack: Vec<i64>,
+    calls: Vec<Frame>,
+    sp: usize,
+    limit: usize,
+    thread: i64,
+    fp: i64,
 }
 struct Vm<'a> {
     module: &'a Module,
     labels: Vec<Vec<usize>>,
     mem: Vec<u8>,
+    sp: usize,
+    limit: usize,
+    thread: i64,
+    tasks: BTreeMap<usize, Task>,
     stack: Vec<i64>,
     calls: Vec<Frame>,
     out: Vec<u8>,
     heap: usize,
     fds: BTreeMap<i64, (Vec<u8>, usize)>,
     files: BTreeMap<Vec<u8>, Vec<u8>>,
-    jumps: BTreeMap<usize, (Vec<Frame>, Vec<i64>)>,
+    jumps: BTreeMap<usize, Task>,
     process: [i64; 3],
     steps: u64,
+    scheduler: Option<usize>,
+    next_tick: u64,
     fp: i64,
     started: std::time::Instant,
 }
@@ -78,6 +93,10 @@ pub fn run(m: &Module, argv: &[String]) -> Result<(i32, Vec<u8>)> {
         module: m,
         process,
         labels,
+        sp: mem.len(),
+        limit: 128 * 1024 * 1024,
+        thread: 16,
+        tasks: BTreeMap::new(),
         mem,
         stack: Vec::new(),
         calls: Vec::new(),
@@ -87,6 +106,8 @@ pub fn run(m: &Module, argv: &[String]) -> Result<(i32, Vec<u8>)> {
         files: BTreeMap::new(),
         jumps: BTreeMap::new(),
         steps: 0,
+        scheduler: None,
+        next_tick: 0,
         fp: 0x1f80,
         started: std::time::Instant::now(),
     };
@@ -150,14 +171,61 @@ impl Vm<'_> {
         let end = bytes.iter().position(|&x| x == 0).ok_or_else(fault)?;
         Ok(bytes[..end].to_vec())
     }
-    fn enter(&mut self, id: usize, argc: usize, indirect: bool) -> Result<()> {
-        let f = self.module.funcs.get(id).ok_or_else(fault)?;
-        let base = self.mem.len();
-        let end = base + argc * 8 + 8 + f.frame;
-        if self.calls.len() >= 4096 || end > 128 * 1024 * 1024 {
+    // All stacks share one address space. Worker stacks live in their
+    // reserved ranges in the arena and must not truncate another stack.
+    fn grow_stack(&mut self, end: usize) -> Result<()> {
+        if end > self.limit {
             return Err(error(0, "interpreter stack exhausted"));
         }
-        self.mem.resize(end, 0);
+        if self.mem.len() < end {
+            self.mem.resize(end, 0);
+        }
+        self.mem[self.sp..end].fill(0);
+        self.sp = end;
+        Ok(())
+    }
+    fn switch(&mut self) -> Result<()> {
+        let entry = self.ptr()?.checked_sub(1).ok_or_else(fault)?;
+        let thread = self.pop()?;
+        let top = self.ptr()?;
+        let to = self.ptr()?;
+        let from = self.ptr()?;
+        self.push(0);
+        self.tasks.insert(
+            from,
+            Task {
+                calls: core::mem::take(&mut self.calls),
+                stack: core::mem::take(&mut self.stack),
+                sp: self.sp,
+                limit: self.limit,
+                thread: self.thread,
+                fp: self.fp,
+            },
+        );
+        self.thread = thread;
+        if let Some(t) = self.tasks.remove(&to).filter(|t| t.thread == thread) {
+            self.sp = t.sp;
+            self.limit = t.limit;
+            self.calls = t.calls;
+            self.stack = t.stack;
+            self.fp = t.fp;
+        } else {
+            self.sp = top.checked_sub(24576).ok_or_else(fault)?;
+            self.range(self.sp, 24576)?;
+            self.limit = top;
+            self.push(thread);
+            self.enter(entry, 1, false)?;
+        }
+        Ok(())
+    }
+    fn enter(&mut self, id: usize, argc: usize, indirect: bool) -> Result<()> {
+        let f = self.module.funcs.get(id).ok_or_else(fault)?;
+        let base = self.sp;
+        let end = base + argc * 8 + 8 + f.frame;
+        if self.calls.len() >= 4096 {
+            return Err(error(0, "interpreter stack exhausted"));
+        }
+        self.grow_stack(end)?;
         let start = self.stack.len().checked_sub(argc).ok_or_else(fault)?;
         for i in 0..argc {
             let arg = self.stack[start + i];
@@ -175,6 +243,7 @@ impl Vm<'_> {
             base,
             end,
             va,
+            discard: false,
         });
         Ok(())
     }
@@ -196,6 +265,17 @@ impl Vm<'_> {
                 }
                 Addr(n) => self.push((f.end - n) as i64),
                 Global(n) => self.push(n as i64),
+                ThreadLocal(n) => {
+                    let src = self.ptr()?;
+                    let p = src + (n + 8) * ((self.thread as usize & 15) + 1);
+                    if self.read(p - 8, K::UL)? != self.thread {
+                        let bytes = self.range(src, n)?;
+                        self.range(p, n)?;
+                        self.mem.copy_within(bytes, p);
+                        self.write(p - 8, K::UL, self.thread)?;
+                    }
+                    self.push(p as i64);
+                }
                 Func(n) => self.push(n as i64 + 1),
                 Va => self.push(f.va as i64),
                 Load(k) => {
@@ -211,20 +291,20 @@ impl Vm<'_> {
                 }
                 StackAlloc(slot) => {
                     let bytes = self.ptr()?;
-                    let base = self.mem.len();
-                    if bytes == 0 || bytes > 16 * 1024 * 1024 || base + bytes > 128 * 1024 * 1024 {
+                    let base = self.sp;
+                    if bytes == 0 || bytes > 16 * 1024 * 1024 {
                         return Err(fault());
                     }
-                    self.mem.resize(base + bytes.next_multiple_of(16), 0);
+                    self.grow_stack(base + bytes.next_multiple_of(16))?;
                     self.write(f.end - slot, K::UL, base as i64)?;
                     self.write(f.end - slot + 8, K::UL, bytes as i64)?;
                 }
                 StackFree(slot) => {
                     let base = offset(self.read(f.end - slot, K::UL)?)?;
-                    if base < f.end || base > self.mem.len() {
+                    if base < f.end || base > self.sp {
                         return Err(fault());
                     }
-                    self.mem.truncate(base);
+                    self.sp = base;
                 }
                 ZeroVla(slot) => {
                     let p = offset(self.read(f.end - slot, K::UL)?)?;
@@ -374,7 +454,17 @@ impl Vm<'_> {
                 Label(_) => {}
                 Jz(n) | Jump(n) => {
                     if matches!(op, Jump(_)) || self.pop()? == 0 {
-                        self.calls.last_mut().ok_or_else(fault)?.pc = self.labels[f.id][n] + 1;
+                        let next = self.labels[f.id][n] + 1;
+                        self.calls.last_mut().ok_or_else(fault)?.pc = next;
+                        if next <= f.pc
+                            && self.steps >= self.next_tick
+                            && let Some(entry) = self.scheduler
+                            && !self.module.funcs[f.id].runtime
+                        {
+                            self.next_tick = self.steps + 1024;
+                            self.enter(entry, 0, false)?;
+                            self.calls.last_mut().ok_or_else(fault)?.discard = true;
+                        }
                     }
                 }
                 Call(n) | Direct(_, n) => {
@@ -399,28 +489,43 @@ impl Vm<'_> {
                         self.mem.copy_within(src, dest);
                         result = dest as i64;
                     }
-                    self.mem.truncate(f.base);
+                    self.sp = f.base;
                     self.calls.pop();
                     if self.calls.is_empty() {
                         return Ok((result, false));
                     }
-                    self.push(result);
+                    if !f.discard {
+                        self.push(result);
+                    }
                 }
+                Trap(Sys::Context) => self.switch()?,
                 Trap(Sys::Exit) => return Ok((self.pop()?, true)),
                 Trap(Sys::Save) => {
                     let p = self.ptr()?;
-                    self.jumps
-                        .insert(p, (self.calls.to_vec(), self.stack.to_vec()));
+                    self.jumps.insert(
+                        p,
+                        Task {
+                            calls: self.calls.to_vec(),
+                            stack: self.stack.to_vec(),
+                            sp: self.sp,
+                            limit: self.limit,
+                            thread: self.thread,
+                            fp: self.fp,
+                        },
+                    );
                     self.push(0);
                 }
                 Trap(Sys::Restore) => {
                     let v = self.pop()?;
                     let p = self.ptr()?;
-                    let (calls, stack) = self.jumps.get(&p).ok_or_else(fault)?;
-                    let end = calls.last().ok_or_else(fault)?.end;
-                    self.mem.truncate(end);
-                    self.calls = calls.to_vec();
-                    self.stack = stack.to_vec();
+                    let t = self
+                        .jumps
+                        .get(&p)
+                        .filter(|t| t.thread == self.thread)
+                        .ok_or_else(fault)?;
+                    self.sp = t.sp;
+                    self.calls = t.calls.to_vec();
+                    self.stack = t.stack.to_vec();
                     self.push(if v == 0 { 1 } else { v });
                 }
                 Trap(sys) => {
@@ -432,6 +537,32 @@ impl Vm<'_> {
     }
     fn trap(&mut self, sys: Sys) -> Result<i64> {
         match sys {
+            Sys::Scheduler => {
+                self.scheduler = Some(self.ptr()?.checked_sub(1).ok_or_else(fault)?);
+                Ok(0)
+            }
+            Sys::Thread => Ok(self.thread),
+            Sys::Parallel => Ok(0),
+            Sys::Yield => {
+                std::thread::yield_now();
+                Ok(0)
+            }
+            Sys::Resolution => {
+                let p = self.ptr()?;
+                self.write(p, K::L, 0)?;
+                self.write(p + 8, K::L, 1)?;
+                Ok(0)
+            }
+            Sys::Now => {
+                let p = self.ptr()?;
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_err(|_| fault())?;
+                self.write(p, K::L, now.as_secs() as i64)?;
+                self.write(p + 8, K::L, i64::from(now.subsec_nanos()))?;
+                Ok(0)
+            }
+            Sys::Spawn | Sys::WaitThread | Sys::Sleep | Sys::ThreadExit => Err(fault()),
             Sys::GetFp => Ok(self.fp),
             Sys::SetFp => {
                 self.fp = (self.pop()? & 0x603d) | 0x1f80;

@@ -258,5 +258,23 @@
 | ordinary object atomic access | 7.17.7 | reject `expected pointer to atomic object` | PASS |
 | atomic const store | 7.17.7 | reject `cannot modify const atomic object` | PASS |
 | atomic comparison types | 7.17.7 | reject `incompatible expected pointer` | PASS |
+| thread storage duration | 6.2.4 | run | PASS |
+| thread storage block scope | 6.7.1 | reject `block thread_local requires static or extern` | PASS |
+| thread storage type | 6.7.1 | reject `invalid thread_local type` | PASS |
+| thread storage mismatch | 6.7.1 | reject `conflicting thread_local declarations` | PASS |
+| thread header | 7.28.1 | run | PASS |
+| thread join and identity | 7.28.5 | run | PASS |
+| thread local template reuse | 6.2.4, 7.28.5 | run | PASS |
+| thread floating environment | 7.6, 7.28.5 | run | PASS |
+| concurrent once and atomic update | 7.17, 7.28.2 | run | PASS |
+| thread condition signal and broadcast | 7.28.3 | run | PASS |
+| condition wait reacquires mutex | 7.28.3.5 | run | PASS |
+| thread recursive lock and deadline | 7.28.4 | run | PASS |
+| thread detach | 7.28.5.3 | run | PASS |
+| thread storage destructor iterations | 7.28.5.5 | run | PASS |
+| last thread exits normally | 7.28.5.5 | run | PASS |
+| thread sleep and resolution | 7.28.5.7, 7.29.2 | run | PASS |
+| thread key reuse | 7.28.6 | run | PASS |
+| thread progress during atomic polling | 5.1.2.5, 7.28.5 | run | PASS |
 
-256 / 256 matched expectations.
+274 / 274 matched expectations.

@@ -88,6 +88,8 @@ shutdown
 
 [`<stdatomic.h>`](../src/libc/include/stdatomic.h) 和 `_Atomic` 共用同一套[原子操作](../src/compiler/parser/atomic.rs)。目标机上自然对齐的标量操作无锁。复合赋值采用原子加法或比较交换重试，操作数只求值一次。结构体使用整个可执行文件共享的锁。当前各内存序统一加强为顺序一致，弱比较交换采用强比较交换实现。
 
+[`<threads.h>`](../src/libc/include/threads.h) 提供线程、互斥锁、条件变量、一次初始化和线程专属存储。Linux 通过 [`clone`](https://man7.org/linux/man-pages/man2/clone.2.html) 创建共享地址空间的内核线程，通过 futex 等待其退出。RustLinux 与解释器使用独立的线程栈协作调度，在等待、主动让出和用户循环回跳时切换。[`thread_local`](../src/compiler/native/threads.rs) 按线程代次从模板初始化，`errno`、线程专属数据和浮点环境彼此隔离。每个进程支持主线程和最多 15 个工作线程、32 个线程专属键，退出时最多执行四轮析构。Linux 工作线程栈为 512 KiB，RustLinux 和解释器为 24 KiB。
+
 [标准库导出表](../src/libc/exports.tsv)按头文件划分作用域。[构建脚本](../scripts/build.rs)生成函数依赖表、位操作函数和泛型数学分派。编译时只选取源文件提到的函数及其传递依赖。
 
 ```sh
@@ -113,5 +115,5 @@ cargo test --offline --locked
 ## 仍有限制
 
 - 实现尚未覆盖全部 C23 约束、属性语义和库行为。整数精度上限为 64 位，`long double` 使用二进制双精度。部分环境、超越函数和格式转换仍需边界验证。
-- 由 `__STDC_NO_THREADS__`、`__STDC_NO_COMPLEX__` 标识暂缺的可选设施。区域设置与多字节转换主要面向 C locale。
+- `__STDC_NO_COMPLEX__` 标识暂缺的复数支持。区域设置与多字节转换主要面向 C locale。
 - 生成目标限于 x86-64。RustCC 目标文件采用自有调用约定，与系统编译器的目标文件不能混用。RustLinux 编译器受客体地址空间、内存分配及文件系统限制。

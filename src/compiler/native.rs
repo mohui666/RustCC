@@ -9,6 +9,7 @@ mod loops;
 #[cfg(not(target_os = "none"))]
 pub mod object;
 mod registers;
+mod threads;
 mod vector;
 const BASE: usize = 0x40000000;
 const PAGE: usize = 4096;
@@ -27,6 +28,7 @@ struct Encoder {
     target: Target,
     heap: usize,
     needs_heap: bool,
+    cooperative: bool,
     variadic: Vec<bool>,
     incoming: usize,
     result_slot: usize,
@@ -39,6 +41,8 @@ pub fn emit(m: &Module, target: Target) -> Result<Vec<u8>> {
         target,
         heap: m.memory_size().next_multiple_of(16),
         needs_heap: false,
+        cooperative: target == Target::RustLinux
+            && m.funcs.iter().any(|f| f.runtime && f.name == "thrd_create"),
         variadic: m
             .funcs
             .iter()
@@ -104,6 +108,7 @@ fn startup(
         e.raw(&[0x49, 0x89, 0xfc, 0x49, 0x89, 0xf5, 0x49, 0x89, 0xd6]);
     }
     e.cpu_features();
+    e.raw(&[0xbb, 16, 0, 0, 0]); // RBX is the main thread token.
     for i in 0..inits {
         e.direct(i, 0);
     }
@@ -125,7 +130,7 @@ fn startup(
         e.direct(f, 0);
     }
     e.raw(&[0x5f]);
-    e.syscall(60, 1);
+    e.syscall(231, 1);
     e.raw(&[0x0f, 0x0b]);
     Ok(())
 }
@@ -356,6 +361,7 @@ impl Encoder {
             }
             match op {
                 Atomic(a) => self.atomic(a),
+                ThreadLocal(n) => self.thread_local(n),
                 Memory(op) => self.byte_operation(op),
                 LeadingZeros => {
                     // BSR is part of baseline x86-64. Its zero operand
@@ -582,6 +588,9 @@ impl Encoder {
                     if matches!(op, Jz(_)) {
                         self.raw(&[0x48, 0x85, 0xc0, 0x0f, 0x84]);
                     } else {
+                        if self.cooperative && !f.runtime && dest[n] != 0 {
+                            self.schedule_point();
+                        }
                         self.raw(&[0xe9]);
                     }
                     branches.push((self.hole(), n));
@@ -747,6 +756,8 @@ impl Encoder {
     fn trap(&mut self, s: Sys) {
         use Sys::*;
         match s {
+            Thread | Parallel | Spawn | ThreadExit | Yield | Context | WaitThread | Now
+            | Resolution | Sleep | Scheduler => self.thread_op(s),
             Heap => {
                 self.needs_heap = true;
                 self.global(self.heap);
@@ -813,7 +824,7 @@ impl Encoder {
                 match s {
                     Close => self.syscall(3, 6),
                     Delete => self.syscall(87, 10),
-                    _ => self.syscall(60, 1),
+                    _ => self.syscall(231, 1),
                 }
             }
         }

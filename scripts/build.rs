@@ -136,8 +136,11 @@ fn main() {
     // hot path. Neither target needs a filesystem or a C compiler for libc.
     let mut chunks = runtime.split("/*@*/");
     let globals = chunks.next().unwrap().split_once("*/").unwrap().1;
+    let (globals, threads) = globals.split_once("/* threads.h */").unwrap();
     assert!(
-        !["/*", "//", "#"].iter().any(|s| globals.contains(s)),
+        !["/*", "//", "#"]
+            .iter()
+            .any(|s| globals.contains(s) || threads.contains(s)),
         "the runtime prelude must contain plain C tokens"
     );
     let mut functions = std::collections::BTreeMap::new();
@@ -210,8 +213,9 @@ fn main() {
         .enumerate()
         .map(|(i, n)| (n, i))
         .collect();
-    let mut table =
-        format!("const GLOBALS:&str={globals:?};\nconst FUNCTIONS:&[RuntimeFunction]=&[\n");
+    let mut table = format!(
+        "const GLOBALS:&str={globals:?};\nconst THREAD_GLOBALS:&str={threads:?};\nconst FUNCTIONS:&[RuntimeFunction]=&[\n"
+    );
     let dependencies = |body: &str, name: &str| {
         let deps: std::collections::BTreeSet<_> = body
             .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
