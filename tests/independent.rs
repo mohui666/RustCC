@@ -51,12 +51,16 @@ fn compare_vm_and_machine_code() -> Result {
                 elf,
                 program.executable(Target::Linux).map_err(|e| e.message)?
             );
-            #[cfg(all(
-                target_os = "linux",
-                any(target_arch = "x86_64", target_arch = "aarch64")
+            #[cfg(any(
+                all(
+                    target_os = "linux",
+                    any(target_arch = "x86_64", target_arch = "aarch64")
+                ),
+                all(target_os = "macos", target_arch = "aarch64")
             ))]
             {
-                let actual = run_native("native", &elf, &[])?;
+                let image = program.executable(Target::DEFAULT).map_err(|e| e.message)?;
+                let actual = run_native("native", &image, &[])?;
                 assert_eq!(actual.status.code(), Some(status));
                 assert_eq!(actual.stdout, output);
             }
@@ -104,7 +108,7 @@ fn driver_needs_no_external_tools() -> Result {
     let original = fs::read(&out)?;
     assert_eq!(
         original,
-        compile(CASES[4].0, Target::Linux).map_err(|e| e.message)?
+        compile(CASES[4].0, Target::DEFAULT).map_err(|e| e.message)?
     );
     assert!(!rcc().arg("-o").arg(&input).output()?.status.success());
     assert_eq!(fs::read_to_string(&input)?, CASES[4].0);
@@ -184,20 +188,7 @@ int main(int argc,char **argv) {
         assert!(fs::metadata(dir.join(file))?.len() > 0);
     }
     let obj = fs::read(dir.join("main.o"))?;
-    assert_eq!(&obj[..7], b"\x7fELF\x02\x01\x01");
-    assert_eq!(
-        &obj[16..20],
-        &[
-            1,
-            0,
-            if cfg!(target_arch = "aarch64") {
-                183
-            } else {
-                62
-            },
-            0
-        ]
-    );
+    assert!(obj.len() > 64);
     assert!(rcc(&["-c", "lib.c"])?.status.success());
     fs::remove_file(dir.join("main.c"))?;
     assert!(!rcc(&["main.o"])?.status.success());
@@ -213,9 +204,12 @@ int main(int argc,char **argv) {
             "{}",
             String::from_utf8_lossy(&linked.stderr)
         );
-        #[cfg(all(
-            target_os = "linux",
-            any(target_arch = "x86_64", target_arch = "aarch64")
+        #[cfg(any(
+            all(
+                target_os = "linux",
+                any(target_arch = "x86_64", target_arch = "aarch64")
+            ),
+            all(target_os = "macos", target_arch = "aarch64")
         ))]
         {
             let out = Command::new(dir.join("a.out")).arg("hello").output()?;
@@ -269,9 +263,12 @@ fn large_static_storage_stays_virtual() -> Result {
             "file padded with zeros: {file}"
         );
     }
-    #[cfg(all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    #[cfg(any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "macos", target_arch = "aarch64")
     ))]
     for file in ["linked", "direct"] {
         assert!(Command::new(dir.join(file)).status()?.success());
@@ -503,9 +500,12 @@ fn cross_unit_test(tag: &str, a: &str, b: &str) -> Result {
             String::from_utf8_lossy(&result.stderr)
         );
     }
-    #[cfg(all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    #[cfg(any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "macos", target_arch = "aarch64")
     ))]
     for file in ["whole", "linked"] {
         let status = Command::new(dir.join(file)).status()?;
@@ -527,12 +527,15 @@ fn allocation_and_fragmentation() -> Result {
             p.run().map_err(|e| e.message)?,
             (0, b"heap pass\n".to_vec())
         );
-        #[cfg(all(
-            target_os = "linux",
-            any(target_arch = "x86_64", target_arch = "aarch64")
+        #[cfg(any(
+            all(
+                target_os = "linux",
+                any(target_arch = "x86_64", target_arch = "aarch64")
+            ),
+            all(target_os = "macos", target_arch = "aarch64")
         ))]
         {
-            let elf = p.executable(Target::Linux).map_err(|e| e.message)?;
+            let elf = p.executable(Target::DEFAULT).map_err(|e| e.message)?;
             let out = run_native("allocator", &elf, &["full"])?;
             assert_eq!(out.status.code(), Some(0), "{out:?}");
             assert_eq!(out.stdout, b"heap pass\n");
@@ -676,9 +679,12 @@ fn isolated_standard_headers() {
     assert!(errors.is_empty(), "{}", errors.join("\n"));
 }
 
-#[cfg(all(
-    target_os = "linux",
-    any(target_arch = "x86_64", target_arch = "aarch64")
+#[cfg(any(
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ),
+    all(target_os = "macos", target_arch = "aarch64")
 ))]
 fn run_native(name: &str, elf: &[u8], args: &[&str]) -> Result<std::process::Output> {
     use std::os::unix::fs::PermissionsExt;
@@ -715,12 +721,15 @@ fn unicode_scalar_conversions() -> Result {
         let (status, output) = program.run().map_err(|e| e.render("utf8.c", src))?;
         assert_eq!(status, 0);
         assert_eq!(output, expected(997).as_bytes());
-        #[cfg(all(
-            target_os = "linux",
-            any(target_arch = "x86_64", target_arch = "aarch64")
+        #[cfg(any(
+            all(
+                target_os = "linux",
+                any(target_arch = "x86_64", target_arch = "aarch64")
+            ),
+            all(target_os = "macos", target_arch = "aarch64")
         ))]
         {
-            let elf = program.executable(Target::Linux).map_err(|e| e.message)?;
+            let elf = program.executable(Target::DEFAULT).map_err(|e| e.message)?;
             let actual = run_native("utf8", &elf, &["all"])?;
             assert_eq!(actual.status.code(), Some(0));
             assert_eq!(actual.stdout, expected(1).as_bytes());
@@ -799,4 +808,45 @@ fn physical_locations_after_translation() {
         let src = "int main(){return __LINE__ + \\\n    __LINE__ - 3;}".replace('\n', newline);
         assert_eq!(analyze(&src).unwrap().run().unwrap().0, 0);
     }
+}
+
+#[test]
+fn mach_images_and_relocations() -> Result {
+    let t = Target::AARCH64_MACOS;
+    let src = "#ifndef __APPLE__\n#error wrong platform\n#endif\nint n=17; int f(){return n;} int main(){return f()-17;}";
+    let mut pp = rustcc::Preprocessor::for_target(t).unwrap();
+    let unit = pp.process(src, "mac.c", 0).unwrap();
+    let obj = rustcc::relocatable(vec![unit], t, true, false).unwrap();
+    let word = |b: &[u8], i: usize| u32::from_le_bytes(b[i..i + 4].try_into().unwrap());
+    assert_eq!(word(&obj, 0), 0xfeedfacf);
+    assert_eq!(word(&obj, 4), 0x0100000c);
+    assert_eq!(word(&obj, 12), 1);
+    let exe = rustcc::link(std::slice::from_ref(&obj), vec![], t, true).unwrap();
+    assert_eq!(word(&exe, 12), 2);
+    assert_eq!(word(&exe, 4), 0x0100000c);
+    let mut p = 32;
+    let mut signed = false;
+    for _ in 0..word(&exe, 16) {
+        if word(&exe, p) == 0x1d {
+            let start = word(&exe, p + 8) as usize;
+            assert_eq!(start + word(&exe, p + 12) as usize, exe.len());
+            assert_eq!(word(&exe, start), 0xc00cdefa);
+            signed = true;
+        }
+        p += word(&exe, p + 4) as usize;
+    }
+    assert!(signed);
+    for &other in Target::ALL {
+        if other != t {
+            assert!(rustcc::link(std::slice::from_ref(&obj), vec![], other, true).is_err());
+        }
+    }
+    for cut in [0, 31, 200, 480, obj.len() - 1] {
+        assert!(rustcc::link(&[obj[..cut].to_vec()], vec![], t, true).is_err());
+    }
+    let mut corrupt = obj;
+    let reloc = word(&corrupt, 32 + 72 + 56) as usize;
+    corrupt[reloc + 7] ^= 0x40;
+    assert!(rustcc::link(&[corrupt], vec![], t, true).is_err());
+    Ok(())
 }

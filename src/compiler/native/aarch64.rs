@@ -2,6 +2,7 @@
 //! addresses the same eight-byte local slots as the VM. Temporaries below
 //! the frame use 16-byte stack slots so SP is always suitably aligned.
 use super::*;
+mod darwin;
 mod memory;
 mod system;
 
@@ -311,7 +312,15 @@ pub(super) fn startup(
     let mut a = Arm { e, pushed: None };
     // Linux initial stack: argc, argv[], NULL, envp[]. x19 is the TLS token.
     a.imm(19, 16);
-    a.code(&[0xf94003f4, 0x910023f5, 0x8b140eb6, 0x910022d6]);
+    if a.e.target.is_macos() {
+        // dyld calls the LC_MAIN entry point with argc, argv, envp.
+        a.mov(20, 0);
+        a.mov(21, 1);
+        a.mov(22, 2);
+        a.imm(23, 0);
+    } else {
+        a.code(&[0xf94003f4, 0x910023f5, 0x8b140eb6, 0x910022d6]);
+    }
     for id in 0..inits {
         a.call(Some(id), 0);
     }
@@ -324,7 +333,11 @@ pub(super) fn startup(
         a.call(Some(id), 0);
         a.pop(0);
     }
-    a.syscall(94);
+    if a.e.target.is_macos() {
+        a.import("_exit");
+    } else {
+        a.syscall(94);
+    }
     Ok(())
 }
 pub(super) fn function(e: &mut Encoder, f: &Function) -> Result<()> {

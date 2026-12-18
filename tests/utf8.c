@@ -1,4 +1,4 @@
-/* Verify every scalar in Linux executables. Sample the same range in the VM. */
+/* Verify every scalar in native executables. Sample the same range in the VM. */
 #include <limits.h>
 #include <locale.h>
 #include <stdio.h>

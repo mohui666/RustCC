@@ -52,7 +52,7 @@ pub use compiler::native::object::{
 };
 pub use compiler::pp::{Preprocessor, Word};
 pub fn analyze(source: &str) -> Result<Program> {
-    analyze_for_target(source, Target::Linux)
+    analyze_for_target(source, Target::DEFAULT)
 }
 pub fn analyze_for_target(source: &str, target: Target) -> Result<Program> {
     let mut pp = Preprocessor::for_target(target)?;

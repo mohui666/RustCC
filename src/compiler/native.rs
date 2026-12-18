@@ -7,6 +7,7 @@ mod atomic;
 mod bytes;
 mod compact;
 mod loops;
+mod mach;
 #[cfg(not(target_os = "none"))]
 pub mod object;
 mod registers;
@@ -15,6 +16,9 @@ mod vector;
 const BASE: usize = 0x40000000;
 // ELF header and two program headers. The guest loader uses a dedicated page.
 fn entry_offset(target: Target) -> usize {
+    if target.is_macos() {
+        return mach::HEADER;
+    }
     if target.is_linux() {
         64 + 2 * 56
     } else {
@@ -25,6 +29,7 @@ struct Encoder {
     bytes: Vec<u8>,
     functions: Vec<(usize, usize)>,
     globals: Vec<(usize, usize)>,
+    imports: Vec<(usize, alloc::string::String)>,
     target: Target,
     heap: usize,
     needs_heap: bool,
@@ -38,6 +43,7 @@ pub fn emit(m: &Module, target: Target) -> Result<Vec<u8>> {
         bytes: vec![0; entry_offset(target)],
         functions: Vec::new(),
         globals: Vec::new(),
+        imports: Vec::new(),
         target,
         heap: m.memory_size().next_multiple_of(16),
         needs_heap: false,
@@ -139,6 +145,12 @@ fn startup(
 }
 fn image(mut e: Encoder, data: &[u8]) -> Result<Vec<u8>> {
     let target = e.target;
+    if target.is_macos() {
+        return mach::image(e, data);
+    }
+    if !e.imports.is_empty() {
+        return Err(error(0, "unexpected system import"));
+    }
     let page = target.page();
     let code_len = e.bytes.len();
     // Linux maps each segment at a page-congruent offset. Share the last

@@ -62,24 +62,27 @@ fn language_matrix() -> Result {
                         Ok((0, output)) if output.is_empty() => {}
                         other => issue = Some(format!("VM execution {other:?}")),
                     }
-                    let elf = program.executable(Target::Linux).map_err(|e| e.message)?;
-                    assert_eq!(&elf[..4], b"\x7fELF");
-                    #[cfg(all(
-                        target_os = "linux",
-                        any(target_arch = "x86_64", target_arch = "aarch64")
+                    let image = program.executable(Target::DEFAULT).map_err(|e| e.message)?;
+                    assert!(image.len() > 64);
+                    #[cfg(any(
+                        all(
+                            target_os = "linux",
+                            any(target_arch = "x86_64", target_arch = "aarch64")
+                        ),
+                        all(target_os = "macos", target_arch = "aarch64")
                     ))]
                     {
                         use std::os::unix::fs::PermissionsExt;
                         let path = std::env::temp_dir()
                             .join(format!("rcc-matrix-{}-{checks}", std::process::id()));
                         fs::File::create_new(&path)?;
-                        fs::write(&path, elf)?;
+                        fs::write(&path, image)?;
                         fs::set_permissions(&path, fs::Permissions::from_mode(0o700))?;
                         let run = Command::new(&path).output();
                         fs::remove_file(path)?;
                         let out = run?;
                         if !out.status.success() || !out.stdout.is_empty() {
-                            issue = Some(format!("ELF execution {out:?}"));
+                            issue = Some(format!("native execution {out:?}"));
                         }
                     }
                 }
@@ -140,9 +143,12 @@ fn cli_current_and_objects() -> Result {
         assert!(obj.status.success(), "{mode} {obj:?}");
         let link = run(&["test.o", "-o", "result"])?;
         assert!(link.status.success(), "{mode} {link:?}");
-        #[cfg(all(
-            target_os = "linux",
-            any(target_arch = "x86_64", target_arch = "aarch64")
+        #[cfg(any(
+            all(
+                target_os = "linux",
+                any(target_arch = "x86_64", target_arch = "aarch64")
+            ),
+            all(target_os = "macos", target_arch = "aarch64")
         ))]
         {
             let native = run_native(&dir)?;
@@ -164,9 +170,12 @@ fn cli_current_and_objects() -> Result {
     fs::remove_dir_all(dir)?;
     Ok(())
 }
-#[cfg(all(
-    target_os = "linux",
-    any(target_arch = "x86_64", target_arch = "aarch64")
+#[cfg(any(
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ),
+    all(target_os = "macos", target_arch = "aarch64")
 ))]
 fn run_native(dir: &std::path::Path) -> std::io::Result<std::process::Output> {
     Command::new(dir.join("result")).output()

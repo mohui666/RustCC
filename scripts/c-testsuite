@@ -25,12 +25,20 @@ else
 fi
 cd "$tmp"
 native=0
-if [[ $(uname -sm) =~ ^Linux\ (x86_64|aarch64)$ ]]; then native=1; fi
+case $(uname -sm) in
+    'Linux x86_64'|'Linux aarch64'|'Darwin arm64') native=1;;
+esac
+limit() {
+    if command -v timeout >/dev/null; then timeout 30 "$@"
+    elif command -v gtimeout >/dev/null; then gtimeout 30 "$@"
+    else perl -e 'alarm 30; exec @ARGV' "$@"
+    fi
+}
 rcc() { env -i PATH=/no-tools "$bin" "$@" </dev/null; }
 run() {
     rcc "${flags[@]}" --run "$file" >vm.out 2>diagnostic && cmp -s vm.out "$file.expected" || return 1
     if (( native )); then
-        rcc "${flags[@]}" "$file" -o executable 2>diagnostic && timeout 30 ./executable </dev/null >native.out &&
+        rcc "${flags[@]}" "$file" -o executable 2>diagnostic && limit ./executable </dev/null >native.out &&
             cmp -s native.out "$file.expected" || return 1
     fi
 }
@@ -78,5 +86,5 @@ for file in tests/single-exec/*.c; do
         failed=$((failed+1))
     fi
 done
-echo "${flags[*]}  total=$total ran=$accepted rejected=$rejected failed=$failed  with_warnings=$with_warnings  VM=1 Linux_ELF=$native"
+echo "${flags[*]}  total=$total ran=$accepted rejected=$rejected failed=$failed  with_warnings=$with_warnings  VM=1 native=$native target=$("$bin" --print-target)"
 [[ $failed == 0 && $total == 220 && $rejected == 9 ]]

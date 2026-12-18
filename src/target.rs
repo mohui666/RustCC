@@ -13,6 +13,7 @@ pub enum Architecture {
 pub enum OperatingSystem {
     Linux,
     RustLinux,
+    MacOS,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,6 +22,10 @@ pub struct Target {
     pub(crate) os: OperatingSystem,
 }
 impl Target {
+    pub const AARCH64_MACOS: Self = Self {
+        arch: Architecture::Aarch64,
+        os: OperatingSystem::MacOS,
+    };
     pub const X86_64_LINUX: Self = Self::linux(Architecture::X86_64);
     pub const AARCH64_LINUX: Self = Self::linux(Architecture::Aarch64);
     #[allow(non_upper_case_globals)]
@@ -34,7 +39,19 @@ impl Target {
     } else {
         Self::X86_64_LINUX
     };
-    pub const ALL: &'static [Self] = &[Self::X86_64_LINUX, Self::AARCH64_LINUX, Self::RustLinux];
+    pub const DEFAULT: Self = if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        Self::AARCH64_MACOS
+    } else if cfg!(target_os = "none") {
+        Self::RustLinux
+    } else {
+        Self::Linux
+    };
+    pub const ALL: &'static [Self] = &[
+        Self::X86_64_LINUX,
+        Self::AARCH64_LINUX,
+        Self::RustLinux,
+        Self::AARCH64_MACOS,
+    ];
     pub const fn linux(arch: Architecture) -> Self {
         Self {
             arch,
@@ -51,6 +68,7 @@ impl Target {
         match (self.arch, self.os) {
             (Architecture::X86_64, OperatingSystem::Linux) => "x86_64-linux",
             (Architecture::Aarch64, OperatingSystem::Linux) => "aarch64-linux",
+            (_, OperatingSystem::MacOS) => "aarch64-macos",
             (_, OperatingSystem::RustLinux) => "x86_64-rustlinux",
         }
     }
@@ -58,6 +76,9 @@ impl Target {
         match name {
             "linux" => Ok(Self::Linux),
             "rustlinux" => Ok(Self::RustLinux),
+            "arm64-macos" | "aarch64-apple-darwin" | "arm64-apple-darwin" | "macos" => {
+                Ok(Self::AARCH64_MACOS)
+            }
             "arm64-linux" => Ok(Self::AARCH64_LINUX),
             _ => Self::ALL
                 .iter()
@@ -70,6 +91,9 @@ impl Target {
                     )
                 }),
         }
+    }
+    pub(crate) const fn is_macos(self) -> bool {
+        matches!(self.os, OperatingSystem::MacOS)
     }
     pub(crate) const fn is_linux(self) -> bool {
         matches!(self.os, OperatingSystem::Linux)

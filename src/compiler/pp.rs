@@ -313,7 +313,7 @@ mod macros;
 mod resource;
 impl Preprocessor {
     pub fn new() -> Result<Self> {
-        Self::for_target(crate::Target::Linux)
+        Self::for_target(crate::Target::DEFAULT)
     }
     pub fn for_target(target: crate::Target) -> Result<Self> {
         use crate::{Architecture, OperatingSystem};
@@ -324,6 +324,9 @@ impl Preprocessor {
         };
         let os = match target.operating_system() {
             OperatingSystem::Linux => "#define __linux__ 1\n#define __unix__ 1\n",
+            OperatingSystem::MacOS => {
+                "#define __APPLE__ 1\n#define __MACH__ 1\n#define __unix__ 1\n#define __arm64__ 1\n"
+            }
             OperatingSystem::RustLinux => "#define __rustlinux__ 1\n",
         };
         pp.process(arch, "<cpu>", 0)?;

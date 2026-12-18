@@ -2,7 +2,7 @@
 
 [返回首页](../README.md) · [标准矩阵](standards.md) · [扩展标准支持](contributing.md)
 
-RustCC 主线只实现最新正式发布的 ISO C 标准，当前目标为 C23（ISO/IEC 9899:2024）。当前开发版可以编译 Lua 5.1.5 的 30 个原始 C 文件，并运行生成的解释器。它可以在 macOS、Windows 和 Linux 上交叉编译，直接生成 x86-64、AArch64 的 Linux 静态 ELF。也可以在 [RustLinux 0.12](https://github.com/mohui666/RustLinux) 内编译和运行 x86-64 程序。
+RustCC 主线只实现最新正式发布的 ISO C 标准，当前目标为 C23（ISO/IEC 9899:2024）。当前开发版可以编译 Lua 5.1.5 的 30 个原始 C 文件，并运行生成的解释器。它可以在 macOS、Windows 和 Linux 上交叉编译，直接生成 Apple Silicon 的 Mach-O 以及 x86-64、AArch64 的 Linux 静态 ELF。也可以在 [RustLinux 0.12](https://github.com/mohui666/RustLinux) 内编译和运行 x86-64 程序。
 
 根目录的 Cargo 包没有第三方依赖。编译 C 时，预处理、词法分析、语法解析、类型检查、中间表示、优化、机器码编码、地址回填、程序入口、目标文件链接和 ELF 写出都在进程内完成。[标准库](../src/libc/runtime.c) 由 RustCC 自己编译，无需安装 C 编译器、汇编器、系统链接器或 C 库。
 
@@ -35,7 +35,18 @@ PATH=/nonexistent target/release/rcc --target linux examples/sieve.c -o target/s
 PATH=/nonexistent target/release/rcc --target rustlinux examples/sieve.c -o target/sieve-rl
 ```
 
-用 `rcc --list-targets` 列出可用组合，`--target 名称` 和 `--target=名称` 均可。默认目标 `linux` 在 AArch64 宿主选择 `aarch64-linux`，在 x86-64 宿主选择 `x86_64-linux`。在其他主机交叉编译时可写全目标名。`rustlinux` 对应 `x86_64-rustlinux`。Linux 直接执行同架构的 `./target/sieve`。编译器会拒绝混用不同处理器或系统的目标文件。
+用 `rcc --list-targets` 列出可用组合，`--target 名称` 和 `--target=名称` 均可。`rcc --print-target` 显示当前目标。在 Apple Silicon 上默认生成 `aarch64-macos`，在 Linux 上默认生成同架构的 Linux 程序。目标别名 `linux` 在 AArch64 宿主选择 `aarch64-linux`，在 x86-64 宿主选择 `x86_64-linux`。在其他主机交叉编译时可写全目标名。`rustlinux` 对应 `x86_64-rustlinux`。Linux 直接执行同架构的 `./target/sieve`。编译器会拒绝混用不同处理器或系统的目标文件。
+
+在 Apple Silicon 上运行以下命令可验证本机编译。交叉编译时也可以使用 `--target aarch64-macos`。
+
+```sh
+target/release/rcc -c examples/hello.c -o target/hello.o
+target/release/rcc target/hello.o -o target/hello
+codesign --verify --strict target/hello
+./target/hello
+```
+
+[Mach-O 链接器](../src/compiler/native/mach.rs)生成位置无关的可执行文件，目标为 macOS 12 及以上。系统的 dyld 负责[绑定系统接口](https://github.com/apple-oss-distributions/dyld/blob/main/include/mach-o/fixup-chains.h)，包括文件访问、计时和线程创建。程序使用 RustCC 自己的 C 标准库。链接时由 RustCC 写入 [SHA-256 代码页摘要与本机签名](https://developer.apple.com/documentation/technotes/tn3126-inside-code-signing-hashes)。`codesign` 仅用于验证。该签名不含开发者身份证书。
 
 [目标配置](../src/target.rs)决定预处理宏和机器码。Linux 定义 `__linux__`，RustLinux 定义 `__rustlinux__`。处理器宏分别是 `__x86_64__` 和 `__aarch64__`。[AArch64 后端](../src/compiler/native/aarch64.rs)使用 16 字节对齐的栈，使用成对的 NEON 加载与存储处理重叠复制，用独占访问完成原子更新。Linux 的 ARM64 ELF 段在文件偏移与虚拟地址上按 64 KiB 保持同余，重定位包含 `CALL26` 和 `ADRP/ADD` 地址对，见 [Arm ELF 规范](https://github.com/ARM-software/abi-aa/blob/main/aaelf64/aaelf64.rst)。
 
@@ -81,7 +92,7 @@ rcc=target/release/rcc
 "$rcc" target/hello.o -o target/hello
 ```
 
-`-c` 生成 ELF64 可重定位目标文件，包含机器码、数据、符号表、PC 相对重定位和 RustCC ABI 标记。可将多个 `.o` 与 `.c` 一起传给 `rcc`，各步骤应选择相同的 `--target`。`-S` 输出带标签、字节和重定位表达式的汇编清单。`--run` 接受多个源文件，程序参数放在 `--` 后面。解释器使用内存文件系统，读取宿主标准输入和环境变量。C 程序显式调用 `system` 时会执行宿主 shell，仅运行可信输入。
+`-c` 按目标生成 Mach-O 或 ELF64 可重定位目标文件，包含机器码、数据、符号表、PC 相对重定位和 RustCC ABI 标记。可将多个 `.o` 与 `.c` 一起传给 `rcc`，各步骤应选择相同的 `--target`。`-S` 输出带标签、字节和重定位表达式的汇编清单。`--run` 接受多个源文件，程序参数放在 `--` 后面。解释器使用内存文件系统，读取宿主标准输入和环境变量。C 程序显式调用 `system` 时会执行宿主 shell，仅运行可信输入。
 
 ## 在 RustLinux 里编译
 
@@ -131,10 +142,10 @@ cargo test --offline --locked
 | 检查 | 判定方法 |
 | --- | --- |
 | [语言和标准库](standards.md) | 正例核对各优化级别的退出码与输出，反例核对指定诊断。RustLinux 在系统内逐条编译。 |
-| [独立编译](../tests/independent.rs) | 在禁止查找外部工具的环境中执行编译、链接、目标格式、输出保护及运行结果检查。Linux 下用[标量测试](../tests/utf8.c)遍历所有 Unicode 标量值并与 Rust 编码结果校验。 |
+| [独立编译](../tests/independent.rs) | 在禁止查找外部工具的环境中执行编译、链接、目标格式、输出保护及运行结果检查。Linux 和 Apple Silicon 下用[标量测试](../tests/utf8.c)遍历所有 Unicode 标量值并与 Rust 编码结果校验。 |
 | [Unicode](../scripts/unicode-test) | 核对官方数据哈希，复现 XID 和规范化属性表，检查标准测试集每组的五个序列。 |
 | [上游语料](../scripts/c-testsuite) | 对所有单文件输入执行程序并逐字节比较输出，或核对指定的约束诊断。 |
-| [Lua](../scripts/lua-test) | 运行原始源码构建的解释器，在 Linux 上联合编译，在 RustLinux 上运行逐文件编译并链接的产物。 |
+| [Lua](../scripts/lua-test) | 运行原始源码构建的解释器，在 Linux 和 Apple Silicon 上联合编译，在 RustLinux 上运行逐文件编译并链接的产物。 |
 
 性能测试要求 x86-64 或 AArch64 Linux、GCC、Clang 和 rustc。ARM64 测量器还需 `rustup target add aarch64-unknown-none`。脚本轮换三个编译器的执行次序，均使用 `-O2`，为 GCC 和 Clang 加上 `-s`。每次都核对程序输出。计时范围是进程启动到退出，使用 `wait4` 取得峰值 RSS，分别报告五次测量的中位数与 ELF 文件字节数。GCC 和 Clang 默认动态链接，RustCC 静态链接。`target/benchmarks/` 的每次记录包含主机、编译器、输入哈希、每轮原始结果和中位数。[静态测量程序](../scripts/measure.rs)通过系统调用启动被测程序，以减小启动器对内存读数的影响。`wait4` 的峰值包含启动成本，微小程序可能低于内核统计分辨率，读数为 0 不代表没有使用内存。每轮另执行一次相同程序并核对输出，在退出事件暂停进程，用 [smaps_rollup](https://www.kernel.org/doc/html/latest/filesystems/proc.html) 读取退出前的驻留集 `exit_RSS_KiB`。这次采样独立于计时，表示一个时点，环境禁止采样时记为 `NA`。数值只适用于对应工作负载和运行环境，虚拟机内的结果需注明虚拟化方式。
 

@@ -1,4 +1,4 @@
-//! RustCC relocatable ELF objects. Each architecture owns its relocation kinds.
+//! RustCC relocatable objects. Each architecture owns its relocation kinds.
 //! Code uses our stack ABI. The .rcc section identifies the ABI, system
 //! call target and main signature, so we never silently mix incompatible code.
 use super::{Architecture, Encoder, aarch64, entry_offset, image, startup};
@@ -19,6 +19,7 @@ use alloc::{
     vec::Vec,
 };
 use core::fmt::Write;
+mod macho;
 
 // Float arguments and results carry binary32 object bits.
 const ABI_TAG: &[u8; 4] = b"RCC3";
@@ -51,6 +52,7 @@ fn encoder(target: Target, heap: usize) -> Encoder {
         bytes: Vec::new(),
         functions: Vec::new(),
         globals: Vec::new(),
+        imports: Vec::new(),
         target,
         heap,
         needs_heap: false,
@@ -120,6 +122,19 @@ fn compile(
     for (pos, id) in e.functions {
         obj.refs.push((pos, funcs[id]));
     }
+    let mut imports = BTreeMap::new();
+    for (pos, name) in e.imports {
+        let id = *imports.entry(name.clone()).or_insert_with(|| {
+            let id = obj.symbols.len();
+            obj.symbols.push(Symbol {
+                name: format!(".Limport.{name}"),
+                public: true,
+                ..Symbol::default()
+            });
+            id
+        });
+        obj.refs.push((pos, id));
+    }
     let mut data = BTreeMap::new();
     for (pos, (name, defined, size)) in bindings.objects {
         data.insert(pos, obj.symbols.len());
@@ -185,6 +200,8 @@ pub fn relocatable_with_warnings(
     let obj = compile(units, false, target, optimize, warnings)?;
     if assembly {
         obj.assembly(target)
+    } else if target.is_macos() {
+        macho::write(&obj, target)
     } else {
         Ok(obj.elf(target))
     }
@@ -202,9 +219,47 @@ fn strtab(b: &mut Vec<u8>, s: &str) -> usize {
     i
 }
 fn tag(target: Target) -> u8 {
-    u8::from(target == Target::RustLinux)
+    match target.operating_system() {
+        crate::OperatingSystem::Linux => 0,
+        crate::OperatingSystem::RustLinux => 1,
+        crate::OperatingSystem::MacOS => 2,
+    }
 }
 impl Object {
+    fn details(&self, target: Target) -> Vec<u8> {
+        let mut meta = ABI_TAG.to_vec();
+        meta.extend([tag(target), self.argc as u8, 0, 0]);
+        for sym in &self.symbols {
+            push64(&mut meta, sym.size | (usize::from(sym.code) << 63));
+        }
+        meta
+    }
+    fn metadata(&mut self, target: Target, meta: &[u8]) -> Result<()> {
+        if meta.len() != 8 + self.symbols.len() * 8
+            || &meta[..4] != ABI_TAG
+            || meta[4] != tag(target)
+        {
+            return Err(invalid());
+        }
+        self.argc = meta[5] as usize;
+        for (i, sym) in self.symbols.iter_mut().enumerate() {
+            let field = word(meta, 8 + i * 8)?;
+            sym.size = field & !(1 << 63);
+            sym.code = field >> 63 != 0;
+            match sym.section {
+                0 if sym.value == 0 => {}
+                1 if sym.code => {
+                    slice(&self.text, sym.value, sym.size)?;
+                }
+                2 if !sym.code => {
+                    slice(&self.data, sym.value, sym.size)?;
+                }
+                7 if !sym.code && sym.value < self.bss && sym.size <= self.bss - sym.value => {}
+                _ => return Err(invalid()),
+            }
+        }
+        Ok(())
+    }
     fn assembly(&self, target: Target) -> Result<Vec<u8>> {
         let mut out = String::new();
         let mut line =
@@ -237,8 +292,13 @@ impl Object {
                             line(&format!("    bl {name}"))?;
                         } else {
                             let reg = op & 31;
-                            line(&format!("    adrp x{reg}, {name}"))?;
-                            line(&format!("    add x{reg}, x{reg}, :lo12:{name}"))?;
+                            if target.is_macos() {
+                                line(&format!("    adrp x{reg}, {name}@PAGE"))?;
+                                line(&format!("    add x{reg}, x{reg}, {name}@PAGEOFF"))?;
+                            } else {
+                                line(&format!("    adrp x{reg}, {name}"))?;
+                                line(&format!("    add x{reg}, x{reg}, :lo12:{name}"))?;
+                            }
                             pos += 4;
                         }
                     } else {
@@ -252,7 +312,11 @@ impl Object {
                 }
             }
         }
-        line(".bss")?;
+        line(if target.is_macos() {
+            ".section __DATA,__bss,zerofill"
+        } else {
+            ".bss"
+        })?;
         let mut zeros: Vec<_> = self.symbols.iter().filter(|s| s.section == 7).collect();
         zeros.sort_by_key(|s| s.value);
         let mut pos = 0;
@@ -381,7 +445,18 @@ fn word(b: &[u8], off: usize) -> Result<usize> {
     let v = u64::from_le_bytes(slice(b, off, 8)?.try_into().map_err(|_| invalid())?);
     usize::try_from(v).map_err(|_| invalid())
 }
+fn u32_field(b: &[u8], off: usize) -> Result<usize> {
+    Ok(u32::from_le_bytes(slice(b, off, 4)?.try_into().map_err(|_| invalid())?) as usize)
+}
+fn string_at(table: &[u8], offset: usize) -> Result<&str> {
+    let bytes = table.get(offset..).ok_or_else(invalid)?;
+    let end = bytes.iter().position(|&b| b == 0).ok_or_else(invalid)?;
+    core::str::from_utf8(&bytes[..end]).map_err(|_| invalid())
+}
 fn read(b: &[u8], target: Target) -> Result<Object> {
+    if target.is_macos() {
+        return macho::read(b, target);
+    }
     if slice(b, 0, 7)? != b"\x7fELF\x02\x01\x01"
         || slice(b, 16, 4)? != [1, 0, target.machine(), 0]
         || slice(b, 58, 6)? != [64, 0, 9, 0, 8, 0]
@@ -413,9 +488,7 @@ fn read(b: &[u8], target: Target) -> Result<Object> {
     }
     for s in syms.as_chunks::<24>().0.iter().skip(1) {
         let start = word(s, 0)? & 0xffff_ffff;
-        let rest = strings.get(start..).ok_or_else(invalid)?;
-        let end = rest.iter().position(|&x| x == 0).ok_or_else(invalid)?;
-        let name = core::str::from_utf8(&rest[..end]).map_err(|_| invalid())?;
+        let name = string_at(strings, start)?;
         let section = s[6];
         let value = word(s, 8)?;
         let size = word(s, 16)?;
@@ -503,7 +576,7 @@ pub fn link_with_warnings(
     for obj in &objects {
         for &(_, id) in &obj.refs {
             let sym = &obj.symbols[id];
-            if sym.section == 0 {
+            if sym.section == 0 && !sym.name.starts_with(".Limport.") {
                 required.push_str(&sym.name);
                 required.push(' ');
             }
@@ -584,6 +657,12 @@ pub fn link_with_warnings(
         for &(at, id) in &obj.refs {
             let s = &obj.symbols[id];
             let at = start + code + at;
+            if s.section == 0
+                && let Some(name) = s.name.strip_prefix(".Limport.")
+            {
+                entry.imports.push((at, name.into()));
+                continue;
+            }
             let (section, value) = match s.section {
                 1 => (1, s.value + code),
                 2 => (2, s.value + base),

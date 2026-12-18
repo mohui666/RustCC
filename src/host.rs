@@ -43,7 +43,7 @@ pub fn entry() -> Result<u8> {
     let mut includes = Vec::new();
     let mut argv = Vec::new();
     let mut output = None;
-    let mut target = Target::Linux;
+    let mut target = Target::DEFAULT;
     let mut mode = None;
     let mut level = 1;
     while let Some(arg) = args.next() {
@@ -66,8 +66,12 @@ pub fn entry() -> Result<u8> {
             }
             "--help" | "-h" => {
                 println!(
-                    "rcc [--target TARGET] [-std=c23] [-pedantic-errors] [-O0|-O1|-O2] [-E|-c|-S] [-I dir] [-Dname=value] [-Uname] source.c ... [-o a.out]\nrcc [--run|--emit-ir|-fsyntax-only|-E] source.c ... [-- program arguments]\n--run interprets IR on the host. --list-targets lists CPU and system pairs. The linux alias uses the host CPU.\n--list-features lists ISO test cases and expectations."
+                    "rcc [--target TARGET] [-std=c23] [-pedantic-errors] [-O0|-O1|-O2] [-E|-c|-S] [-I dir] [-Dname=value] [-Uname] source.c ... [-o a.out]\nrcc [--run|--emit-ir|-fsyntax-only|-E] source.c ... [-- program arguments]\n--run interprets IR on the host. --list-targets lists CPU and system pairs. Use --print-target to show the selected target.\n--list-features lists ISO test cases and expectations."
                 );
+                return Ok(0);
+            }
+            "--print-target" => {
+                println!("{}", target.name());
                 return Ok(0);
             }
             "--list-targets" => {

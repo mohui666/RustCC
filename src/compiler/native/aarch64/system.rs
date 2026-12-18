@@ -5,12 +5,15 @@ impl Arm<'_> {
         self.imm(8, n);
         self.emit(0xd4000001);
     }
-    fn args(&mut self, first: u32, n: u32) {
+    pub(super) fn args(&mut self, first: u32, n: u32) {
         for r in (first..first + n).rev() {
             self.pop(r);
         }
     }
     pub(super) fn trap(&mut self, s: Sys) {
+        if self.e.target.is_macos() {
+            return self.darwin(s);
+        }
         use Sys::*;
         match s {
             Argc => self.mov(0, 20),
@@ -111,7 +114,7 @@ impl Arm<'_> {
     }
     // Map between the library fenv_t encoding and FPCR/FPSR. The two
     // directed rounding modes have the opposite order on AArch64.
-    fn control(&mut self, s: Sys) {
+    pub(super) fn control(&mut self, s: Sys) {
         match s {
             Sys::GetFp => self.code(&[
                 0xd53b4401, 0xd53b4422, 0xd283f000, 0xb3400040, 0xd3411042, 0xb37e0c40, 0xd3565822,

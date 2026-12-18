@@ -2919,7 +2919,8 @@ int thrd_create(thrd_t *out,thrd_start_t start,void *arg){
         if(state!=0&&(state!=3||t->running))continue;
         if(!__rcc_atomic_compare(&t->state,&state,-1))continue;
         if(state==3&&t->running){t->state=3;continue;}
-        if(__rcc_parallel())t->stack=(char *)__heap()+524288UL*(i+1);
+        if(__rcc_parallel()==2)t->stack=t->context;
+        else if(__rcc_parallel())t->stack=(char *)__heap()+524288UL*(i+1);
         else if(!t->stack){
             char *p=malloc(24576);
             if(!p){t->state=0;return thrd_nomem;}

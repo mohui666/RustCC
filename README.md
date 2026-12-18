@@ -8,7 +8,7 @@
   <a href="LICENSE">MIT</a>
 </p>
 
-**RustCC 是用 Rust 编写、面向最新正式 ISO C 标准的独立编译器。** 从读入源码到写出静态 ELF，`rcc` 在一个进程里完成预处理、类型检查、优化、机器码生成和链接。随附的 C 标准库也由它自己编译。
+**RustCC 是用 Rust 编写、面向最新正式 ISO C 标准的独立编译器。** 从读入源码到写出可执行文件，`rcc` 在一个进程里完成预处理、类型检查、优化、机器码生成和链接。随附的 C 标准库也由它自己编译。
 
 ## 运行一段 C
 
@@ -23,7 +23,7 @@ cargo run --release --locked --offline -- --run examples/hello.c
 Hello from RustCC! fib(20) = 6765
 ```
 
-[这个例子](examples/hello.c)用递归计算斐波那契数。`--run` 直接解释执行中间表示，在 Apple Silicon 和 Windows 上也能运行。使用 `--list-targets` 查看可生成的目标，包括 x86-64 和 ARM64 的 Linux 程序。
+[这个例子](examples/hello.c)用递归计算斐波那契数。`--run` 直接解释执行中间表示，在 Apple Silicon 和 Windows 上也能运行。使用 `--list-targets` 查看可生成的目标，包括 Linux、RustLinux 和 Apple Silicon 上的 macOS 程序。
 
 ## 从同一份源码出发
 
@@ -31,6 +31,7 @@ Hello from RustCC! fib(20) = 6765
 | --- | --- |
 | 预处理结果 | `target/release/rcc -E examples/hello.c` |
 | 优化后的 IR | `target/release/rcc --emit-ir examples/hello.c` |
+| Apple Silicon 原生程序 | `target/release/rcc --target macos examples/hello.c -o target/hello-mac` |
 | 跨架构编译 | `target/release/rcc --target aarch64-linux examples/hello.c -o target/hello-arm` |
 | Linux 静态 ELF | `target/release/rcc --target linux examples/hello.c -o target/hello` |
 | 标准用例与预期 | `target/release/rcc --list-features` |
