@@ -376,3 +376,23 @@ fn fused_oracle() -> Result {
     assert_eq!(exit, 0, "first mismatch in vector {exit}");
     Ok(())
 }
+
+#[test]
+fn discard_unreachable_code_and_keep_callbacks() -> Result {
+    let baseline = compile("int main(){return 0;}", Target::Linux).map_err(|e| e.message)?;
+    let with_dead = compile(
+        "int unused(int x){return x?x*unused(x-1):1;}
+        int main(){if(0)return unused(3);return 0;}",
+        Target::Linux,
+    )
+    .map_err(|e| e.message)?;
+    assert_eq!(baseline, with_dead);
+    let source = "static int f(int i){return i-4;} int (*callback)(int)=f;
+        int main(){int n=4;goto start;again:return callback(n);start:goto again;}";
+    let mut program = analyze(source).map_err(|e| e.message)?;
+    program.optimize_size_and_calls();
+    assert_eq!(program.run().map_err(|e| e.message)?.0, 0);
+    let elf = program.executable(Target::Linux).map_err(|e| e.message)?;
+    assert!(elf.len() > baseline.len());
+    Ok(())
+}

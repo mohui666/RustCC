@@ -51,6 +51,9 @@ fn encoder(target: Target, heap: usize) -> Encoder {
         target,
         heap,
         needs_heap: false,
+        variadic: Vec::new(),
+        incoming: 0,
+        result_slot: 0,
     }
 }
 fn compile(

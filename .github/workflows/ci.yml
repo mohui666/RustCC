@@ -36,4 +36,5 @@ jobs:
           path: |
             target/certification/
             target/benchmark.csv
+            target/benchmarks/
           if-no-files-found: warn

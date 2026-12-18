@@ -26,6 +26,7 @@ fn main() {
         }
     }
     let dest = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+    std::fs::write(dest.join("powers.bin"), decimal_powers()).unwrap();
     let mut cases = String::new();
     for line in include_str!("../tests/standards.tsv")
         .lines()
@@ -259,4 +260,49 @@ fn math_control(args: &str) -> String {
         .map(|p| format!("_Generic(({p}),float:0.0f,long double:0.0L,default:0.0)"))
         .collect::<Vec<_>>()
         .join("+")
+}
+
+// Store the top 64 normalized bits of 10^q. Arithmetic keeps 60 extra
+// fraction bits and always truncates downward. After at most 352 steps
+// each entry is below the exact significand by fewer than two units.
+fn decimal_powers() -> Vec<u8> {
+    const ONE: u128 = 1 << 123;
+    let mut table = [0u64; 705];
+    table[352] = 1 << 63;
+    for dir in [1i32, -1] {
+        let mut fraction = ONE;
+        let mut exponent = 0;
+        for i in 1..=352 {
+            if dir > 0 {
+                fraction = (fraction * 10) >> 3;
+                exponent += 3;
+            } else {
+                fraction = (fraction << 4) / 10;
+                exponent -= 4;
+            }
+            if fraction >= ONE * 2 {
+                fraction >>= 1;
+                exponent += 1;
+            }
+            let q = dir * i;
+            assert!((ONE..ONE * 2).contains(&fraction));
+            assert_eq!(exponent, (q * 217706) >> 16);
+            table[(352 + q) as usize] = (fraction >> 60) as u64;
+        }
+    }
+    // Split q into a multiple of 16 and a remainder. Reconstruct every
+    // entry as the runtime will, and check the extra truncation error.
+    let compact: Vec<_> = table[..704]
+        .iter()
+        .step_by(16)
+        .chain(&table[352..368])
+        .copied()
+        .collect();
+    for (i, &original) in table[..704].iter().enumerate() {
+        let p = u128::from(compact[i >> 4]) * u128::from(compact[44 + (i & 15)]);
+        let hi = (p >> 64) as u64;
+        let restored = if hi >> 63 != 0 { hi } else { hi << 1 };
+        assert!(restored <= original && original - restored <= 4);
+    }
+    compact.into_iter().flat_map(u64::to_le_bytes).collect()
 }

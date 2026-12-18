@@ -179,5 +179,19 @@
 | variable member | 6.7.2.1 | reject `variably modified member` | PASS |
 | header versions | 7.1.2 | run | PASS |
 | negative underflow | 7.12.13 | run | PASS |
+| real decimal input | 7.24.1 | run | PASS |
+| real hex input | 7.24.1 | run | PASS |
+| real special input | 7.24.1 | run | PASS |
+| real decimal output | 7.23.6 | run | PASS |
+| real hex output | 7.23.6 | run | PASS |
+| real precision | 7.23.6 | run | PASS |
+| real directed rounding | 7.6 | run | PASS |
+| real formatted input | 7.23.6 | run | PASS |
+| real formatted boundaries | 7.23.6 | run | PASS |
+| integer comparison boundaries | 6.5.8 | run | PASS |
+| fixed and indirect calls | 6.5.2.2 | run | PASS |
+| variadic result object | 7.16 | run | PASS |
+| live static callback | 6.8.6.1 | run | PASS |
+| binary decimal round trip | 7.23.6 | run | PASS |
 
-177 / 177 matched expectations.
+191 / 191 matched expectations.

@@ -16,10 +16,26 @@ if [[ -z ${MEASURE:-} ]]; then
     rustc --edition 2024 -O scripts/measure.rs -o "$MEASURE"
 fi
 compilers=("$RCC" "${GCC:-gcc}" "${CLANG:-clang}")
-for cc in "${compilers[@]}"; do "$cc" --version | sed -n '1p' >&2; done
+mkdir -p target/benchmarks
+report=$(mktemp -d "$PWD/target/benchmarks/$(date -u +%Y%m%dT%H%M%SZ).XXXXXX")
+printf 'Benchmark details in %s\n' "$report" >&2
+{
+    date -u +%FT%TZ
+    uname -smr
+    awk -F: '/^model name/{print $2;exit}' /proc/cpuinfo
+    if command -v git >/dev/null && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+        git rev-parse HEAD
+    fi
+    echo 'RustCC -O2 (self-contained), GCC and Clang -O2 -s (system default linkage)'
+    echo 'Process startup to exit, wait4 peak RSS, five rounds in rotating order'
+    for cc in "${compilers[@]}"; do "$cc" --version | sed -n '1p'; done
+    sha256sum "$RCC" "$MEASURE" scripts/benchmark tests/performance/*.c
+} | tee "$report/environment.txt" >&2
+echo 'case,compiler,round,order,build_us,build_RSS_KiB,run_us,run_RSS_KiB,ELF_bytes' >"$report/samples.csv"
+{
 median() { sort -nk"$2" "$dir/$1" | awk -v col="$2" 'NR==3{print $col}'; }
 echo 'case,compiler,build_us,build_RSS_KiB,run_us,run_RSS_KiB,ELF_bytes'
-for workload in hash sieve mix branch matrix recursion; do
+for workload in hash sieve mix branch matrix recursion decimal; do
     case "$workload" in
         hash) expected=2630463361 ;;
         sieve) expected=392490 ;;
@@ -27,6 +43,7 @@ for workload in hash sieve mix branch matrix recursion; do
         branch) expected=143942656 ;;
         matrix) expected=1474135680 ;;
         recursion) expected=832040 ;;
+        decimal) expected=1977196504 ;;
     esac
     printf '%s\n' "$expected" >"$dir/expected"
     for ((i=0; i<5; i++)); do
@@ -40,9 +57,15 @@ for workload in hash sieve mix branch matrix recursion; do
             "$MEASURE" "$dir/result" "$cc" "${opts[@]}" "tests/performance/$workload.c" -o "$prog" >>"$dir/$workload.build.$index"
             "$MEASURE" "$dir/result" "$prog" >>"$dir/$workload.run.$index"
             cmp "$dir/result" "$dir/expected" || { echo "wrong $workload output from $cc" >&2; exit 1; }
+            printf '%s,%s,%s,%s,%s,%s,%s\n' "$workload" "$cc" "$((i+1))" "$((j+1))" \
+                "$(tail -1 "$dir/$workload.build.$index" | tr ' ' ',')" \
+                "$(tail -1 "$dir/$workload.run.$index" | tr ' ' ',')" \
+                "$(stat -c %s "$prog")" >>"$report/samples.csv"
         done
     done
     for index in 0 1 2; do
         echo "$workload,${compilers[index]},$(median "$workload.build.$index" 1),$(median "$workload.build.$index" 2),$(median "$workload.run.$index" 1),$(median "$workload.run.$index" 2),$(stat -c %s "$dir/$index")"
     done
 done
+} | tee "$report/summary.csv"
+echo PASS > "$report/result"

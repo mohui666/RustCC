@@ -190,6 +190,10 @@ impl Vm<'_> {
             let op = *self.module.funcs[f.id].ops.get(f.pc).ok_or_else(fault)?;
             match op {
                 Kst(x) => self.push(x),
+                LeadingZeros => {
+                    let x = self.pop()?;
+                    self.push(i64::from(x.leading_zeros()));
+                }
                 Addr(n) => self.push((f.end - n) as i64),
                 Global(n) => self.push(n as i64),
                 Func(n) => self.push(n as i64 + 1),

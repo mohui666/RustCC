@@ -777,7 +777,12 @@ impl Compiler {
         if !self.module.funcs[id].ops.is_empty() {
             return Err(self.err("duplicate function definition"));
         }
-        let Type::Function { ret, params, .. } = self.types[ty].to_owned() else {
+        let Type::Function {
+            ret,
+            params,
+            varargs,
+        } = self.types[ty].to_owned()
+        else {
             return Err(self.err("expected function"));
         };
         self.need("{")?;
@@ -785,6 +790,8 @@ impl Compiler {
         self.func_name = None;
         self.ret = ret;
         self.f.params = params.len();
+        self.f.variadic = varargs;
+        self.f.returns_record = self.types.record(ret);
         self.f.volatile = self.volatile;
         self.labels.clear();
         self.scopes.push(Scope::default());

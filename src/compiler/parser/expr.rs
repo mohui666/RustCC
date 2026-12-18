@@ -721,7 +721,7 @@ impl Compiler {
                         required += 1;
                     } else if c == b'%' {
                         spec = false;
-                    } else if b"dioubBxXfeEgGcspn".contains(&c) {
+                    } else if b"dioubBxXaAfFeEgGcspn".contains(&c) {
                         required += 1;
                         spec = false;
                     }
@@ -1048,6 +1048,30 @@ impl Compiler {
         let name = self.id()?;
         if matches!(name.as_str(), "__rcc_bitop" | "__rcc_checked") {
             return self.generic_library(&name);
+        }
+        if self.runtime && name == "__rcc_power_table" {
+            let bytes = include_bytes!(concat!(env!("OUT_DIR"), "/powers.bin"));
+            let p = self.module.data(bytes);
+            self.emit(Global(p));
+            return Ok(val(self.types.pointer(ULONG, true)));
+        }
+        if self.runtime && matches!(name.as_str(), "__rcc_mul_high" | "__rcc_leading_zeros") {
+            self.need("(")?;
+            let first = self.expr(1)?;
+            let ty = self.load(first)?;
+            self.convert(ty, ULONG)?;
+            if name == "__rcc_leading_zeros" {
+                self.need(")")?;
+                self.emit(LeadingZeros);
+                return Ok(val(INT));
+            }
+            self.need(",")?;
+            let second = self.expr(1)?;
+            let ty = self.load(second)?;
+            self.convert(ty, ULONG)?;
+            self.need(")")?;
+            self.emit(Bin(B::MulHigh, K::UL));
+            return Ok(val(ULONG));
         }
         if name == "__rcc_va_arg" {
             self.need("(")?;

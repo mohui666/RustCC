@@ -70,6 +70,7 @@ pub enum B {
     Add,
     Sub,
     Mul,
+    MulHigh,
     Div,
     Rem,
     And,
@@ -147,6 +148,7 @@ impl B {
             Add => x.wrapping_add(y),
             Sub => x.wrapping_sub(y),
             Mul => x.wrapping_mul(y),
+            MulHigh => ((u128::from(a) * u128::from(b)) >> 64) as i64,
             Div if unsigned => a.checked_div(b)? as i64,
             Rem if unsigned => a.checked_rem(b)? as i64,
             Div => x.checked_div(y)?,
@@ -191,6 +193,7 @@ pub enum Sys {
 #[derive(Debug, Clone, Copy)]
 pub enum Op {
     Kst(i64),
+    LeadingZeros,
     Addr(usize),
     Global(usize),
     Func(usize),
@@ -227,6 +230,8 @@ const _: () = assert!(size_of::<Op>() <= 16);
 pub struct Function {
     pub name: String,
     pub params: usize,
+    pub variadic: bool,
+    pub returns_record: bool,
     pub frame: usize,
     pub labels: usize,
     pub volatile: bool,
@@ -247,6 +252,11 @@ impl Function {
         let mut out = Vec::with_capacity(self.ops.len());
         for op in core::mem::take(&mut self.ops) {
             match (op, out.as_slice()) {
+                (LeadingZeros, [.., Kst(x)]) => {
+                    let zeros = x.leading_zeros();
+                    out.pop();
+                    out.push(Kst(i64::from(zeros)));
+                }
                 (Cast(a, b), [.., Kst(x)]) => {
                     let v = a.cast(*x, b);
                     out.pop();
@@ -341,9 +351,64 @@ impl Function {
             }
         }
         self.ops = code;
+        self.remove_unreachable();
         if !self.volatile {
             self.fold_recurrences();
         }
+    }
+    // Find reachable instructions after folding constant conditions. A
+    // backwards goto or switch dispatch can revive a block after a return.
+    fn remove_unreachable(&mut self) {
+        use Op::*;
+        if self.labels == 0 {
+            if let Some(end) = self
+                .ops
+                .iter()
+                .position(|op| matches!(op, Ret | RetCopy(_)))
+            {
+                self.ops.truncate(end + 1);
+            }
+            return;
+        }
+        let mut offsets = vec![self.ops.len(); self.labels];
+        for (i, op) in self.ops.iter().enumerate() {
+            if let Label(id) = *op {
+                offsets[id] = i;
+            }
+        }
+        let mut live = vec![false; self.ops.len()];
+        let mut work = vec![0];
+        while let Some(mut pc) = work.pop() {
+            while pc < live.len() && !live[pc] {
+                live[pc] = true;
+                match self.ops[pc] {
+                    Ret | RetCopy(_) => break,
+                    Jump(id) => {
+                        pc = offsets[id];
+                        continue;
+                    }
+                    Jz(id) => work.push(offsets[id]),
+                    _ => {}
+                }
+                pc += 1;
+            }
+        }
+        // Skip jumps whose target follows immediately in the live code.
+        let mut next = self.ops.len();
+        for (i, op) in self.ops.iter().enumerate().rev() {
+            if !live[i] {
+                continue;
+            }
+            if let Jump(id) = *op
+                && next == offsets[id]
+            {
+                live[i] = false;
+            } else {
+                next = i;
+            }
+        }
+        let mut reachable = live.into_iter();
+        self.ops.retain(|_| reachable.next().unwrap());
     }
     // For a fixed trip count, exponentiate an unsigned affine recurrence
     // modulo 2^32. Only straight-line loop bodies with distinct local slots

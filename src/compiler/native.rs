@@ -2,6 +2,7 @@
 use super::ir::{B, Function, K, Module, Op::*, Sys};
 use crate::{Result, Target, error};
 use alloc::{vec, vec::Vec};
+mod compact;
 mod loops;
 #[cfg(not(target_os = "none"))]
 pub mod object;
@@ -24,6 +25,9 @@ struct Encoder {
     target: Target,
     heap: usize,
     needs_heap: bool,
+    variadic: Vec<bool>,
+    incoming: usize,
+    result_slot: usize,
 }
 pub fn emit(m: &Module, target: Target) -> Result<Vec<u8>> {
     let mut e = Encoder {
@@ -33,11 +37,49 @@ pub fn emit(m: &Module, target: Target) -> Result<Vec<u8>> {
         target,
         heap: m.memory_size().next_multiple_of(16),
         needs_heap: false,
+        variadic: m
+            .funcs
+            .iter()
+            .map(|f| f.variadic || f.ops.iter().any(|op| matches!(op, Va)))
+            .collect(),
+        incoming: 0,
+        result_slot: 0,
     };
-    startup(&mut e, m.funcs[m.main].params, m.main, m.finish, 1)?;
-    let mut starts = Vec::new();
-    for f in &m.funcs {
-        starts.push(e.bytes.len());
+    // A final image has no external callers. Startup, the finalizer
+    // and every address taken by a live function are roots. Relocatable
+    // objects still export the full set of definitions to the linker.
+    let init = !matches!(m.funcs[0].ops.as_slice(), [Kst(0), Ret]);
+    startup(
+        &mut e,
+        m.funcs[m.main].params,
+        m.main,
+        m.finish,
+        usize::from(init),
+    )?;
+    let mut live = vec![false; m.funcs.len()];
+    let mut work = vec![m.main];
+    if init {
+        work.push(0);
+    }
+    work.extend(m.finish);
+    while let Some(i) = work.pop() {
+        if core::mem::replace(&mut live[i], true) {
+            continue;
+        }
+        for op in &m.funcs[i].ops {
+            if let Func(id) | Direct(id, _) = *op
+                && !live[id]
+            {
+                work.push(id);
+            }
+        }
+    }
+    let mut starts = vec![0; m.funcs.len()];
+    for (id, f) in m.funcs.iter().enumerate() {
+        if !live[id] {
+            continue;
+        }
+        starts[id] = e.bytes.len();
         e.function(f)?;
     }
     for (pos, id) in core::mem::take(&mut e.functions) {
@@ -165,8 +207,14 @@ impl Encoder {
         self.patch(n, self.bytes.len());
     }
     fn direct(&mut self, id: usize, n: usize) {
-        self.raw(&[0x41, 0xba]);
-        self.int(n as i32);
+        if self.variadic.get(id).copied().unwrap_or(true) {
+            if n == 0 {
+                self.raw(&[0x45, 0x31, 0xd2]);
+            } else {
+                self.raw(&[0x41, 0xba]);
+                self.int(n as i32);
+            }
+        }
         self.raw(&[0xe8]);
         let at = self.hole();
         self.functions.push((at, id));
@@ -188,7 +236,15 @@ impl Encoder {
     }
     fn function(&mut self, f: &Function) -> Result<()> {
         let varargs = f.ops.iter().any(|op| matches!(op, Va));
-        let frame = f.frame + if varargs { 8 } else { 0 };
+        // Fixed-arity calls already own writable argument slots above RBP.
+        // Only variadic calls need the runtime count to find those slots.
+        self.incoming = if f.variadic || varargs {
+            0
+        } else {
+            f.params * 8
+        };
+        self.result_slot = usize::from(f.returns_record) * 8;
+        let frame = f.frame - self.incoming + if varargs { 8 } else { 0 };
         let va = -(frame as i32);
         self.raw(&[0x55, 0x48, 0x89, 0xe5]);
         if frame > 0 && frame <= 127 {
@@ -197,7 +253,7 @@ impl Encoder {
             self.raw(&[0x48, 0x81, 0xec]);
             self.int(frame as i32);
         }
-        if f.params != 0 || varargs {
+        if self.incoming == 0 && (f.params != 0 || varargs) {
             // R10 carries argc. RCX addresses the first actual argument.
             self.raw(&[0x4a, 0x8d, 0x4c, 0xd5, 8]);
             for i in 0..f.params {
@@ -216,8 +272,42 @@ impl Encoder {
         let mut branches = Vec::new();
         let mut top_in_rax = false;
         let mut pc = 0;
+        let mut destination = None;
         while pc < f.ops.len() {
             let op = f.ops[pc];
+            if let Some((pos, slot, k)) = destination
+                && pos == pc
+            {
+                self.store_to_frame(slot, k, top_in_rax);
+                pc += 2;
+                destination = None;
+                top_in_rax = false;
+                continue;
+            }
+            if !f.volatile {
+                if let Addr(slot) = op
+                    && destination.is_none()
+                {
+                    if self.constant_store(&f.ops[pc..]) {
+                        pc += 4;
+                        top_in_rax = false;
+                        continue;
+                    }
+                    if let Some((offset, k)) = Self::local_destination(&f.ops[pc + 1..]) {
+                        destination = Some((pc + 1 + offset, slot, k));
+                        pc += 1;
+                        top_in_rax = false;
+                        continue;
+                    }
+                }
+                if matches!(op, Local(..) | Bin(..) | Kst(0))
+                    && let Some(n) = self.compare_jump(&f.ops[pc..], &mut branches)
+                {
+                    pc += n;
+                    top_in_rax = false;
+                    continue;
+                }
+            }
             if !f.volatile
                 && matches!(op, Label(_))
                 && let Some(count) = self
@@ -263,6 +353,14 @@ impl Encoder {
                 self.raw(&[0x58]);
             }
             match op {
+                LeadingZeros => {
+                    // BSR is part of baseline x86-64. Its zero operand
+                    // leaves the result undefined, so handle that separately.
+                    self.raw(&[
+                        0x58, 0x48, 0x0f, 0xbd, 0xc0, 0x75, 7, 0xb8, 64, 0, 0, 0, 0xeb, 3, 0x83,
+                        0xf0, 63, 0x50,
+                    ]);
+                }
                 Kst(x) => {
                     if let Ok(n) = i8::try_from(x) {
                         self.raw(&[0x6a, n as u8]);
@@ -319,29 +417,29 @@ impl Encoder {
                 StackAlloc(slot) => {
                     // Spill byte count, round to 16 bytes and remember the base.
                     self.raw(&[0x58, 0x48, 0x89, 0x85]);
-                    self.int(8 - slot as i32);
+                    self.int(8 + self.displacement(slot));
                     self.raw(&[
                         0x48, 0x83, 0xc0, 15, 0x48, 0x83, 0xe0, 0xf0, 0x48, 0x29, 0xc4, 0x48, 0x89,
                         0xa5,
                     ]);
-                    self.int(-(slot as i32));
+                    self.int(self.displacement(slot));
                 }
                 StackFree(slot) => {
                     // The saved base plus the rounded length is the exact
                     // incoming stack pointer even with an unaligned frame.
                     self.raw(&[0x48, 0x8b, 0x85]);
-                    self.int(8 - slot as i32);
+                    self.int(8 + self.displacement(slot));
                     self.raw(&[
                         0x48, 0x83, 0xc0, 15, 0x48, 0x83, 0xe0, 0xf0, 0x48, 0x03, 0x85,
                     ]);
-                    self.int(-(slot as i32));
+                    self.int(self.displacement(slot));
                     self.raw(&[0x48, 0x89, 0xc4]);
                 }
                 ZeroVla(slot) => {
                     self.raw(&[0x48, 0x8b, 0xbd]);
-                    self.int(-(slot as i32));
+                    self.int(self.displacement(slot));
                     self.raw(&[0x48, 0x8b, 0x8d]);
-                    self.int(8 - slot as i32);
+                    self.int(8 + self.displacement(slot));
                     self.raw(&[0x31, 0xc0, 0xf3, 0xaa]);
                 }
                 Clear(n) => {
@@ -487,34 +585,50 @@ impl Encoder {
                 Label(n) => dest[n] = self.bytes.len(),
                 Direct(id, n) => {
                     self.direct(id, n as usize);
-                    if n != 0 {
-                        self.raw(&[0x48, 0x81, 0xc4]);
-                        self.int(n as i32 * 8);
-                    }
+                    self.pop_args(n);
                     self.raw(&[0x50]);
                 }
                 Call(n) => {
                     self.raw(&[0x41, 0xba]);
                     self.int(n as i32);
-                    self.raw(&[0xff, 0x94, 0x24]);
-                    self.int(n as i32 * 8);
-                    self.raw(&[0x48, 0x81, 0xc4]);
-                    self.int((n as i32 + 1) * 8);
+                    if n < 16 {
+                        self.raw(&[0xff, 0x54, 0x24, (n * 8) as u8]);
+                    } else {
+                        self.raw(&[0xff, 0x94, 0x24]);
+                        self.int(n as i32 * 8);
+                    }
+                    self.pop_args(n + 1);
                     self.raw(&[0x50]);
                 }
                 Ret => self.raw(&[0xc9, 0xc3]),
                 Trap(s) => self.trap(s),
             }
         }
-        for (pos, id) in branches {
-            self.patch(pos, dest[id]);
-        }
+        self.patch_branches(&branches, &dest);
         Ok(())
+    }
+    fn pop_args(&mut self, n: u32) {
+        match n {
+            0 => {}
+            1 => self.raw(&[0x59]),
+            2..=15 => self.raw(&[0x48, 0x83, 0xc4, (n * 8) as u8]),
+            _ => {
+                self.raw(&[0x48, 0x81, 0xc4]);
+                self.int(n as i32 * 8);
+            }
+        }
+    }
+    fn displacement(&self, slot: usize) -> i32 {
+        if slot != 0 && slot <= self.incoming {
+            (16 + self.result_slot + self.incoming - slot) as i32
+        } else {
+            self.incoming as i32 - slot as i32
+        }
     }
     // ModR/M with destination RAX (or XMM0), using an RBP-relative
     // operand. Most frame accesses fit in a signed byte displacement.
     fn frame_offset(&mut self, slot: usize) {
-        let displacement = -(slot as i32);
+        let displacement = self.displacement(slot);
         if let Ok(d) = i8::try_from(displacement) {
             self.raw(&[0x45, d as u8]);
         } else {
@@ -607,6 +721,7 @@ impl Encoder {
                 Add => &[0x48, 1, 0xc8],
                 Sub => &[0x48, 0x29, 0xc8],
                 Mul => &[0x48, 0x0f, 0xaf, 0xc1],
+                MulHigh => &[0x48, 0xf7, 0xe1, 0x48, 0x89, 0xd0],
                 Div | Rem if k.unsigned() => &[0x31, 0xd2, 0x48, 0xf7, 0xf1],
                 Div | Rem => &[0x48, 0x99, 0x48, 0xf7, 0xf9],
                 And => &[0x48, 0x21, 0xc8],
