@@ -13,28 +13,34 @@ if [[ -z ${RCC:-} ]]; then
 fi
 if [[ -z ${MEASURE:-} ]]; then
     MEASURE=$dir/measure
-    rustc --edition 2024 -O scripts/measure.rs -o "$MEASURE"
+    rustc --edition 2024 -D warnings --target x86_64-unknown-none -C relocation-model=static -C strip=symbols -O scripts/measure.rs -o "$MEASURE"
 fi
 compilers=("$RCC" "${GCC:-gcc}" "${CLANG:-clang}")
+# The small static launcher calls execve directly, without a PATH search.
+for i in "${!compilers[@]}"; do
+    programs[i]=$(command -v "${compilers[i]}")
+done
 mkdir -p target/benchmarks
 report=$(mktemp -d "$PWD/target/benchmarks/$(date -u +%Y%m%dT%H%M%SZ).XXXXXX")
 printf 'Benchmark details in %s\n' "$report" >&2
 {
     date -u +%FT%TZ
     uname -smr
-    awk -F: '/^model name/{print $2;exit}' /proc/cpuinfo
+    awk -F: '/^model name/{print $2} /^flags/{print "CPU flags" $2;exit}' /proc/cpuinfo
     if command -v git >/dev/null && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
         git rev-parse HEAD
     fi
     echo 'RustCC -O2 (self-contained), GCC and Clang -O2 -s (system default linkage)'
     echo 'Process startup to exit, wait4 peak RSS, five rounds in rotating order'
+    echo 'Separate untimed execution for smaps_rollup RSS at exit (NA if unavailable)'
+    echo 'Zero wait4 RSS means below accounting resolution'
     for cc in "${compilers[@]}"; do "$cc" --version | sed -n '1p'; done
     sha256sum "$RCC" "$MEASURE" scripts/benchmark tests/performance/*.c
 } | tee "$report/environment.txt" >&2
-echo 'case,compiler,round,order,build_us,build_RSS_KiB,run_us,run_RSS_KiB,ELF_bytes' >"$report/samples.csv"
+echo 'case,compiler,round,order,build_us,build_RSS_KiB,run_us,run_RSS_KiB,ELF_bytes,exit_RSS_KiB' >"$report/samples.csv"
 {
 median() { sort -nk"$2" "$dir/$1" | awk -v col="$2" 'NR==3{print $col}'; }
-echo 'case,compiler,build_us,build_RSS_KiB,run_us,run_RSS_KiB,ELF_bytes'
+echo 'case,compiler,build_us,build_RSS_KiB,run_us,run_RSS_KiB,ELF_bytes,exit_RSS_KiB'
 for workload in hash sieve mix branch matrix recursion decimal bytes; do
     case "$workload" in
         hash) expected=2630463361 ;;
@@ -55,17 +61,21 @@ for workload in hash sieve mix branch matrix recursion decimal bytes; do
             if ((index)); then opts+=(-s); fi
             prog="$dir/$index"
             rm -f "$prog"
-            "$MEASURE" "$dir/result" "$cc" "${opts[@]}" "tests/performance/$workload.c" -o "$prog" >>"$dir/$workload.build.$index"
-            "$MEASURE" "$dir/result" "$prog" >>"$dir/$workload.run.$index"
+            "$MEASURE" "$dir/result" "${programs[index]}" "${opts[@]}" "tests/performance/$workload.c" -o "$prog" </dev/null >>"$dir/$workload.build.$index"
+            "$MEASURE" "$dir/result" "$prog" </dev/null >>"$dir/$workload.run.$index"
             cmp "$dir/result" "$dir/expected" || { echo "wrong $workload output from $cc" >&2; exit 1; }
-            printf '%s,%s,%s,%s,%s,%s,%s\n' "$workload" "$cc" "$((i+1))" "$((j+1))" \
+            "$MEASURE" --exit-rss "$dir/result" "$prog" </dev/null >>"$dir/$workload.exit.$index"
+            cmp "$dir/result" "$dir/expected" || { echo "wrong $workload profile output from $cc" >&2; exit 1; }
+            printf '%s,%s,%s,%s,%s,%s,%s,%s\n' "$workload" "$cc" "$((i+1))" "$((j+1))" \
                 "$(tail -1 "$dir/$workload.build.$index" | tr ' ' ',')" \
                 "$(tail -1 "$dir/$workload.run.$index" | tr ' ' ',')" \
-                "$(stat -c %s "$prog")" >>"$report/samples.csv"
+                "$(stat -c %s "$prog")" "$(tail -1 "$dir/$workload.exit.$index")" >>"$report/samples.csv"
         done
     done
     for index in 0 1 2; do
-        echo "$workload,${compilers[index]},$(median "$workload.build.$index" 1),$(median "$workload.build.$index" 2),$(median "$workload.run.$index" 1),$(median "$workload.run.$index" 2),$(stat -c %s "$dir/$index")"
+        exit_rss=NA
+        if ! grep -Fxq NA "$dir/$workload.exit.$index"; then exit_rss=$(median "$workload.exit.$index" 1); fi
+        echo "$workload,${compilers[index]},$(median "$workload.build.$index" 1),$(median "$workload.build.$index" 2),$(median "$workload.run.$index" 1),$(median "$workload.run.$index" 2),$(stat -c %s "$dir/$index"),$exit_rss"
     done
 done
 } | tee "$report/summary.csv"

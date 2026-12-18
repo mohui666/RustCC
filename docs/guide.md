@@ -120,7 +120,7 @@ cargo test --offline --locked
 | [上游语料](../scripts/c-testsuite) | 对所有单文件输入执行程序并逐字节比较输出，或核对指定的约束诊断。 |
 | [Lua](../scripts/lua-test) | 运行原始源码构建的解释器，在 Linux 上联合编译，在 RustLinux 上运行逐文件编译并链接的产物。 |
 
-性能测试要求 Linux x86-64、GCC、Clang 和 rustc。脚本轮换三个编译器的执行次序，均使用 `-O2`，为 GCC 和 Clang 加上 `-s`。每次都核对程序输出。计时范围是进程启动到退出，使用 `wait4` 取得峰值 RSS，分别报告五次测量的中位数与 ELF 文件字节数。GCC 和 Clang 默认动态链接，RustCC 静态链接。`target/benchmarks/` 的每次记录包含主机、编译器、输入哈希、每轮原始结果和中位数。运行时峰值包括进程启动成本，短小程序可能测到启动器的内存下限。数值只适用于对应工作负载和运行环境，虚拟机内的结果需注明虚拟化方式。
+性能测试要求 Linux x86-64、GCC、Clang 和 rustc。脚本轮换三个编译器的执行次序，均使用 `-O2`，为 GCC 和 Clang 加上 `-s`。每次都核对程序输出。计时范围是进程启动到退出，使用 `wait4` 取得峰值 RSS，分别报告五次测量的中位数与 ELF 文件字节数。GCC 和 Clang 默认动态链接，RustCC 静态链接。`target/benchmarks/` 的每次记录包含主机、编译器、输入哈希、每轮原始结果和中位数。[静态测量程序](../scripts/measure.rs)通过系统调用启动被测程序，以减小启动器对内存读数的影响。`wait4` 的峰值包含启动成本，微小程序可能低于内核统计分辨率，读数为 0 不代表没有使用内存。每轮另执行一次相同程序并核对输出，在退出事件暂停进程，用 [smaps_rollup](https://www.kernel.org/doc/html/latest/filesystems/proc.html) 读取退出前的驻留集 `exit_RSS_KiB`。这次采样独立于计时，表示一个时点，环境禁止采样时记为 `NA`。数值只适用于对应工作负载和运行环境，虚拟机内的结果需注明虚拟化方式。
 
 ## 仍有限制
 
