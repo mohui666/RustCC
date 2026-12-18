@@ -100,10 +100,8 @@ impl Compiler {
             Type::Complex(t) => {
                 if let Some(frozen) = e.frozen {
                     let members = &self.constants[frozen.object];
-                    let x = *members.get(&(frozen.offset, 0)).unwrap_or(&0);
-                    let y = *members
-                        .get(&(frozen.offset + self.types.size(t), 0))
-                        .unwrap_or(&0);
+                    let x = members.word(frozen.offset, 0);
+                    let y = members.word(frozen.offset + self.types.size(t), 0);
                     self.f.ops.truncate(frozen.start);
                     self.f.ops.extend([Kst(x), Kst(y)]);
                     self.pair(e.ty)?;
@@ -113,8 +111,8 @@ impl Compiler {
             _ => {}
         }
         if let Some(frozen) = e.frozen {
-            let key = (frozen.offset, e.bits.map_or(0, |b| b.shift));
-            let value = *self.constants[frozen.object].get(&key).unwrap_or(&0);
+            let value =
+                self.constants[frozen.object].word(frozen.offset, e.bits.map_or(0, |b| b.shift));
             self.f.ops.truncate(frozen.start);
             self.emit(Kst(value));
             return Ok(e.ty);
@@ -675,7 +673,9 @@ impl Compiler {
                         return Err(self.err("invalid scalar cast"));
                     }
                     self.wide_convert(from, t)?;
-                } else if t != VOID {
+                } else if t != VOID
+                    && !(self.types.element(from).is_some() && self.types.element(t).is_some())
+                {
                     self.emit(Cast(self.types.kind(from), self.types.kind(t)));
                     self.narrow(t);
                 }
@@ -756,12 +756,17 @@ impl Compiler {
             if cast.frozen {
                 Some(self.initialize_const(t, addr)?)
             } else {
-                self.initialize(t, addr, 0, None, false)?;
+                self.initialize(t, addr)?;
                 None
             }
         };
         if hoist {
             core::mem::swap(&mut self.f, &mut self.init);
+        } else if let Global(base) = addr {
+            // File-scope compound literals are themselves initialized
+            // once. Taking their address must not read the object.
+            self.literal_initializers
+                .insert(base, self.f.ops.len() - start);
         }
         self.emit(addr);
         if cast.thread {
@@ -875,6 +880,13 @@ impl Compiler {
                     .types
                     .member(record, &name)
                     .ok_or_else(|| self.err("unknown field"))?;
+                if let Some(src) = e.frozen
+                    && !self.initialized_member(src, record, &name)
+                {
+                    // Reading another union member requires the object representation.
+                    // It cannot participate in a constant expression.
+                    e.frozen = None;
+                }
                 self.deprecated(at, &name, f.deprecated);
                 let offset = f.offset;
                 e = Expr {
@@ -1161,13 +1173,18 @@ impl Compiler {
                 return Ok(val(BOOL));
             }
         }
-        if self.s() == "__func__" && !self.f.name.is_empty() {
+        if self.s() == "__func__" && (!self.f.name.is_empty() || !self.init.name.is_empty()) {
             self.i += 1;
-            let len = self.f.name.len() + 1;
+            let name = if self.f.name.is_empty() {
+                &self.init.name
+            } else {
+                &self.f.name
+            };
+            let len = name.len() + 1;
             let addr = if let Some(n) = self.func_name {
                 n
             } else {
-                let mut bytes = self.f.name.as_bytes().to_vec();
+                let mut bytes = name.as_bytes().to_vec();
                 bytes.push(0);
                 let n = self.module.data(&bytes);
                 self.func_name = Some(n);

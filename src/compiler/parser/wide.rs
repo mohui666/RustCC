@@ -76,7 +76,7 @@ impl Compiler {
         if let Some(frozen) = e.frozen {
             let key = (frozen.offset, e.bits.map_or(0, |b| b.shift));
             self.f.ops.truncate(frozen.start);
-            if let Some(&base) = self.constants[frozen.object].get(&key) {
+            if let Some(base) = self.constants[frozen.object].get(key) {
                 self.emit(Global(base as usize));
             } else {
                 self.emit(Kst(0));

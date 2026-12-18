@@ -569,5 +569,37 @@
 | nested dense switches | 6.8.5.3 | run | PASS |
 | dense switch and VLA scope | 6.8.5.3 | reject `jump into scope of variably modified declaration` | PASS |
 | constant dense dispatch | 6.8.5.3 | run | PASS |
+| static address constants | 6.6, 6.7.11 | run | PASS |
+| static compound addresses | 6.6, 6.7.11 | run | PASS |
+| static self reference | 6.6, 6.7.11 | run | PASS |
+| static struct from named constant | 6.6, 6.7.11 | run | PASS |
+| static function name | 6.4.2.2, 6.7.11 | run | PASS |
+| static unchosen expression | 6.6, 6.7.11 | run | PASS |
+| reject file initializer call | 6.7.11 | reject `not a constant expression` | PASS |
+| reject block static call | 6.7.11 | reject `not a constant expression` | PASS |
+| reject file object read | 6.7.11 | reject `not a constant expression` | PASS |
+| reject thread object read | 6.7.11 | reject `not a constant expression` | PASS |
+| reject static pointer to automatic | 6.6, 6.7.11 | reject `not a constant expression` | PASS |
+| reject aggregate object read | 6.7.11 | reject `not a constant expression` | PASS |
+| reject static array side effect | 6.6, 6.7.11 | reject `not a constant expression` | PASS |
+| reject static comma operator | 6.6, 6.7.11 | reject `not a constant expression` | PASS |
+| reject constant invalid shift | 6.6, 6.5.8 | reject `not a constant expression` | PASS |
+| reject static signed overflow | 6.6 | reject `not a constant expression` | PASS |
+| unsigned arithmetic wraps in static initializers | 6.6 | run | PASS |
+| block constant in static aggregate | 6.6, 6.7.11 | run | PASS |
+| block constant in thread aggregate | 6.6, 6.7.11 | run | PASS |
+| nested constant with bit fields | 6.6, 6.7.11 | run | PASS |
+| wide and complex constant members | 6.6, 6.7.11 | run | PASS |
+| copied initialized union member | 6.6 | run | PASS |
+| anonymous union nested selection | 6.6 | run | PASS |
+| inactive union member is not constant | 6.6 | reject `constant expression` | PASS |
+| inactive anonymous union member | 6.6 | reject `constant expression` | PASS |
+| designated inner array continuation | 6.7.11 | run | PASS |
+| designated member continuation | 6.7.11 | run | PASS |
+| aggregate expression amid flat list | 6.7.11 | run | PASS |
+| designator exits elided list | 6.7.11 | run | PASS |
+| string in elided list | 6.7.11 | run | PASS |
+| overridden aggregate omits members | 6.7.11 | run | PASS |
+| overridden constant character array | 6.7.11 | run | PASS |
 
-567 / 567 matched expectations.
+599 / 599 matched expectations.

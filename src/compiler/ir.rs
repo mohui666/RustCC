@@ -158,6 +158,33 @@ impl B {
             Self::Eq | Self::Ne | Self::Lt | Self::Le | Self::Gt | Self::Ge
         )
     }
+    // Constant expressions must be representable before the instruction
+    // selector normalizes a machine result to its storage width.
+    pub fn eval_constant(self, k: K, x: i64, y: i64) -> Option<i64> {
+        use B::*;
+        let v = self.eval(k, x, y)?;
+        if k.real() {
+            return Some(v);
+        }
+        if matches!(self, Shl | Shr) && (y as u64) >= (8 * k.size()) as u64 {
+            return None;
+        }
+        if k.unsigned() {
+            return Some(v);
+        }
+        let (a, b) = (i128::from(x), i128::from(y));
+        let exact = match self {
+            Add => a + b,
+            Sub => a - b,
+            Mul => a * b,
+            Div => a / b,
+            Rem if b == -1 && a == -(1i128 << (k.size() * 8 - 1)) => return None,
+            Shl if a < 0 => return None,
+            Shl => a << b,
+            _ => return Some(v),
+        };
+        (exact == i128::from(v)).then_some(v)
+    }
     pub fn eval(self, k: K, x: i64, y: i64) -> Option<i64> {
         use B::*;
         macro_rules! floating {

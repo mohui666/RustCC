@@ -566,3 +566,35 @@ dense high-bit selector	6.8.5.3	run	int f(unsigned long n){switch(n){case 0x8000
 nested dense switches	6.8.5.3	run	int f(int x,int y){int t=1;switch(x++){case 1:case 2:case 3:case 4:case 5:t++;switch(y){case 1:case 2:case 3:case 4:t+=2;break;case 6:t++;break;default:t+=3;}break;default:t=0;}return x+t;}int main(){return f(2,2)!=7||f(3,6)!=7||f(4,5)!=10||f(-1,0)!=0;}
 dense switch and VLA scope	6.8.5.3	reject	int f(int n){switch(n){int a[n];case 1:case 2:case 3:case 4:case 5:return 1;}return 0;}int main(){return f(4);}	jump into scope of variably modified declaration
 constant dense dispatch	6.8.5.3	run	int main(){switch(4){case 0:case 1:case 2:case 3:return 1;case 4:return 0;default:return 2;}}
+static address constants	6.6, 6.7.11	run	struct P {int a[6];};struct P obj={.a[4]=6};int *p=&obj.a[3]+1;int f(int n){return n+1;}int (*fn)(int)=&f;const char *s="abc"+2;int main(){return fn(*p)!=7||*s!='c';}
+static compound addresses	6.6, 6.7.11	run	static int *p=&(int){42};int *q=(int[]){1,3,5}+1;int main(){static int *z=&(static int){4};return *p!=42||*q!=3||*z!=4;}
+static self reference	6.6, 6.7.11	run	struct Node{struct Node* next;int n;};static struct Node head={&head,1};void *v[]={v};int main(){return head.next->n!=1||v[0]!=v;}
+static struct from named constant	6.6, 6.7.11	run	struct S{int x;};constexpr struct S s={17};struct S obj=s;int main(){return obj.x!=17;}
+static function name	6.4.2.2, 6.7.11	run	int example(){static const char *name=__func__;return name[0]!='e'||name[6]!='e'||name[7];}int main(){return example();}
+static unchosen expression	6.6, 6.7.11	run	int f(){return 8;}int x=1?7:f(),y=0&&f(),z=1||f();int a=sizeof(f());int main(){return x!=7||y||z!=1||a!=sizeof(int);}
+reject file initializer call	6.7.11	reject	int f(){return 3;}int x=f();int main(){return 0;}	not a constant expression
+reject block static call	6.7.11	reject	int f(){return 3;}int main(){static auto x=f();return x;}	not a constant expression
+reject file object read	6.7.11	reject	const int x=1;int y=x;int main(){return 0;}	not a constant expression
+reject thread object read	6.7.11	reject	int a;thread_local int b=a;int main(){}	not a constant expression
+reject static pointer to automatic	6.6, 6.7.11	reject	int main(){int x=1;static int *p=&x;return *p;}	not a constant expression
+reject aggregate object read	6.7.11	reject	struct S {int a,b;} s={1,2},t=s;int main(){}	not a constant expression
+reject static array side effect	6.6, 6.7.11	reject	int a;int v[]={1,2,a++};int main(){}	not a constant expression
+reject static comma operator	6.6, 6.7.11	reject	int x=(1,3);int main(){}	not a constant expression
+reject constant invalid shift	6.6, 6.5.8	reject	static_assert((1u<<32)==1);int main(){}	not a constant expression
+reject static signed overflow	6.6	reject	int x=2147483647+1;int main(){}	not a constant expression
+unsigned arithmetic wraps in static initializers	6.6	run	unsigned a=4294967295u+7u;int main(){return a!=6;}
+block constant in static aggregate	6.6, 6.7.11	run	struct P{int x,y;};int main(){constexpr struct P p={13,7};static struct P q=p;static auto r=p;return q.x!=13||q.y!=7||r.x!=13||r.y!=7;}
+block constant in thread aggregate	6.6, 6.7.11	run	struct X{int a;char s[6];};int main(){constexpr struct X x={4,"ok"};thread_local static struct X t=x;return t.a!=4||t.s[1]!='k'||t.s[2]||t.s[5];}
+nested constant with bit fields	6.6, 6.7.11	run	struct S{signed a:4;unsigned b:5;int c;};struct T{int i;struct S s;int n;};int main(){constexpr struct T t={4,{-5,17,70},9};static struct T v={1,t.s,5};static struct S w=t.s;return v.i!=1||v.n!=5||v.s.b!=17||v.s.a!=-5||w.c!=70;}
+wide and complex constant members	6.6, 6.7.11	run	#include <complex.h>\nstruct S{unsigned _BitInt(119) a;double complex b;};int main(){constexpr struct S s={((unsigned _BitInt(119))9<<98),3.5+I*7.0};static struct S v=s;return (v.a>>98)!=9||creal(v.b)!=3.5||cimag(v.b)!=7.0;}
+copied initialized union member	6.6	run	union U{int i;double d;};struct A{int i;union U u;};int main(){constexpr union U u={.d=3.5};constexpr struct A a={1,u};static_assert(a.u.d==3.5);static struct A t=a;return t.u.d!=3.5;}
+anonymous union nested selection	6.6	run	struct S{union{int x;struct{double y;int z;};};int t;};constexpr struct S s={.y=1.5,7,8};static_assert(s.y==1.5&&s.z==7&&s.t==8);int main(){return s.t!=8;}
+inactive union member is not constant	6.6	reject	union U{int a,b;};constexpr union U v={.b=33};constexpr auto w=v;static_assert(w.a==33);int main(){}	constant expression
+inactive anonymous union member	6.6	reject	struct S{union{int a,b;};};constexpr struct S s={.b=7};constexpr int x=s.a;int main(){}	constant expression
+designated inner array continuation	6.7.11	run	int a[][3]={[1][1]=11,12,13,[4][0]=5,6,7};int main(){return sizeof a!=60||a[1][1]!=11||a[1][2]!=12||a[2][0]!=13||a[4][2]!=7;}
+designated member continuation	6.7.11	run	struct P{int a,b;};struct T{struct P p[2];int n;};struct T t={.p[0].b=1,2,3,4};int main(){return t.p[0].a||t.p[0].b!=1||t.p[1].a!=2||t.p[1].b!=3||t.n!=4;}
+aggregate expression amid flat list	6.7.11	run	struct P{int x,y;};int n;struct P f(){n++;return (struct P){3,4};}int main(){struct P p={5,6};struct P a[]={1,2,f(),p,(struct P){7,8}};return n!=1||sizeof a!=32||a[0].y!=2||a[1].y!=4||a[2].x!=5||a[3].y!=8;}
+designator exits elided list	6.7.11	run	struct P{int a[3],b;};int main(){struct P p={1,.b=2,.a[1]=3,4};return p.a[0]!=1||p.a[1]!=3||p.a[2]!=4||p.b!=2;}
+string in elided list	6.7.11	run	struct P{char name[6];int n;};struct P a[]={"one",1,"two",2};int main(){return sizeof a!=24||a[0].n!=1||a[1].name[2]!='o'||a[1].n!=2;}
+overridden aggregate omits members	6.7.11	run	struct P{int a,b;};struct T{struct P p;int n;};struct T s={.p={1,2},.p={3},6};int main(){constexpr struct T t={.p={1,2},.p={9},7};static_assert(t.p.b==0);return s.p.a!=3||s.p.b||s.n!=6||t.p.b||t.n!=7;}
+overridden constant character array	6.7.11	run	struct A{char s[6];};int main(){constexpr struct A a={.s="hello",.s="a"};static auto t=a;return t.s[0]!='a'||t.s[2]||t.s[4];}

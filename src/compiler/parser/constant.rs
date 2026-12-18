@@ -6,6 +6,7 @@ use super::*;
 enum Value {
     Wide(Integer),
     Destination,
+    Address,
     Number(i64),
     Pair(i64, i64),
     Second(i64),
@@ -200,10 +201,31 @@ impl Compiler {
             let mark = self.f.ops.len();
             self.emit(Kst(n));
             let word = self.const_scalar(mark, component(src), component(ty), None)?;
-            self.constants[id].insert((off + i * self.types.size(component(ty)), 0), word);
+            self.constants[id].insert(
+                off + i * self.types.size(component(ty)),
+                component(ty),
+                None,
+                word,
+            );
             self.emit(Kst(word));
         }
         self.pair(ty)
+    }
+    pub(super) fn static_value(&self, start: usize, actual: T) -> Result<()> {
+        // The unnamed function contains static and thread initializers.
+        // Automatic initializers run in their enclosing named function.
+        if !self.f.name.is_empty() {
+            return Ok(());
+        }
+        let ops = &self.f.ops[start..];
+        if matches!(ops, [Kst(_)]) {
+            return Ok(());
+        }
+        match self.evaluate(ops) {
+            Ok(Value::Number(_) | Value::Pair(..) | Value::Wide(_)) => Ok(()),
+            Ok(Value::Address) if self.types.element(actual).is_some() => Ok(()),
+            _ => Err(self.err("static initializer is not a constant expression")),
+        }
     }
     pub(super) fn fold(&mut self, start: usize) -> Result<i64> {
         self.fold_value(start)?
@@ -242,7 +264,7 @@ impl Compiler {
         None
     }
     fn evaluate(&self, ops: &[Op]) -> Result<Value> {
-        use Value::{Number, Second};
+        use Value::{Address, Number, Second};
         let mut values = Vec::new();
         let mut spills = BTreeMap::new();
         let mut pc = 0;
@@ -255,6 +277,15 @@ impl Compiler {
                 Global(base) if let Some(x) = self.wide_literals.get(&base) => {
                     values.push(Value::Wide(x.clone()))
                 }
+                Global(base)
+                    if matches!(ops.get(pc), Some(Clear(_)))
+                        && let Some(&n) = self.literal_initializers.get(&base) =>
+                {
+                    pc = pc - 1 + n;
+                }
+                Global(_) | Func(_) => values.push(Address),
+                Addr(n) if n > usize::MAX / 2 && self.f.name.is_empty() => values.push(Address),
+                Offset(_) if matches!(values.last(), Some(Address)) => {}
                 Load(K::UL) if matches!(values.last(), Some(Value::Wide(_))) => {
                     let Some(Value::Wide(x)) = values.pop() else {
                         unreachable!()
@@ -310,9 +341,20 @@ impl Compiler {
                     pc += 1;
                 }
                 Bin(b, k) => {
-                    let y = pop(&mut values)?;
-                    let x = pop(&mut values)?;
-                    values.push(Number(b.eval(k, x, y).ok_or_else(invalid)?));
+                    let y = values.pop().ok_or_else(invalid)?;
+                    let x = values.pop().ok_or_else(invalid)?;
+                    let result = match (x, y, b) {
+                        (Number(x), Number(y), _) => {
+                            Number(b.eval_constant(k, x, y).ok_or_else(invalid)?)
+                        }
+                        (Address, Number(_), B::Add | B::Sub) | (Number(_), Address, B::Add)
+                            if !k.real() =>
+                        {
+                            Address
+                        }
+                        _ => return Err(invalid()),
+                    };
+                    values.push(result);
                 }
                 Cast(a, b) => {
                     let v = pop(&mut values)?;

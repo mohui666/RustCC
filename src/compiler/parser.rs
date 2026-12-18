@@ -121,9 +121,10 @@ pub struct Compiler {
     builtin_count: usize,
     variable_scopes: Vec<VariableScope>,
     func_name: Option<usize>,
-    constants: Vec<BTreeMap<(usize, u32), i64>>,
+    constants: Vec<init::Constants>,
     constant_init: Option<usize>,
     wide_literals: BTreeMap<usize, Integer>,
+    literal_initializers: BTreeMap<usize, usize>,
 
     qualifiers: Qualifiers,
     in_parameter: bool,

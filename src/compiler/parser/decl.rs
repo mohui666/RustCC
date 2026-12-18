@@ -1181,19 +1181,20 @@ impl Compiler {
         if ty == VOID {
             return Err(self.err("invalid inferred type"));
         }
+        if self.types.record(ty) && (p.object.is_some() || self.f.name.is_empty()) {
+            self.record_value(p.start, Addr(p.slot()), 0, ty, rhs, p.object)?;
+            return Ok(ty);
+        }
         if let Some(index) = p.object {
             if complex(ty) {
                 self.const_complex(mark, actual, ty, index, 0)?;
-            } else if self.types.record(ty) {
-                let src = rhs
-                    .frozen
-                    .ok_or_else(|| self.err("not a constant expression"))?;
-                self.constants[index] = self.constant_members(src, 0, ty);
             } else {
                 let n = self.const_scalar(mark, actual, ty, None)?;
-                self.constants[index].insert((0, 0), n);
+                self.constants[index].insert(0, ty, None, n);
                 self.emit(if wide(ty) { Global(n as usize) } else { Kst(n) });
             }
+        } else {
+            self.static_value(mark, actual)?;
         }
         self.store(place(ty))?;
         self.emit(Pop);
@@ -1575,7 +1576,7 @@ impl Compiler {
                         if frozen {
                             Some(self.initialize_const(ty, addr)?)
                         } else {
-                            self.initialize(ty, addr, 0, None, false)?;
+                            self.initialize(ty, addr)?;
                             None
                         }
                     };
