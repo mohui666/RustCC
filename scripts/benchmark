@@ -35,7 +35,7 @@ echo 'case,compiler,round,order,build_us,build_RSS_KiB,run_us,run_RSS_KiB,ELF_by
 {
 median() { sort -nk"$2" "$dir/$1" | awk -v col="$2" 'NR==3{print $col}'; }
 echo 'case,compiler,build_us,build_RSS_KiB,run_us,run_RSS_KiB,ELF_bytes'
-for workload in hash sieve mix branch matrix recursion decimal; do
+for workload in hash sieve mix branch matrix recursion decimal bytes; do
     case "$workload" in
         hash) expected=2630463361 ;;
         sieve) expected=392490 ;;
@@ -44,6 +44,7 @@ for workload in hash sieve mix branch matrix recursion decimal; do
         matrix) expected=1474135680 ;;
         recursion) expected=832040 ;;
         decimal) expected=1977196504 ;;
+        bytes) expected=1401292642 ;;
     esac
     printf '%s\n' "$expected" >"$dir/expected"
     for ((i=0; i<5; i++)); do

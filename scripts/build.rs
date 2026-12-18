@@ -159,10 +159,16 @@ fn main() {
             "duplicate runtime symbol {name}"
         );
     }
-    // The literal-only formatter has exactly printf's signature. As with
-    // the full version, derive its dependencies from its C implementation.
-    let (_, plain) = functions.remove("__rcc_literal_printf").unwrap();
-    let plain = plain.replacen("__rcc_literal_printf", "printf", 1);
+    // Literal-only formatters keep the public signature. Resolve each
+    // variant's dependencies through the same graph as its full version.
+    let variants = [
+        ("printf", "__rcc_literal_printf"),
+        ("snprintf", "__rcc_real_snprintf"),
+    ]
+    .map(|(name, alt)| {
+        let (_, body) = functions.remove(alt).unwrap();
+        (name, body.replacen(alt, name, 1))
+    });
     let mut exports =
         String::from("pub fn exports(header: &str) -> Option<&'static str> {Some(match header {\n");
     let mut declared = std::collections::BTreeSet::new();
@@ -214,9 +220,8 @@ fn main() {
             .collect();
         deps.into_iter().collect::<Vec<_>>()
     };
-    let plain_deps = dependencies(&plain, "printf");
     // Precompute the transitive callers so a reference from any runtime
-    // body also keeps the general printf, regardless of traversal order.
+    // body also keeps the general formatter, regardless of traversal order.
     let mut callers = vec![Vec::new(); indices.len()];
     for (name, (decl, body)) in functions {
         let deps = dependencies(body, name);
@@ -227,21 +232,22 @@ fn main() {
             "RuntimeFunction{{name:{name:?},decl:{decl:?},body:{body:?},deps:&{deps:?}}},\n"
         ));
     }
-    let mut printf_users = std::collections::BTreeSet::new();
-    let mut work = callers[indices["printf"]].clone();
-    while let Some(id) = work.pop() {
-        if printf_users.insert(id) {
-            work.extend_from_slice(&callers[id]);
-        }
-    }
-    let printf_users = printf_users.into_iter().collect::<Vec<_>>();
     table.push_str("];");
-    table.push_str(&format!(
-        "const PLAIN_PRINTF: (&str, &[usize]) = ({plain:?}, &{plain_deps:?});\n"
-    ));
-    table.push_str(&format!(
-        "const PRINTF_USERS: &[usize]=&{printf_users:?};\n"
-    ));
+    for (name, body) in variants {
+        let mut users = std::collections::BTreeSet::new();
+        let mut work = callers[indices[name]].clone();
+        while let Some(id) = work.pop() {
+            if users.insert(id) {
+                work.extend_from_slice(&callers[id]);
+            }
+        }
+        let users = users.into_iter().collect::<Vec<_>>();
+        let deps = dependencies(&body, name);
+        let id = name.to_ascii_uppercase();
+        table.push_str(&format!(
+            "const FAST_{id}:(&str,&[usize])=({body:?},&{deps:?});\nconst {id}_USERS:&[usize]=&{users:?};\n"
+        ));
+    }
     table.push_str(&exports);
     std::fs::write(dest.join("runtime.rs"), table).unwrap();
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("none") {
@@ -269,6 +275,10 @@ fn math_control(args: &str) -> String {
 fn decimal_powers() -> Vec<u8> {
     const ONE: u128 = 1 << 123;
     let mut table = [0u64; 705];
+    // Each truncation contributes at most two low units to the final
+    // fraction. At 352 steps a 4-bit alignment and two normalized
+    // products leave less than 2^16 units of error in the low word.
+    let mut low = [0u64; 44];
     table[352] = 1 << 63;
     for dir in [1i32, -1] {
         let mut fraction = ONE;
@@ -288,7 +298,11 @@ fn decimal_powers() -> Vec<u8> {
             let q = dir * i;
             assert!((ONE..ONE * 2).contains(&fraction));
             assert_eq!(exponent, (q * 217706) >> 16);
-            table[(352 + q) as usize] = (fraction >> 60) as u64;
+            let index = (352 + q) as usize;
+            table[index] = (fraction >> 60) as u64;
+            if index < 704 && index.is_multiple_of(16) {
+                low[index >> 4] = (fraction << 4) as u64;
+            }
         }
     }
     // Split q into a multiple of 16 and a remainder. Reconstruct every
@@ -300,12 +314,16 @@ fn decimal_powers() -> Vec<u8> {
         .copied()
         .collect();
     for (i, &original) in table[..704].iter().enumerate() {
-        let p = u128::from(compact[i >> 4]) * u128::from(compact[44 + (i & 15)]);
-        let hi = (p >> 64) as u64;
-        let restored = if hi >> 63 != 0 { hi } else { hi << 1 };
+        let factor = u128::from(compact[44 + (i & 15)]);
+        let p = u128::from(compact[i >> 4]) * factor + ((u128::from(low[i >> 4]) * factor) >> 64);
+        let restored = (p >> if p >> 127 == 0 { 63 } else { 64 }) as u64;
         assert!(restored <= original && original - restored <= 4);
     }
-    compact.into_iter().flat_map(u64::to_le_bytes).collect()
+    compact
+        .into_iter()
+        .chain(low)
+        .flat_map(u64::to_le_bytes)
+        .collect()
 }
 
 // One sorted entry per property change. For normalization use two indices

@@ -233,5 +233,12 @@
 | pragma argument | 6.10.11 | reject `expected pragma string` | PASS |
 | conditional directive name | 6.10.2 | reject `expected one macro name` | PASS |
 | line operands | 6.10.6 | reject `bad #line` | PASS |
+| overlap and direction | 7.26.2 | run | PASS |
+| byte search bounds | 7.26.5 | run | PASS |
+| tiny decimal bounds | 7.24.1 | run | PASS |
+| one real conversion | 7.23.6 | run | PASS |
+| indirect real conversion | 7.23.6 | run | PASS |
+| runtime format caller | 7.24.1 | run | PASS |
+| unaligned block tails | 7.26.2 | run | PASS |
 
-231 / 231 matched expectations.
+238 / 238 matched expectations.

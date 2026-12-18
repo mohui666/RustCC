@@ -1033,6 +1033,36 @@ impl Compiler {
         if matches!(name.as_str(), "__rcc_bitop" | "__rcc_checked") {
             return self.generic_library(&name);
         }
+        if self.runtime && name.starts_with("__rcc_bytes_") {
+            let op = match &name[12..] {
+                "copy" => Bytes::Copy,
+                "move" => Bytes::Move,
+                "fill" => Bytes::Fill,
+                "compare" => Bytes::Compare,
+                "find" => Bytes::Find,
+                "length" => Bytes::Length,
+                _ => return Err(self.err("unknown memory primitive")),
+            };
+            self.need("(")?;
+            let first = self.expr(1)?;
+            self.load(first)?;
+            if op != Bytes::Length {
+                self.need(",")?;
+                let other = self.expr(1)?;
+                self.load(other)?;
+                self.need(",")?;
+                let count = self.expr(1)?;
+                let k = self.load(count)?;
+                self.convert(k, ULONG)?;
+            }
+            self.need(")")?;
+            self.emit(Memory(op));
+            return Ok(val(match op {
+                Bytes::Compare => INT,
+                Bytes::Length => ULONG,
+                _ => self.types.ptr(VOID),
+            }));
+        }
         if self.runtime && name == "__rcc_power_table" {
             let bytes = include_bytes!(concat!(env!("OUT_DIR"), "/powers.bin"));
             let p = self.module.data(bytes);

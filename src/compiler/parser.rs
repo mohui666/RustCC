@@ -1,6 +1,6 @@
 use super::{
     ir::{
-        B, Function, K, Module,
+        B, Bytes, Function, K, Module,
         Op::{self, *},
         Sys,
     },

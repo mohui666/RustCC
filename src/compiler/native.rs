@@ -1,7 +1,8 @@
 //! x86-64 machine code encoder. No external assembler, linker or libc.
-use super::ir::{B, Function, K, Module, Op::*, Sys};
+use super::ir::{B, Bytes, Function, K, Module, Op::*, Sys};
 use crate::{Result, Target, error};
 use alloc::{vec, vec::Vec};
+mod bytes;
 mod compact;
 mod loops;
 #[cfg(not(target_os = "none"))]
@@ -353,6 +354,7 @@ impl Encoder {
                 self.raw(&[0x58]);
             }
             match op {
+                Memory(op) => self.byte_operation(op),
                 LeadingZeros => {
                     // BSR is part of baseline x86-64. Its zero operand
                     // leaves the result undefined, so handle that separately.

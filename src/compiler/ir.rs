@@ -190,8 +190,18 @@ pub enum Sys {
     Argv,
     Argc,
 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Bytes {
+    Copy,
+    Move,
+    Fill,
+    Compare,
+    Find,
+    Length,
+}
 #[derive(Debug, Clone, Copy)]
 pub enum Op {
+    Memory(Bytes),
     Kst(i64),
     LeadingZeros,
     Addr(usize),

@@ -91,6 +91,50 @@ fn plain_printf(tokens: &[Word]) -> bool {
     true
 }
 
+// Match one literal real conversion. Delimiters inside either preceding
+// argument do not separate arguments (e.g. a call computing the size).
+fn real_snprintf(tokens: &[Word]) -> bool {
+    if !tokens.first().is_some_and(|t| t.s == "(") {
+        return false;
+    }
+    let mut depth = 0usize;
+    let mut commas = 0;
+    for (i, t) in tokens.iter().enumerate().skip(1) {
+        match t.s.as_str() {
+            "(" | "[" | "{" => depth += 1,
+            ")" | "]" | "}" if depth == 0 => return false,
+            ")" | "]" | "}" => depth -= 1,
+            "," if depth == 0 => {
+                commas += 1;
+                if commas != 2 {
+                    continue;
+                }
+                let [fmt, next, ..] = &tokens[i + 1..] else {
+                    return false;
+                };
+                if next.s != "," {
+                    return false;
+                }
+                let Some(spec) = fmt.s.strip_prefix("\"%").and_then(|s| s.strip_suffix('"')) else {
+                    return false;
+                };
+                let Some(digits) = spec.strip_suffix(['e', 'E', 'g', 'G', 'f', 'F', 'a', 'A'])
+                else {
+                    return false;
+                };
+                return digits.is_empty()
+                    || digits.strip_prefix('.').is_some_and(|s| {
+                        s.is_empty()
+                            || s.bytes().all(|c| c.is_ascii_digit())
+                                && s.parse::<u32>().is_ok_and(|n| n <= 1100)
+                    });
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 pub fn select(units: &[Vec<Word>]) -> Result<(Vec<Word>, Vec<&'static str>)> {
     let mut selected = [false; FUNCTIONS.len()];
     let mut work = Vec::new();
@@ -103,6 +147,7 @@ pub fn select(units: &[Vec<Word>]) -> Result<(Vec<Word>, Vec<&'static str>)> {
         }
     };
     let mut plain = true;
+    let mut real = true;
     for unit in units {
         for (i, w) in unit.iter().enumerate() {
             if super::pp::ident(&w.s) {
@@ -110,6 +155,10 @@ pub fn select(units: &[Vec<Word>]) -> Result<(Vec<Word>, Vec<&'static str>)> {
                     "printf" => {
                         plain &= plain_printf(&unit[i + 1..]);
                         request("printf");
+                    }
+                    "snprintf" => {
+                        real &= real_snprintf(&unit[i + 1..]);
+                        request("snprintf");
                     }
                     "__rcc_bitop" => request("__rcc_bits"),
                     "atexit" => {
@@ -129,7 +178,9 @@ pub fn select(units: &[Vec<Word>]) -> Result<(Vec<Word>, Vec<&'static str>)> {
         declarations.push_str(";\n");
         let (body, deps) =
             if plain && f.name == "printf" && !PRINTF_USERS.iter().any(|&i| selected[i]) {
-                PLAIN_PRINTF
+                FAST_PRINTF
+            } else if real && f.name == "snprintf" && !SNPRINTF_USERS.iter().any(|&i| selected[i]) {
+                FAST_SNPRINTF
             } else {
                 (f.body, f.deps)
             };

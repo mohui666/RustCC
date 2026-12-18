@@ -1,6 +1,6 @@
 //! Interpreter with byte-addressed C memory. Pointers are offsets, never
 //! addresses in the host process. The file namespace lives for one run.
-use super::ir::{K, Module, Op::*, Sys};
+use super::ir::{Bytes, K, Module, Op::*, Sys};
 use crate::{Diagnostic, Result, error};
 use alloc::{collections::BTreeMap, string::String, vec, vec::Vec};
 #[derive(Clone, Copy, Default)]
@@ -231,6 +231,54 @@ impl Vm<'_> {
                     let n = offset(self.read(f.end - slot + 8, K::UL)?)?;
                     let range = self.range(p, n)?;
                     self.mem[range].fill(0);
+                }
+                Memory(Bytes::Length) => {
+                    let p = self.ptr()?;
+                    let start = self.range(p, 0)?.start;
+                    let n = self.mem[start..]
+                        .iter()
+                        .position(|&b| b == 0)
+                        .ok_or_else(fault)?;
+                    self.push(n as i64);
+                }
+                Memory(op) => {
+                    let n = self.ptr()?;
+                    let rhs = self.pop()?;
+                    let p = self.ptr()?;
+                    if n == 0 {
+                        self.push(if matches!(op, Bytes::Compare | Bytes::Find) {
+                            0
+                        } else {
+                            p as i64
+                        });
+                        continue;
+                    }
+                    let r = self.range(p, n)?;
+                    let value = match op {
+                        Bytes::Copy | Bytes::Move => {
+                            let src = self.range(offset(rhs)?, n)?;
+                            self.mem.copy_within(src, p);
+                            p as i64
+                        }
+                        Bytes::Fill => {
+                            self.mem[r].fill(rhs as u8);
+                            p as i64
+                        }
+                        Bytes::Find => self.mem[r]
+                            .iter()
+                            .position(|&b| b == rhs as u8)
+                            .map_or(0, |i| (i + p) as i64),
+                        Bytes::Compare => {
+                            let other = self.range(offset(rhs)?, n)?;
+                            self.mem[r]
+                                .iter()
+                                .zip(&self.mem[other])
+                                .find(|(x, y)| x != y)
+                                .map_or(0, |(&x, &y)| i64::from(x) - i64::from(y))
+                        }
+                        Bytes::Length => unreachable!(),
+                    };
+                    self.push(value);
                 }
                 Clear(n) => {
                     let p = self.ptr()?;

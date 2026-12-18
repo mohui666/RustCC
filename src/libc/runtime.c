@@ -78,30 +78,17 @@ int toupper(int c){return islower(c)?c-32:c;}
 /*@*/
 int tolower(int c){return isupper(c)?c+32:c;}
 /*@*/
-void *memcpy(void *dst,const void *src,size_t n){
-    unsigned char *p=dst;const unsigned char *q=src;
-    while(n--) *p++=*q++;
-    return dst;
-}
+void *memcpy(void *dst,const void *src,size_t n){return __rcc_bytes_copy(dst,src,n);}
 /*@*/
-void *memmove(void *dst,const void *src,size_t n){
-    unsigned char *p=dst;const unsigned char *q=src;
-    if(p>q){while(n){--n;p[n]=q[n];}}else memcpy(dst,src,n);
-    return dst;
-}
+void *memmove(void *dst,const void *src,size_t n){return __rcc_bytes_move(dst,src,n);}
 /*@*/
-void *memset(void *dst,int ch,size_t n){unsigned char *p=dst;while(n--) *p++=ch;return dst;}
+void *memset(void *dst,int ch,size_t n){return __rcc_bytes_fill(dst,ch,n);}
 /*@*/
-int memcmp(const void *a,const void *b,size_t n){
-    const unsigned char *p=a,*q=b;
-    while(n--){if(*p!=*q)return *p-*q;p++;q++;}return 0;
-}
+int memcmp(const void *a,const void *b,size_t n){return __rcc_bytes_compare(a,b,n);}
 /*@*/
-void *memchr(const void *s,int c,size_t n){
-    const unsigned char *p=s;while(n--){if(*p==(unsigned char)c)return (void *)p;p++;}return 0;
-}
+void *memchr(const void *s,int c,size_t n){return __rcc_bytes_find(s,c,n);}
 /*@*/
-size_t strlen(const char *s){const char *p=s;while(*p)p++;return p-s;}
+size_t strlen(const char *s){return __rcc_bytes_length(s);}
 /*@*/
 char *strcpy(char *p,const char *s){char *d=p;while((*d++=*s++)!=0){}return p;}
 /*@*/
@@ -257,10 +244,16 @@ double __rcc_pack(int sign,int single,int exp,unsigned long r,int guard,int stic
     out.u=r|((unsigned long)sign<<63);return out.d;
 }
 /*@*/
-unsigned long __rcc_power(int power){
+unsigned long __rcc_scaled(unsigned long x,int power,unsigned long *tail){
     const unsigned long *table=__rcc_power_table;
-    unsigned long v=__rcc_mul_high(table[(power+352)>>4],table[44+(power&15)]);
-    return v>>63?v:v<<1;
+    int index=(power+352)>>4;
+    unsigned long a=table[index],b=table[44+(power&15)],c=table[60+index];
+    unsigned long hi=__rcc_mul_high(a,b),lo=a*b,p;
+    p=lo+__rcc_mul_high(c,b);hi+=p<lo;
+    if(!(hi>>63)){hi=(hi<<1)|(p>>63);p<<=1;}
+    lo=x*hi;
+    *tail=lo+__rcc_mul_high(x,p);
+    return __rcc_mul_high(x,hi)+(*tail<lo);
 }
 /*@*/
 int __rcc_accum(unsigned *a,int n,unsigned mul,unsigned add){
@@ -309,18 +302,18 @@ double __rcc_read_float(const char *s,char **end,int single){
     const char *p=s,*mark,*tag;
     int sign=0,hex=0,i,n=0,m=1,have=0,point=0,kept=0,sticky=0,guard=0;
     int power=0,shift=0,exp=0,minus=0,d,mode=fegetround(),count;
-    unsigned long r=0,mantissa=0,scaled,tail,half;
+    unsigned long r=0,mantissa=0,scaled,tail,half,low;
     int top,drop;
     double value;
     while(isspace(*p))p++;
     if(*p=='+'||*p=='-')sign=*p++=='-';
-    if(tolower(*p)=='i'&&tolower(p[1])=='n'&&tolower(p[2])=='f'){
+    if((*p|32)=='i'&&tolower(p[1])=='n'&&tolower(p[2])=='f'){
         p+=3;
         if(tolower(*p)=='i'&&tolower(p[1])=='n'&&tolower(p[2])=='i'&&tolower(p[3])=='t'&&tolower(p[4])=='y')p+=5;
         if(end)*end=(char *)p;
         return sign?-__rcc_inf:__rcc_inf;
     }
-    if(tolower(*p)=='n'&&tolower(p[1])=='a'&&tolower(p[2])=='n'){
+    if((*p|32)=='n'&&tolower(p[1])=='a'&&tolower(p[2])=='n'){
         p+=3;value=__rcc_nan;
         if(*p=='('){
             tag=mark=p+1;
@@ -342,7 +335,7 @@ double __rcc_read_float(const char *s,char **end,int single){
     }
     while(*p){
         if(!point&&*p=='.'){point=1;p++;continue;}
-        if(isdigit(*p))d=*p-'0';
+        if((unsigned)(*p-'0')<10)d=*p-'0';
         else if(hex&&isxdigit(*p))d=tolower(*p)-'a'+10;
         else break;
         p++;have=1;
@@ -361,11 +354,11 @@ double __rcc_read_float(const char *s,char **end,int single){
             sticky|=d!=0;
         }
     }
-    if(have&&tolower(*p)==(hex?'p':'e')){
+    if(have&&(*p|32)==(hex?'p':'e')){
         mark=p++;if(*p=='-'||*p=='+')minus=*p++=='-';
-        if(!isdigit(*p))p=mark;
+        if((unsigned)(*p-'0')>=10)p=mark;
         else{
-            while(isdigit(*p)){if(exp<10000000)exp=exp*10+(*p-'0');p++;}
+            while((unsigned)(*p-'0')<10){if(exp<10000000)exp=exp*10+(*p-'0');p++;}
             power+=minus?-exp:exp;
         }
     }
@@ -377,15 +370,17 @@ double __rcc_read_float(const char *s,char **end,int single){
             return sign?-(double)mantissa:(double)mantissa;
         if(!mode&&power>=-350&&power<=350){
             shift=__rcc_leading_zeros(mantissa);
-            scaled=__rcc_mul_high(mantissa<<shift,__rcc_power(power));
+            scaled=__rcc_scaled(mantissa<<shift,power,&low);
             top=(scaled>>63)?63:62;
             drop=top-(single?23:52);
             exp=((power*217706)>>16)+1-shift+top;
+            if(exp<(single?-126:-1022))drop+=(single?-126:-1022)-exp;
+            if(drop>63)drop=63;
             half=1UL<<(drop-1);
             tail=scaled&((half<<1)-1);
-            if(exp>=(single?-126:-1022)&&exp<=(single?127:1023)&&
-                (tail>half||tail+8<half)&&tail+8<(half<<1)){
-                return __rcc_pack(sign,single,exp,scaled>>drop,tail>half,tail!=0,0);
+            if(exp>=(single?-149:-1074)&&exp<=(single?127:1023)&&low+65536UL>=low&&
+                (low||tail!=half)){
+                return __rcc_pack(sign,single,exp,scaled>>drop,tail>=half,tail!=0||low!=0,0);
             }
         }
         num[0]=mantissa;num[1]=mantissa>>32;n=num[1]?2:1;
@@ -643,12 +638,13 @@ int __rcc_hex_text(char *dst,double v,int upper,int prec,int alt,int neg){
 int __rcc_short_digits(char *digits,double x,int *exponent,int g,int sci,int prec){
     union {double d;unsigned long u;} v;
     int exp,k,q,shift,cut,n,i;
-    unsigned long scaled,divisor=1,rem,half,value;
+    unsigned long scaled,divisor=1,rem,half,value,low;
     v.d=x;exp=(int)(v.u>>52)-1023;
     if(exp< -1022||fegetround())return 0;
     k=(exp*78913)>>18;
     q=17-k;
-    scaled=__rcc_mul_high((v.u<<11)|(1UL<<63),__rcc_power(q));
+    scaled=__rcc_scaled((v.u<<11)|(1UL<<63),q,&low);
+    if(low+65536UL<low)return 0;
     shift=62-exp-((q*217706)>>16);
     n=18;
     if((scaled>>shift)>=1000000000000000000UL){k++;n++;}
@@ -657,10 +653,15 @@ int __rcc_short_digits(char *digits,double x,int *exponent,int g,int sci,int pre
     for(i=cut;i<n;i++)divisor*=10;
     if(divisor>>(64-shift))return 0;
     divisor<<=shift;half=divisor>>1;
-    value=scaled/divisor;rem=scaled%divisor;
-    if(rem<=half&&rem+8>=half)return 0;
-    if(rem>half)value++;
-    for(i=cut;i>0;i--){digits[i-1]='0'+value%10;value/=10;}
+    value=scaled/divisor;rem=scaled-value*divisor;
+    if(rem==half&&!low)return 0;
+    if(rem>=half)value++;
+    for(i=cut;i>=2;i-=2){
+        unsigned long quotient=__rcc_mul_high(value>>2,0x28f5c28f5c28f5c3UL)>>2;
+        const char *pair="00010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899"+2*(value-quotient*100);
+        digits[i-2]=pair[0];digits[i-1]=pair[1];value=quotient;
+    }
+    if(i){digits[0]='0'+value%10;value/=10;}
     if(value){digits[0]='1';k++;cut=1;}
     *exponent=k;
     return cut;
@@ -730,7 +731,10 @@ int __float_text(char *dst,double v,int fmt,int precision,int alt,int neg){
         sci=e< -4||e>=precision;
         precision-=sci?1:e+1;
     }
-    for(i=sci?0:(e>0?e:0);i>=-precision;i--){
+    if(sci&&precision<len){
+        dst[n++]=digits[0];
+        if(precision){dst[n++]='.';memcpy(dst+n,digits+1,precision);n+=precision;}
+    }else for(i=sci?0:(e>0?e:0);i>=-precision;i--){
         int j=sci?-i:e-i;
         if(i==-1)dst[n++]='.';
         dst[n++]=j>=0&&j<len?digits[j]:'0';
@@ -1233,6 +1237,31 @@ char *asctime(const struct tm *p){
 char *ctime(const time_t *t){return asctime(localtime(t));}
 
 /*@*/
+int __rcc_real_snprintf(char *s,size_t cap,const char *fmt,...){
+    double value=*(double *)__rcc_va();
+    int neg=__rcc_signbit(value),prec=-1,n=0;
+    char buf[1450],code;
+    size_t used;
+    fmt++;
+    if(*fmt=='.'){
+        prec=0;fmt++;
+        while((unsigned)(*fmt-'0')<10){prec=10*prec+*fmt-'0';fmt++;}
+    }
+    code=*fmt;
+    if(neg)buf[n++]='-';
+    value=fabs(value);
+    if((code=='a'||code=='A')&&value<__rcc_inf){
+        buf[n++]='0';buf[n++]=code=='a'?'x':'X';
+    }
+    n+=__float_text(buf+n,value,code,prec,0,neg);
+    if(cap){
+        used=n<cap?n:cap-1;
+        memcpy(s,buf,used);
+        s[used]=0;
+    }
+    return n;
+}
+/*@*/
 int snprintf(char *s,size_t cap,const char *fmt,...){return __format(0,s,fmt,__rcc_va(),cap);}
 /*@*/
 int vsnprintf(char *s,size_t cap,const char *fmt,va_list ap){return __format(0,s,fmt,ap,cap);}
@@ -1281,11 +1310,7 @@ void *memccpy(void *dst,const void *src,int c,size_t n){
     while(n--){*p++=*q;if(*q++==(unsigned char)c)return p;}return 0;
 }
 /*@*/
-void *memset_explicit(void *dst,int c,size_t n){
-    volatile unsigned char *p=dst;
-    while(n--)*p++=(unsigned char)c;
-    return dst;
-}
+void *memset_explicit(void *dst,int c,size_t n){return __rcc_bytes_fill(dst,c,n);}
 /*@*/
 void free_sized(void *ptr,size_t size){free(ptr);}
 /*@*/
