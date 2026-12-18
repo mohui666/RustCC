@@ -371,5 +371,59 @@
 | main function specifier | 6.7.5 | reject `function specifier on main` | PASS |
 | inline on object | 6.7.5 | reject `invalid placement of inline` | PASS |
 | noreturn specifier on typedef | 6.7.5 | reject `invalid placement of _Noreturn` | PASS |
+| enum inferred 64-bit unsigned | 6.7.3.3 | run | PASS |
+| enum inferred 64-bit signed | 6.7.3.3 | run | PASS |
+| enum signed int members | 6.7.3.3 | run | PASS |
+| fixed forward declaration | 6.7.3.3 | run | PASS |
+| fixed enum boolean | 6.7.3.3 | run | PASS |
+| fixed enum signed representation | 6.7.3.3 | run | PASS |
+| enum value width during declaration | 6.7.3.3 | run | PASS |
+| enum representation limit | 6.7.3.3 | reject `no integer type represents all enumerators` | PASS |
+| enum unsigned increment limit | 6.7.3.3 | reject `enumerator increment overflows` | PASS |
+| enum fixed unsigned increment limit | 6.7.3.3 | reject `enumerator outside underlying type` | PASS |
+| enum signed unsigned mismatch | 6.7.3.3 | reject `enumerator outside underlying type` | PASS |
+| enum negative unsigned | 6.7.3.3 | reject `enumerator outside underlying type` | PASS |
+| enum boolean overflow | 6.7.3.3 | reject `enumerator outside underlying type` | PASS |
+| enum fixed missing type | 6.7.3.3 | reject `inconsistent enum underlying type` | PASS |
+| enum changed base | 6.7.3.3 | reject `inconsistent enum underlying type` | PASS |
+| enum invalid base | 6.7.3.3 | reject `invalid enum underlying type` | PASS |
+| enum as base | 6.7.3.3 | reject `invalid enum underlying type` | PASS |
+| enum declaration with object | 6.7.3.3 | reject `enum base requires a definition or standalone declaration` | PASS |
+| enum incomplete tag | 6.7.3.4 | reject `incomplete enumeration` | PASS |
+| enum redefinition | 6.7.3.4 | run | PASS |
+| enum conflicting redefinition | 6.7.3.4 | reject `conflicting enumerator value` | PASS |
+| enum mismatched redefinition | 6.7.3.4 | reject `conflicting enumeration definition` | PASS |
+| enum distinct by tag | 6.2.7 | run | PASS |
+| enum base generic conflict | 6.5.2.1 | reject `duplicate generic association` | PASS |
+| same tag and typedef | 6.7.3.4 | run | PASS |
+| anonymous member redeclaration | 6.7.3.4 | run | PASS |
+| tag different member names | 6.7.3.4 | reject `conflicting record definition` | PASS |
+| tag different bit width | 6.7.3.4 | reject `conflicting record definition` | PASS |
+| tag different array bound | 6.7.3.4 | reject `conflicting record definition` | PASS |
+| tag different alignment | 6.7.3.4 | reject `conflicting record definition` | PASS |
+| tag namespace | 6.7.3.4 | reject `conflicting tag kind` | PASS |
+| union declaration order | 6.7.3.4 | reject `conflicting record definition` | PASS |
+| anonymous typedef identity | 6.7.3.4 | reject `conflicting typedef` | PASS |
+| tag shadowing | 6.7.3.4 | run | PASS |
+| compatible recursive tags | 6.2.7 | run | PASS |
+| incompatible recursive tags | 6.2.7 | reject `incompatible pointer types` | PASS |
+| enum does not mark primitive | 6.7.13.3 | run | PASS |
+| discarded enum result | 6.7.13.3 | warn `nodiscard call: enum` | PASS |
+| deprecated enum tag | 6.7.13.5 | warn `'E' is deprecated` | PASS |
+| switch converts case constants | 6.8.5.3 | run | PASS |
+| switch duplicate after conversion | 6.8.5.3 | reject `duplicate case` | PASS |
+| switch narrow precision | 6.8.5.3 | run | PASS |
+| switch sparse cases | 6.8.5.3 | run | PASS |
+| empty record | 6.7.3.2 | reject `empty record definition` | PASS |
+| unnamed plain member | 6.7.3.2 | reject `missing member declarator` | PASS |
+| unnamed tagged member | 6.7.3.2 | reject `missing member declarator` | PASS |
+| unnamed typedef member | 6.7.3.2 | reject `missing member declarator` | PASS |
+| duplicate anonymous field | 6.7.3.2 | reject `duplicate field` | PASS |
+| nested flexible array | 6.7.3.2 | reject `member contains a flexible array` | PASS |
+| array of flexible records | 6.7.3.2 | reject `invalid array element type` | PASS |
+| flexible record in union | 6.7.3.2 | run | PASS |
+| enum standalone forward without base | 6.7.3.4 | reject `incomplete enumeration` | PASS |
+| enum deferred member function | 6.7.3.3 | run | PASS |
+| function pointer no parameters | 6.7.7.4 | reject `too many arguments` | PASS |
 
-369 / 369 matched expectations.
+423 / 423 matched expectations.

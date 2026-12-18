@@ -484,6 +484,17 @@ fn cross_unit_test(tag: &str, a: &str, b: &str) -> Result {
 }
 
 #[test]
+fn compatible_tags_across_units() -> Result {
+    cross_unit_test("tags",
+        "enum E{A,B};union U{int v;long n;};typedef struct{int a;} T;struct S{struct S *p;T x;};
+         int f(struct S *s,union U u,enum E e){return s->p->x.a+u.v+e;}",
+        "enum E{B=1,A=0};union U{long n;int v;};typedef struct{int a;} T;struct S{struct S *p;T x;};
+         int f(struct S*,union U,enum E);
+         int main(){struct S s={};s.p=&s;s.x.a=36;union U u={.v=5};return f(&s,u,B)-42;}"
+    )
+}
+
+#[test]
 fn atomic_record_linkage() -> Result {
     let types = "#include <stdatomic.h>\nstruct S{long n,total;};\n";
     cross_unit_test(

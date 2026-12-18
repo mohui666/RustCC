@@ -22,6 +22,7 @@ use attributes::*;
 mod complex;
 mod constant;
 mod decl;
+mod enumeration;
 mod expr;
 mod init;
 mod stmt;
@@ -90,7 +91,8 @@ struct Scope {
 #[derive(Default)]
 struct Switch {
     fallthrough: bool,
-    values: Vec<(i64, usize)>,
+    ty: T,
+    values: BTreeMap<i64, usize>,
     default: Option<usize>,
 }
 struct VariableScope {
@@ -281,6 +283,7 @@ impl Compiler {
         self.i = 0;
         self.statics = Scope::default();
         if !self.runtime {
+            self.types.begin_unit();
             self.marks
                 .functions
                 .retain(|id, _| *id < self.builtin_count);

@@ -94,7 +94,7 @@ impl Compiler {
         let k = self.types.kind(ty);
         if matches!(op, B::Add | B::Sub)
             && integral(rhs)
-            && ty != BOOL
+            && underlying(ty) != BOOL
             && precision(ty).is_none()
             && (integral(ty) || matches!(self.types[ty], Type::Ptr(..)))
         {

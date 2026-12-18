@@ -368,3 +368,57 @@ warning directive	6.10.7	warn	#warning project message\nint main(){return 0;}	pr
 main function specifier	6.7.5	reject	inline int main(){return 0;}	function specifier on main
 inline on object	6.7.5	reject	inline int n;int main(){return n;}	invalid placement of inline
 noreturn specifier on typedef	6.7.5	reject	typedef _Noreturn void f();int main(){return 0;}	invalid placement of _Noreturn
+enum inferred 64-bit unsigned	6.7.3.3	run	enum Big{X=0xffffffffu,Y,Z=0xffffffffffffffffULL};static_assert(sizeof(enum Big)==8);int main(){return Y!=4294967296UL||X+1!=Y||Z!=~0UL||!_Generic(X,enum Big:1,default:0);}
+enum inferred 64-bit signed	6.7.3.3	run	enum Big{A=-1,B=2147483647,C,D=0xffffffffu};int main(){return sizeof(A)!=8||A>0||C!=2147483648L||D!=4294967295L;}
+enum signed int members	6.7.3.3	run	enum Range{A=1u,B,C=3ULL};int main(){return !_Generic(C,int:1,default:0)||A-2>=0||B!=2;}
+fixed forward declaration	6.7.3.3	run	enum Tag:unsigned short;static_assert(sizeof(enum Tag)==2);enum Tag:unsigned short{A=65535};int main(){enum Tag x=A;return sizeof(A)!=2||x+1!=65536;}
+fixed enum boolean	6.7.3.3	run	enum Flag:bool{OFF,ON};int main(){enum Flag flag=(enum Flag)42;return sizeof(flag)!=1||flag!=ON||ON+1!=2;}
+fixed enum signed representation	6.7.3.3	run	enum S:signed char{X=-128,Y,Z=127};int main(){enum S a[]={X,Y,Z};return a[1]!=-127||a[0]+Z!=-1;}
+enum value width during declaration	6.7.3.3	run	enum W{A=2147483647,B,C=sizeof(A),D=sizeof(B)};int main(){return C!=4||D!=8||sizeof(A)!=4||A+1!=B;}
+enum representation limit	6.7.3.3	reject	enum A{MIN=-1,MAX=0xffffffffffffffffULL};int main(){return 0;}	no integer type represents all enumerators
+enum unsigned increment limit	6.7.3.3	reject	enum A{MAX=~0ULL,NEXT};int main(){return 0;}	enumerator increment overflows
+enum fixed unsigned increment limit	6.7.3.3	reject	enum A:unsigned long{MAX=~0UL,NEXT};int main(){return 0;}	enumerator outside underlying type
+enum signed unsigned mismatch	6.7.3.3	reject	enum S:signed char{BAD=~0ULL};int main(){return 0;}	enumerator outside underlying type
+enum negative unsigned	6.7.3.3	reject	enum A:unsigned long{X=-1};int main(){return 0;}	enumerator outside underlying type
+enum boolean overflow	6.7.3.3	reject	enum A:bool{X=-1};int main(){return 0;}	enumerator outside underlying type
+enum fixed missing type	6.7.3.3	reject	enum E:int;enum E{A=7};int main(){return 0;}	inconsistent enum underlying type
+enum changed base	6.7.3.3	reject	enum E:int;enum E:long{A=7};int main(){return 0;}	inconsistent enum underlying type
+enum invalid base	6.7.3.3	reject	enum E:unsigned _BitInt(5){A=3};int main(){return 0;}	invalid enum underlying type
+enum as base	6.7.3.3	reject	enum X{A};typedef enum X T;enum Y:T{B};int main(){return 0;}	invalid enum underlying type
+enum declaration with object	6.7.3.3	reject	enum E:int n;int main(){return 0;}	enum base requires a definition or standalone declaration
+enum incomplete tag	6.7.3.4	reject	enum E *ptr;int main(){return 0;}	incomplete enumeration
+enum redefinition	6.7.3.4	run	enum E{A=1,B=1+1};enum E{B=2,A=A};int main(){return B-A-1;}
+enum conflicting redefinition	6.7.3.4	reject	enum E{A=1};enum E{A=2};int main(){return 0;}	conflicting enumerator value
+enum mismatched redefinition	6.7.3.4	reject	enum E{A,B};enum E{A};int main(){return 0;}	conflicting enumeration definition
+enum distinct by tag	6.2.7	run	enum A{X};enum B{Y};int main(){enum A a=X;return _Generic(a,enum A:0,enum B:1,default:2);}
+enum base generic conflict	6.5.2.1	reject	enum E:unsigned char{X};int main(){return _Generic(X,enum E:0,unsigned char:1);}	duplicate generic association
+same tag and typedef	6.7.3.4	run	typedef struct q {int x;} Q;typedef struct q {int x;} Q;int main(){Q q={4};return q.x-4;}
+anonymous member redeclaration	6.7.3.4	run	struct s{struct{int x;};};struct s{struct{int x;};};int main(){struct s s={.x=1};return s.x-1;}
+tag different member names	6.7.3.4	reject	struct A{int a;};struct A{int b;};int main(){return 0;}	conflicting record definition
+tag different bit width	6.7.3.4	reject	struct A{int a:2;};struct A{int a:5;};int main(){return 0;}	conflicting record definition
+tag different array bound	6.7.3.4	reject	struct A{int(*a)[2];};struct A{int(*a)[];};int main(){return 0;}	conflicting record definition
+tag different alignment	6.7.3.4	reject	struct A{alignas(4) int a;};struct A{int a;};int main(){return 0;}	conflicting record definition
+tag namespace	6.7.3.4	reject	enum A{X};struct A{int a;};int main(){return 0;}	conflicting tag kind
+union declaration order	6.7.3.4	reject	union U{int x;float y;};union U{float y;int x;};int main(){return 0;}	conflicting record definition
+anonymous typedef identity	6.7.3.4	reject	typedef struct{int x;} Q;typedef struct{int x;} Q;int main(){return 0;}	conflicting typedef
+tag shadowing	6.7.3.4	run	struct A{int n;};int main(){struct A a={5};{struct A;struct A{double x;};struct A b={2.0};return a.n+(int)b.x-7;}}
+compatible recursive tags	6.2.7	run	struct N{int n;struct N *p;};int main(){struct N n={42};{struct N{int n;struct N *p;};struct N *q=&n;return q->n-42;}}
+incompatible recursive tags	6.2.7	reject	struct N{struct N *p;int n;};int main(){struct N n={};{struct N{struct N *p;float n;};struct N *q=&n;return 0;}}	incompatible pointer types
+enum does not mark primitive	6.7.13.3	run	enum [[nodiscard]] E:unsigned{A};unsigned g(){return 0;}int main(){g();return 0;}
+discarded enum result	6.7.13.3	warn	enum [[nodiscard("enum")]] E{A};enum E f(){return A;}int main(){f();return 0;}	nodiscard call: enum
+deprecated enum tag	6.7.13.5	warn	enum [[deprecated]] E{A};int main(){enum E x=0;return x;}	'E' is deprecated
+switch converts case constants	6.8.5.3	run	enum E:unsigned int{MAX=~0U};int main(){enum E n=MAX;switch(n){case -1:return 0;default:return 1;}}
+switch duplicate after conversion	6.8.5.3	reject	int main(){switch(0u){case -1:case 0xffffffffu:return 1;}return 0;}	duplicate case
+switch narrow precision	6.8.5.3	run	int main(){unsigned _BitInt(3) x=7;switch(x){case -1:return 0;}return 1;}
+switch sparse cases	6.8.5.3	run	int f(unsigned long n){switch(n){case -1:return 9;case 5:return 5;case 3:return 3;case 2:return 2;case 8:return 8;case 6:return 6;case 1:return 1;case 4:return 4;case 7:return 7;case (1UL<<63):return 10;default:return 0;}}int main(){for(unsigned i=0;i<9;i++)if(f(i)!=i)return 1;return f(~0UL)!=9||f(1UL<<63)!=10||f(42);}
+empty record	6.7.3.2	reject	struct Empty{};int main(){return 0;}	empty record definition
+unnamed plain member	6.7.3.2	reject	struct A{int x;int;};int main(){return 0;}	missing member declarator
+unnamed tagged member	6.7.3.2	reject	struct A{struct S{int x;};};int main(){return 0;}	missing member declarator
+unnamed typedef member	6.7.3.2	reject	typedef struct{int x;} T;struct A{T;};int main(){return 0;}	missing member declarator
+duplicate anonymous field	6.7.3.2	reject	struct A{int x;union{double x;int y;};};int main(){return 0;}	duplicate field
+nested flexible array	6.7.3.2	reject	struct A{int n;char s[];};union U{struct A a;int n;};struct B{union U u;};int main(){return 0;}	member contains a flexible array
+array of flexible records	6.7.3.2	reject	struct A{int n;int s[];};struct A a[2];int main(){return 0;}	invalid array element type
+flexible record in union	6.7.3.2	run	struct A{int n;char s[];};union U{struct A a;int n;};int main(){union U u={.n=4};return u.n-4;}
+enum standalone forward without base	6.7.3.4	reject	enum E;enum E{A};int main(){return A;}	incomplete enumeration
+enum deferred member function	6.7.3.3	run	enum E:unsigned;struct S{enum E(*f)(void);};enum E:unsigned{A,B};enum E f(void){return B;}int main(){struct S s={f};enum E x=s.f();unsigned *p=&x;return *p-1;}
+function pointer no parameters	6.7.7.4	reject	typedef int(*F)();int call(F f){return (*f)(3);}int main(){return 0;}	too many arguments

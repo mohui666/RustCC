@@ -1,5 +1,5 @@
 use super::ir::K;
-use alloc::{string::String, vec, vec::Vec};
+use alloc::{collections::BTreeMap, string::String, vec, vec::Vec};
 pub type T = usize;
 pub const VOID: T = 0;
 pub const BOOL: T = 1;
@@ -42,7 +42,19 @@ pub fn precision(t: T) -> Option<usize> {
         .contains(&t)
         .then(|| 1 + (t - BIT_BASE) / 2)
 }
+// The low bits still index the type table. C23 enumerations carry the ID
+// of their compatible integer type in the high byte so arithmetic and
+// promotion do not require a type-table lookup.
+const ENUM_SHIFT: u32 = usize::BITS - 8;
+fn type_index(t: T) -> usize {
+    t & ((1 << ENUM_SHIFT) - 1)
+}
+pub fn underlying(t: T) -> T {
+    let base = t >> ENUM_SHIFT;
+    if base == 0 { t } else { base }
+}
 pub fn integral(t: T) -> bool {
+    let t = underlying(t);
     (BOOL..=ULLONG).contains(&t) || precision(t).is_some()
 }
 
@@ -53,6 +65,7 @@ pub struct Bits {
 }
 #[derive(Debug, Clone)]
 pub struct Field {
+    pub alignment: usize,
     pub deprecated: u32,
     pub readonly: bool,
     pub name: String,
@@ -71,6 +84,11 @@ pub struct Param {
 pub enum Type {
     Void,
     Scalar(K),
+    Enumeration {
+        tag: String,
+        fixed: bool,
+        members: BTreeMap<String, i64>,
+    },
     Complex(T),
     Atomic(T),
     Ptr(T, bool),
@@ -94,6 +112,7 @@ pub enum Type {
 pub struct Types {
     pub entries: Vec<Type>,
     pointers: Vec<[T; 2]>,
+    units: Vec<usize>,
 }
 impl Default for Types {
     fn default() -> Self {
@@ -132,16 +151,40 @@ impl Default for Types {
         Self {
             entries,
             pointers: Vec::new(),
+            units: Vec::new(),
         }
     }
 }
 impl core::ops::Index<T> for Types {
     type Output = Type;
     fn index(&self, i: T) -> &Type {
-        &self.entries[i]
+        &self.entries[type_index(i)]
     }
 }
 impl Types {
+    pub fn begin_unit(&mut self) {
+        self.units.push(self.entries.len());
+    }
+    fn different_units(&self, a: T, b: T) -> bool {
+        let unit = |t| self.units.partition_point(|&start| start <= type_index(t));
+        unit(a) != unit(b)
+    }
+    pub fn enumeration(&mut self, tag: String, base: T, fixed: bool) -> T {
+        let i = self.add(Type::Enumeration {
+            tag,
+            fixed,
+            members: BTreeMap::new(),
+        });
+        i | (base << ENUM_SHIFT)
+    }
+    pub fn finish_enum(&mut self, t: T, base: T, values: BTreeMap<String, i64>) -> T {
+        let i = type_index(t);
+        let Type::Enumeration { members, .. } = &mut self.entries[i] else {
+            unreachable!()
+        };
+        *members = values;
+        i | (base << ENUM_SHIFT)
+    }
     pub fn add(&mut self, t: Type) -> T {
         let n = self.entries.len();
         self.entries.push(t);
@@ -172,19 +215,20 @@ impl Types {
     }
     pub fn pointer(&mut self, t: T, readonly: bool) -> T {
         let index = usize::from(readonly);
-        if self.pointers.len() <= t {
-            self.pointers.resize(t + 1, [0; 2]);
+        let i = type_index(t);
+        if self.pointers.len() <= i {
+            self.pointers.resize(i + 1, [0; 2]);
         }
-        let existing = self.pointers[t][index];
+        let existing = self.pointers[i][index];
         if existing != 0 {
             return existing;
         }
         let id = self.add(Type::Ptr(t, readonly));
-        self.pointers[t][index] = id;
+        self.pointers[i][index] = id;
         id
     }
     pub fn kind(&self, t: T) -> K {
-        match self[self.unqualified(t)] {
+        match self[underlying(self.unqualified(t))] {
             Type::Scalar(k) => k,
             _ => K::UL,
         }
@@ -270,20 +314,63 @@ impl Types {
     pub fn indirect(&self, t: T) -> bool {
         complex(t) || self.record(t)
     }
+    pub fn flexible(&self, t: T) -> bool {
+        match &self[t] {
+            Type::Record {
+                fields,
+                union: false,
+                ..
+            } => fields
+                .last()
+                .is_some_and(|f| matches!(self[f.ty], Type::Array(_, 0))),
+            Type::Record {
+                fields,
+                union: true,
+                ..
+            } => fields.iter().any(|f| self.flexible(f.ty)),
+            _ => false,
+        }
+    }
     pub fn record(&self, t: T) -> bool {
         matches!(self[t], Type::Record { .. })
     }
     pub fn compatible(&self, a: T, b: T) -> bool {
+        self.compare(a, b, false, false, &mut Vec::new())
+    }
+    pub fn identical(&self, a: T, b: T) -> bool {
+        self.compare(a, b, true, false, &mut Vec::new())
+    }
+    pub fn same_members(&self, left: &[Field], right: &[Field]) -> bool {
+        left.len() == right.len()
+            && left
+                .iter()
+                .zip(right)
+                .all(|(x, y)| self.fields_match(x, y, true, &mut Vec::new()))
+    }
+    fn fields_match(&self, x: &Field, y: &Field, same: bool, path: &mut Vec<(T, T)>) -> bool {
+        x.name == y.name
+            && x.readonly == y.readonly
+            && x.alignment == y.alignment
+            && x.bits.map(|b| b.width) == y.bits.map(|b| b.width)
+            && self.compare(x.ty, y.ty, same, x.name.is_empty(), path)
+    }
+    // 6.2.7 allows structural compatibility of tagged types. Redeclaring
+    // the same tag in one scope instead requires identical member types.
+    // Only active record pairs are assumed compatible for recursive links.
+    fn compare(&self, a: T, b: T, same: bool, anonymous: bool, path: &mut Vec<(T, T)>) -> bool {
         if a == b {
             return true;
         }
+        if !same && (underlying(a) == b || underlying(b) == a) {
+            return true;
+        }
         match (&self[a], &self[b]) {
-            (Type::Atomic(x), Type::Atomic(y)) => self.compatible(*x, *y),
-            (Type::Ptr(x, q), Type::Ptr(y, r)) => q == r && self.compatible(*x, *y),
+            (Type::Atomic(x), Type::Atomic(y)) => self.compare(*x, *y, same, false, path),
+            (Type::Ptr(x, q), Type::Ptr(y, r)) => q == r && self.compare(*x, *y, same, false, path),
             (Type::Array(x, _) | Type::Vla(x, _), Type::Vla(y, _))
-            | (Type::Vla(x, _), Type::Array(y, _)) => self.compatible(*x, *y),
+            | (Type::Vla(x, _), Type::Array(y, _)) => self.compare(*x, *y, same, false, path),
             (Type::Array(x, n), Type::Array(y, m)) => {
-                (*n == 0 || *m == 0 || n == m) && self.compatible(*x, *y)
+                (n == m || !same && (*n == 0 || *m == 0)) && self.compare(*x, *y, same, false, path)
             }
             (
                 Type::Function {
@@ -297,33 +384,94 @@ impl Types {
                     varargs: w,
                 },
             ) => {
-                self.compatible(*r, *s)
-                    && (v == w
-                        && x.len() == y.len()
-                        && x.iter().zip(y).all(|(a, b)| self.compatible(a.ty, b.ty)))
+                v == w
+                    && x.len() == y.len()
+                    && self.compare(*r, *s, same, false, path)
+                    && x.iter()
+                        .zip(y)
+                        .all(|(p, q)| self.compare(p.ty, q.ty, same, false, path))
+            }
+            (
+                Type::Enumeration {
+                    tag: x,
+                    fixed: f,
+                    members: m,
+                },
+                Type::Enumeration {
+                    tag: y,
+                    fixed: g,
+                    members: n,
+                },
+            ) => {
+                !same
+                    && x == y
+                    && (!x.is_empty() || self.different_units(a, b))
+                    && f == g
+                    && underlying(a) == underlying(b)
+                    && (m.is_empty() || n.is_empty() || m == n)
             }
             (
                 Type::Record {
                     tag: x,
                     union: u,
                     size: n,
-                    ..
+                    fields: left,
+                    align: i,
                 },
                 Type::Record {
                     tag: y,
                     union: v,
                     size: m,
-                    ..
+                    fields: right,
+                    align: j,
                 },
-            ) => !x.is_empty() && x == y && u == v && (*n == 0 || *m == 0 || n == m),
+            ) => {
+                if x != y || u != v {
+                    return false;
+                }
+                let separate = self.different_units(a, b);
+                if !anonymous && (same || x.is_empty() && !separate) {
+                    return false;
+                }
+                if *n == 0 || *m == 0 {
+                    return separate && !x.is_empty();
+                }
+                if n != m || i != j || left.len() != right.len() {
+                    return false;
+                }
+                if path.contains(&(a, b)) {
+                    return true;
+                }
+                path.push((a, b));
+                let matched = if *u && separate {
+                    let mut used = vec![false; right.len()];
+                    left.iter().all(|f| {
+                        right.iter().enumerate().any(|(k, g)| {
+                            if used[k] || !self.fields_match(f, g, same, path) {
+                                return false;
+                            }
+                            used[k] = true;
+                            true
+                        })
+                    })
+                } else {
+                    left.iter()
+                        .zip(right)
+                        .all(|(f, g)| self.fields_match(f, g, same, path))
+                };
+                path.pop();
+                matched
+            }
             _ => false,
         }
     }
 }
 pub fn promote(t: T) -> T {
+    let t = underlying(t);
     if (BOOL..INT).contains(&t) { INT } else { t }
 }
 pub fn common(a: T, b: T) -> T {
+    let (a, b) = (underlying(a), underlying(b));
     if complex(a) || complex(b) {
         return common(component(a), component(b)) - FLOAT + CFLOAT;
     }

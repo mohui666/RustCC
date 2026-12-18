@@ -149,6 +149,31 @@ impl Compiler {
         self.controls.pop();
         Ok(())
     }
+    // Keep short switches linear. With more cases, split by the median
+    // of the stored i64 patterns. Ordering by those same bits also works
+    // for unsigned 64-bit selectors, including values above INT64_MAX.
+    fn dispatch(&mut self, tmp: usize, cases: &[(i64, usize)], fallback: usize) {
+        if cases.len() <= 6 {
+            for &(v, id) in cases {
+                self.f
+                    .ops
+                    .extend([Local(tmp, K::L), Kst(v), Bin(B::Ne, K::L), Jz(id)]);
+            }
+            self.emit(Jump(fallback));
+        } else {
+            let (left, right) = cases.split_at(cases.len() / 2);
+            let upper = self.label();
+            self.f.ops.extend([
+                Local(tmp, K::L),
+                Kst(right[0].0),
+                Bin(B::Lt, K::L),
+                Jz(upper),
+            ]);
+            self.dispatch(tmp, left, fallback);
+            self.emit(Label(upper));
+            self.dispatch(tmp, right, fallback);
+        }
+    }
     fn inner(&mut self, block_item: bool) -> Result<()> {
         if self.eat("{") {
             self.scopes.push(Scope::default());
@@ -241,7 +266,10 @@ impl Compiler {
             }
             self.f.ops.extend([Store(K::L), Pop, Jump(dispatch)]);
             self.controls.push((end, None));
-            self.switches.push(Switch::default());
+            self.switches.push(Switch {
+                ty: promote(ty),
+                ..Switch::default()
+            });
             self.statement()?;
             self.finish_fallthrough(false)?;
             self.controls.pop();
@@ -250,14 +278,12 @@ impl Compiler {
                 .pop()
                 .ok_or_else(|| self.err("missing switch"))?;
             self.f.ops.extend([Jump(end), Label(dispatch)]);
-            for (v, id) in switch.values {
-                self.f
-                    .ops
-                    .extend([Local(tmp, K::L), Kst(v), Bin(B::Ne, K::L), Jz(id)]);
-            }
-            self.f
-                .ops
-                .extend([Jump(switch.default.unwrap_or(end)), Label(end)]);
+            self.dispatch(
+                tmp,
+                &switch.values.into_iter().collect::<Vec<_>>(),
+                switch.default.unwrap_or(end),
+            );
+            self.emit(Label(end));
         } else if self.eat("case") {
             let n = self.constant()?;
             self.need(":")?;
@@ -265,10 +291,22 @@ impl Compiler {
             let Some(sw) = self.switches.last_mut() else {
                 return Err(self.err("case outside switch"));
             };
-            if sw.values.iter().any(|&(v, _)| v == n) {
+            // Case labels are compared after conversion to the promoted
+            // controlling type. Narrow non-power-of-two precisions too.
+            let kind = self.types.kind(sw.ty);
+            let n = if let Some(width) = precision(sw.ty) {
+                let shift = 64 - width;
+                if kind.unsigned() {
+                    ((n as u64) << shift >> shift) as i64
+                } else {
+                    n << shift >> shift
+                }
+            } else {
+                kind.normalize(n)
+            };
+            if sw.values.insert(n, id).is_some() {
                 return Err(self.err("duplicate case"));
             }
-            sw.values.push((n, id));
             self.emit(Label(id));
             if !block_item {
                 self.statement()?;

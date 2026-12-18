@@ -353,6 +353,24 @@ impl Compiler {
         }
         Ok(self.types.atomic(t))
     }
+    fn add_field_names(
+        &self,
+        names: &mut alloc::collections::BTreeSet<String>,
+        name: &str,
+        ty: T,
+    ) -> Result<()> {
+        if name.is_empty() {
+            let Type::Record { fields, .. } = &self.types[ty] else {
+                return Err(self.err("missing member declarator"));
+            };
+            for f in fields {
+                self.add_field_names(names, &f.name, f.ty)?;
+            }
+        } else if !names.insert(name.to_owned()) {
+            return Err(self.err("duplicate field"));
+        }
+        Ok(())
+    }
     fn aggregate(&mut self) -> Result<T> {
         let union = self.s() == "union";
         let enumeration = self.s() == "enum";
@@ -372,20 +390,45 @@ impl Compiler {
             .or_else(|| self.statics.tags.get(&tag))
             .or_else(|| self.runtime.then(|| self.builtins.tags.get(&tag)).flatten())
             .copied();
-        let fixed = if enumeration && self.eat(":") {
-            let (t, storage, align, frozen) = self.spec()?;
-            if frozen
-                || !(BOOL..=ULLONG).contains(&t)
-                || storage != Storage::Auto
-                || align != 0
-                || existing.is_some_and(|old| old != t)
-            {
-                return Err(self.err("invalid enum underlying type"));
-            }
-            Some(t)
+        if enumeration {
+            let fixed = if self.eat(":") {
+                if self.is_type() {
+                    let (t, storage, align, frozen) = self.spec()?;
+                    if frozen
+                        || !(BOOL..=ULLONG).contains(&t)
+                        || storage != Storage::Auto
+                        || align != 0
+                    {
+                        return Err(self.err("invalid enum underlying type"));
+                    }
+                    Some(t)
+                } else {
+                    // A colon introducing an unnamed enumeration bit-field.
+                    self.i -= 1;
+                    None
+                }
+            } else {
+                None
+            };
+            return self.enumeration(tag, existing, fixed, attrs, at);
+        }
+        let standalone = self.s() == ";";
+        if self.s() != "{" && !standalone {
+            attrs.check(0, self)?;
+        }
+        if tag.is_empty() && self.s() != "{" {
+            return Err(self.err("expected record tag or definition"));
+        }
+        let existing = if self.s() == "{" || standalone {
+            self.scope().tags.get(&tag).copied()
         } else {
-            None
+            existing
         };
+        if let Some(t) = existing
+            && !matches!(self.types[t],Type::Record{union:u,..} if u==union)
+        {
+            return Err(self.err("conflicting tag kind"));
+        }
         attrs.check(
             if self.s() == "{" {
                 NAMED | NODISCARD
@@ -402,14 +445,12 @@ impl Compiler {
                 if let Some(old) = self.marks.types.get(&t) {
                     self.deprecated(at, &tag, old.deprecated);
                 }
-            } else if !enumeration && attrs.deprecated != 0 {
+            } else if attrs.deprecated != 0 {
                 self.marks.types.entry(t).or_default().deprecated = attrs.deprecated;
             }
             return Ok(t);
         }
-        let ty = if enumeration {
-            fixed.unwrap_or(UINT)
-        } else if let Some(&t) = self.scope().tags.get(&tag) {
+        let ty = if let Some(t) = existing {
             t
         } else {
             self.types.add(Type::Record {
@@ -423,7 +464,7 @@ impl Compiler {
         if !tag.is_empty() {
             self.scope().tags.insert(tag.clone(), ty);
         }
-        if !enumeration && (attrs.deprecated != 0 || attrs.nodiscard != 0) {
+        if attrs.deprecated != 0 || attrs.nodiscard != 0 {
             let old = self.marks.types.entry(ty).or_default();
             *old = old.merge(attrs);
         }
@@ -432,54 +473,13 @@ impl Compiler {
         }
         let context = self.marks.deprecated_context;
         self.marks.deprecated_context |= attrs.deprecated != 0;
-        if enumeration {
-            let mut n = 0;
-            let mut unsigned = true;
-            loop {
-                let name = self.id()?;
-                let a = self.attributes()?;
-                a.check(NAMED, self)?;
-                self.mark_name(
-                    &name,
-                    if a.deprecated != 0 {
-                        a.deprecated
-                    } else {
-                        attrs.deprecated
-                    },
-                );
-                if self.eat("=") {
-                    n = self.constant()?;
-                }
-                if let Some(t) = fixed
-                    && (self.types.kind(t).normalize(n) != n || t == BOOL && n > 1)
-                {
-                    return Err(self.err("enumerator outside underlying type"));
-                }
-                unsigned &= n >= 0;
-                self.bind(
-                    name,
-                    Symbol {
-                        readonly: false,
-                        ty: fixed.unwrap_or(INT),
-                        loc: Loc::Constant(n),
-                    },
-                )?;
-                n = n.wrapping_add(1);
-                if !self.eat(",") || self.s() == "}" {
-                    break;
-                }
-            }
-            self.need("}")?;
-            self.marks.deprecated_context = context;
-            let ty = fixed.unwrap_or(if unsigned { UINT } else { INT });
-            if !tag.is_empty() {
-                self.scope().tags.insert(tag, ty);
-            }
-            return Ok(ty);
-        }
         let mut size = 0usize;
         let mut align = 1usize;
         let mut fields = Vec::<Field>::new();
+        let mut names = alloc::collections::BTreeSet::new();
+        if self.s() == "}" {
+            return Err(self.err("empty record definition"));
+        }
         let mut flexible = false;
         let mut packed = 0usize;
         let mut unit = 0usize;
@@ -496,7 +496,11 @@ impl Compiler {
                 self.declare(false)?;
                 continue;
             }
+            let spec_start = self.i;
             let (base, storage, requested, frozen) = self.spec()?;
+            let specified_record = self.ts[spec_start..self.i]
+                .iter()
+                .any(|w| matches!(w.s.as_str(), "struct" | "union"));
             if frozen || storage != Storage::Auto {
                 return Err(self.err("invalid member storage class"));
             }
@@ -507,10 +511,14 @@ impl Compiler {
                 if self.types.variable(field) {
                     return Err(self.err("variably modified member"));
                 }
+                if !union && self.types.flexible(field) {
+                    return Err(self.err("member contains a flexible array"));
+                }
                 let bytes = self.types.size(field);
                 flexible = matches!(self.types[field], Type::Array(_, 0))
                     && !union
-                    && !fields.is_empty()
+                    && !names.is_empty()
+                    && !name.is_empty()
                     && self.s() == ";";
                 if bytes == 0 && !flexible || bytes > 16 * 1024 * 1024 {
                     return Err(self.err("invalid field size"));
@@ -528,8 +536,11 @@ impl Compiler {
                 };
                 let bits = if self.eat(":") {
                     let w = self.constant()?;
-                    let width =
-                        precision(field).unwrap_or(if field == BOOL { 1 } else { bytes * 8 });
+                    let width = precision(field).unwrap_or(if underlying(field) == BOOL {
+                        1
+                    } else {
+                        bytes * 8
+                    });
                     if !integral(field)
                         || w < 0
                         || w as usize > width
@@ -562,18 +573,16 @@ impl Compiler {
                 if !bits.is_some_and(|b| b.width == 0) {
                     size = size.max(off + bytes);
                 }
-                if !name.is_empty()
-                    || matches!(&self.types[field],Type::Record{tag,..} if tag.is_empty())
-                {
-                    if !name.is_empty()
-                        && fields.iter().any(|f| {
-                            f.name == name
-                                || f.name.is_empty() && self.types.member(f.ty, &name).is_some()
-                        })
+                if !name.is_empty() || bits.is_none() {
+                    if name.is_empty()
+                        && (!specified_record
+                            || !matches!(&self.types[field],Type::Record{tag,..} if tag.is_empty()))
                     {
-                        return Err(self.err("duplicate field"));
+                        return Err(self.err("missing member declarator"));
                     }
+                    self.add_field_names(&mut names, &name, field)?;
                     fields.push(Field {
+                        alignment: requested,
                         deprecated: attributes.deprecated,
                         readonly: self.readonly,
                         name,
@@ -589,6 +598,16 @@ impl Compiler {
             self.need(";")?;
         }
         self.marks.deprecated_context = context;
+        if let Type::Record {
+            fields: old,
+            size: original,
+            ..
+        } = &self.types[ty]
+            && *original != 0
+            && !self.types.same_members(old, &fields)
+        {
+            return Err(self.err("conflicting record definition"));
+        }
         self.types.entries[ty] = Type::Record {
             tag,
             fields,
@@ -804,7 +823,7 @@ impl Compiler {
         Ok((name, chain, attrs))
     }
     fn variable_array(&mut self, elem: T, code: Vec<Op>) -> Result<T> {
-        if self.types.size(elem) == 0 {
+        if self.types.size(elem) == 0 || self.types.flexible(elem) {
             return Err(self.err("incomplete variable array element"));
         }
         let slot = self.slot(8)?;
@@ -832,7 +851,10 @@ impl Compiler {
                     self.variable_array(ty, alloc::vec![Kst(n as i64)])?
                 }
                 Derived::Array(n) => {
-                    if self.types.function(ty) || ty == VOID {
+                    if self.types.function(ty)
+                        || self.types.size(ty) == 0
+                        || self.types.flexible(ty)
+                    {
                         return Err(self.err("invalid array element type"));
                     }
                     self.types.add(Type::Array(ty, n))
@@ -1251,14 +1273,24 @@ impl Compiler {
                 });
             }
             if storage == Storage::Alias {
-                self.bind(
-                    name,
-                    Symbol {
-                        readonly,
-                        ty,
-                        loc: Loc::Alias,
-                    },
-                )?;
+                if let Some(old) = self.scope().names.get(&name).copied() {
+                    if !matches!(old.loc, Loc::Alias)
+                        || !self.types.identical(ty, old.ty)
+                        || readonly != old.readonly
+                        || self.types.variable(ty)
+                    {
+                        return Err(self.err("conflicting typedef"));
+                    }
+                } else {
+                    self.bind(
+                        name,
+                        Symbol {
+                            readonly,
+                            ty,
+                            loc: Loc::Alias,
+                        },
+                    )?;
+                }
             } else if self.types.function(ty) {
                 if name == "main" && attrs.has(INLINE | SPEC_NORETURN) {
                     return Err(self.err("function specifier on main"));

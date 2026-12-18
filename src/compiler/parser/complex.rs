@@ -21,7 +21,7 @@ impl Compiler {
         if !complex(from) {
             self.convert(from, component(to))?;
             self.emit(Kst(0));
-        } else if to == BOOL {
+        } else if underlying(to) == BOOL {
             self.split_pair(from);
             let k = self.types.kind(component(from));
             self.f.ops.extend([

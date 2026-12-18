@@ -51,11 +51,13 @@ for file in tests/single-exec/*.c; do
         00025.c) reason='conflicting declaration of strlen' ;;
         00095.c) reason='incompatible pointer types' ;; # function pointer assigned to void *
         00144.c) reason='incompatible pointer types' ;; # discards pointed-to const
-        00209.c) reason='too many arguments' ;; # () specifies no parameters
+        # 6.7.3.4p2 requires an already complete enumeration. Both files
+        # use a forward reference with no fixed base before any definition.
+        00170.c|00209.c) reason='incomplete enumeration' ;;
         00210.c) reason="near '('" ;; # GNU __attribute__
         00213.c) reason="near '{'" ;; # GNU statement expression
         00214.c) reason="undeclared variable '__builtin_expect'" ;;
-        00216.c) reason='invalid field size' ;; # zero-size struct extension
+        00216.c) reason='empty record definition' ;; # zero-size struct extension
     esac
     if [[ -n $reason ]]; then
         if ! rcc "${flags[@]}" -fsyntax-only "$file" 2>diagnostic && grep -Fq "$reason" diagnostic; then
@@ -77,4 +79,4 @@ for file in tests/single-exec/*.c; do
     fi
 done
 echo "${flags[*]}  total=$total ran=$accepted rejected=$rejected failed=$failed  with_warnings=$with_warnings  VM=1 Linux_ELF=$native"
-[[ $failed == 0 && $total == 220 && $rejected == 8 ]]
+[[ $failed == 0 && $total == 220 && $rejected == 9 ]]

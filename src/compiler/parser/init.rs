@@ -38,7 +38,7 @@ impl Compiler {
             } else {
                 n as i128
             };
-            let width = if ty == BOOL {
+            let width = if underlying(ty) == BOOL {
                 1
             } else {
                 bits.map(|b| usize::from(b.width))
@@ -170,7 +170,14 @@ impl Compiler {
                         let f = &fields[i];
                         (f.ty, f.offset, f.bits)
                     }
-                    Type::Scalar(_) | Type::Complex(_) | Type::Ptr(..) if i == 0 => (ty, 0, bits),
+                    Type::Scalar(_)
+                    | Type::Enumeration { .. }
+                    | Type::Complex(_)
+                    | Type::Ptr(..)
+                        if i == 0 =>
+                    {
+                        (ty, 0, bits)
+                    }
                     _ => return Err(self.err("excess initializer")),
                 };
                 self.initialize(sub, base, off + delta, bit, true)?;

@@ -8,6 +8,9 @@ impl Compiler {
         }
     }
     pub(super) fn constant(&mut self) -> Result<i64> {
+        self.integer_constant().map(|(v, _)| v)
+    }
+    pub(super) fn integer_constant(&mut self) -> Result<(i64, T)> {
         let start = self.f.ops.len();
         let e = self.expr(2)?;
         if e.frozen.is_some() {
@@ -16,7 +19,7 @@ impl Compiler {
         if e.place && e.frozen.is_none() || !integral(e.ty) {
             return Err(self.err("expected integer constant expression"));
         }
-        self.fold(start)
+        Ok((self.fold(start)?, e.ty))
     }
     pub(super) fn string_type(&self) -> Option<T> {
         let (prefix, _) = self.s().split_once('"')?;
@@ -197,7 +200,7 @@ impl Compiler {
     pub(super) fn convert(&mut self, from: T, to: T) -> Result<()> {
         let to = self.types.unqualified(to);
         let from = self.types.unqualified(from);
-        if from == to || to == VOID {
+        if to == VOID || self.types.compatible(from, to) {
             return Ok(());
         }
         if complex(from) || complex(to) {
@@ -206,7 +209,7 @@ impl Compiler {
         if from == VOID || self.types.record(from) || self.types.record(to) {
             return Err(self.err("incompatible value"));
         }
-        if to == BOOL {
+        if underlying(to) == BOOL {
             self.f
                 .ops
                 .extend([Kst(0), Bin(B::Ne, self.types.kind(from))]);
@@ -221,7 +224,7 @@ impl Compiler {
         if from == NULLPTR || to == NULLPTR {
             return Err(self.err("invalid nullptr conversion"));
         }
-        if self.types.element(to).is_some() && (from <= LDOUBLE || precision(from).is_some()) {
+        if self.types.element(to).is_some() && arithmetic(from) {
             return Err(self.err("pointer requires an address or null"));
         }
         if let (Type::Ptr(src, src_const), Type::Ptr(dst, dst_const)) =
@@ -480,7 +483,7 @@ impl Compiler {
             self.emit(Kst(1));
         }
         self.emit(Bin(if inc { B::Add } else { B::Sub }, self.types.kind(ty)));
-        if ty == BOOL {
+        if underlying(ty) == BOOL {
             self.f.ops.extend([Kst(0), Bin(B::Ne, K::U8)]);
         }
         self.narrow(ty);
@@ -578,7 +581,12 @@ impl Compiler {
                 }
                 let rhs = self.expr(13)?;
                 let from = self.load(rhs)?;
-                if t == BOOL || t == NULLPTR || from == NULLPTR || complex(from) || complex(t) {
+                if underlying(t) == BOOL
+                    || t == NULLPTR
+                    || from == NULLPTR
+                    || complex(from)
+                    || complex(t)
+                {
                     self.convert(from, t)?;
                 } else if t != VOID {
                     self.emit(Cast(self.types.kind(from), self.types.kind(t)));
@@ -818,7 +826,7 @@ impl Compiler {
         let t = self.load(first)?;
         self.need(",")?;
         if name == "__rcc_bitop" {
-            if !integral(t) || t == BOOL || !self.types.kind(t).unsigned() {
+            if !integral(t) || underlying(t) == BOOL || !self.types.kind(t).unsigned() {
                 return Err(self.err("expected unsigned integer"));
             }
             let width = precision(t).unwrap_or(self.types.size(t) * 8);
@@ -914,8 +922,8 @@ impl Compiler {
                 let code = self.f.ops.split_off(start);
                 if default {
                     fallback = Some((value, code));
-                } else if matches && chosen.is_none() {
-                    chosen = Some((value, code));
+                } else if matches && chosen.replace((value, code)).is_some() {
+                    return Err(self.err("multiple matching generic associations"));
                 }
             }
             self.need(")")?;
