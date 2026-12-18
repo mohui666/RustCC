@@ -147,6 +147,9 @@ impl Arm<'_> {
                 self.mov(2, 31);
                 self.mem(false, K::UL, 2, 1, 0);
                 self.mem(false, K::UL, 29, 1, 8);
+                for i in 0..locals::COUNT as u32 {
+                    self.mem(false, K::UL, locals::FIRST + i, 1, 24 + i64::from(i) * 8);
+                }
                 self.emit(0x10000062); // adr x2, .+12
                 self.mem(false, K::UL, 2, 1, 16);
                 self.imm(0, 0);
@@ -159,6 +162,9 @@ impl Arm<'_> {
                 self.mov(31, 2);
                 self.mem(true, K::UL, 29, 1, 8);
                 self.mem(true, K::UL, 2, 1, 16);
+                for i in 0..locals::COUNT as u32 {
+                    self.mem(true, K::UL, locals::FIRST + i, 1, 24 + i64::from(i) * 8);
+                }
                 self.emit(0xd61f0040);
             }
             _ => unreachable!(),

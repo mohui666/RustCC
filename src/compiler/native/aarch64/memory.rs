@@ -3,6 +3,25 @@ use super::*;
 
 impl Arm<'_> {
     pub(super) fn mem(&mut self, load: bool, k: K, r: u32, base: u32, off: i64) {
+        if base == 29
+            && off < 0
+            && let Some(slot) = self.locals.slot((-off) as usize)
+        {
+            if load {
+                match k {
+                    K::L | K::UL | K::D => self.mov(r, slot),
+                    K::U | K::F => self.emit(0x2a0003e0 | slot << 16 | r),
+                    K::I => self.emit(0x93407c00 | slot << 5 | r),
+                    _ => {
+                        self.mov(r, slot);
+                        self.normalize(k, r);
+                    }
+                }
+            } else {
+                self.mov(slot, r);
+            }
+            return;
+        }
         let size = k.size() as i64;
         let op = if load {
             match k {
@@ -170,7 +189,6 @@ impl Arm<'_> {
     // the following page. SHRN collects four bits per byte in address order.
     fn string_length(&mut self) {
         const ZEROES: &[u32] = &[0x4e209800, 0x0f0c8400, 0x9e660005];
-        self.pop(0);
         self.mov(4, 0);
         self.emit(0x927cec03); // x3 = floor(s, 16)
         let head = self.pos();
@@ -199,9 +217,6 @@ impl Arm<'_> {
         if op == Bytes::Length {
             self.string_length();
         } else {
-            self.pop(2);
-            self.pop(1);
-            self.pop(0);
             if matches!(op, Bytes::Compare | Bytes::Find) {
                 let find = op == Bytes::Find;
                 self.mov(3, 0);
@@ -296,7 +311,6 @@ impl Arm<'_> {
                 self.transfer(op == Bytes::Fill, true);
             }
         }
-        self.push(0);
     }
     pub(super) fn tls(&mut self) {
         self.pop(0);

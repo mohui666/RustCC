@@ -71,7 +71,6 @@ impl Rv<'_> {
     }
     pub(super) fn memory(&mut self, b: Bytes) {
         if b == Bytes::Length {
-            self.pop(A0);
             self.mov(A3, A0);
             let start = self.pos();
             self.mem(true, K::U8, A4, A3, 0);
@@ -80,9 +79,6 @@ impl Rv<'_> {
             self.diff(A0, A3, A0);
             self.add(A0, A0, -1);
         } else {
-            self.pop(A2);
-            self.pop(A1);
-            self.pop(A0);
             if matches!(b, Bytes::Compare | Bytes::Find) {
                 let find = b == Bytes::Find;
                 self.mov(A3, A0);
@@ -112,7 +108,6 @@ impl Rv<'_> {
                 self.transfer(b == Bytes::Fill, b == Bytes::Move);
             }
         }
-        self.push(A0);
     }
     pub(super) fn dynamic(&mut self, op: Op, slot: usize) {
         let at = -(slot as i64);

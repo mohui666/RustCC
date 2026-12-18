@@ -69,6 +69,12 @@ impl Values {
             self.0 + M::FIRST
         }
     }
+    // Argument registers never alias the evaluation cache. Consume operands
+    // before flushing live values so intrinsics avoid a stack round trip.
+    fn argument<M: Machine>(&mut self, a: &mut M, reg: u32) {
+        let x = self.take(a, reg);
+        a.mov(reg, x);
+    }
     fn save<M: Machine>(&mut self, a: &mut M, reg: u32) {
         let d = self.next(a);
         a.mov(d, reg);
@@ -170,17 +176,15 @@ pub(super) fn function<M: Machine>(mut a: M, f: &Function) -> Result<()> {
                 values.take(&mut a, M::DISCARD);
             }
             Swap => {
-                values.flush(&mut a);
-                a.pop(r0);
-                a.pop(r1);
+                values.argument(&mut a, r0);
+                values.argument(&mut a, r1);
                 values.save(&mut a, r0);
                 values.save(&mut a, r1);
             }
             Rot => {
-                values.flush(&mut a);
-                a.pop(r2);
-                a.pop(r1);
-                a.pop(r0);
+                values.argument(&mut a, r2);
+                values.argument(&mut a, r1);
+                values.argument(&mut a, r0);
                 values.save(&mut a, r1);
                 values.save(&mut a, r2);
                 values.save(&mut a, r0);
@@ -265,14 +269,14 @@ pub(super) fn function<M: Machine>(mut a: M, f: &Function) -> Result<()> {
                 values.0 = 0;
             }
             RetCopy(n) | Copy(n) => {
-                values.flush(&mut a);
-                a.pop(r1);
+                values.argument(&mut a, r1);
                 let ret = matches!(op, RetCopy(_));
                 if ret {
                     a.mem(true, K::UL, r0, M::FP, 16);
                 } else {
-                    a.pop(r0);
+                    values.argument(&mut a, r0);
                 }
+                values.flush(&mut a);
                 a.imm(r2, n as i64);
                 a.move_bytes(false);
                 if ret {
@@ -282,8 +286,8 @@ pub(super) fn function<M: Machine>(mut a: M, f: &Function) -> Result<()> {
                 }
             }
             Clear(n) => {
+                values.argument(&mut a, r0);
                 values.flush(&mut a);
-                a.pop(r0);
                 a.imm(r1, 0);
                 a.imm(r2, n as i64);
                 a.move_bytes(true);
@@ -293,8 +297,18 @@ pub(super) fn function<M: Machine>(mut a: M, f: &Function) -> Result<()> {
                 a.vla(op, slot)
             }
             Memory(b) => {
+                if b != Bytes::Length {
+                    values.argument(&mut a, r2);
+                    values.argument(&mut a, r1);
+                }
+                values.argument(&mut a, r0);
                 values.flush(&mut a);
-                a.bytes(b)
+                a.bytes(b);
+                if matches!(f.ops.get(pc), Some(Pop)) {
+                    pc += 1;
+                } else {
+                    values.save(&mut a, r0);
+                }
             }
             ThreadLocal => {
                 values.flush(&mut a);

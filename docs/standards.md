@@ -493,5 +493,9 @@
 | unused macro argument | 6.10.5.1 | run | PASS |
 | macro argument punctuation | 6.10.5.2 | run | PASS |
 | macro alias chaining | 6.10.5.4 | run | PASS |
+| nonlocal jump preserves caller state | 7.13 | run | PASS |
+| scalar register alias and calls | 6.5.3.3 | run | PASS |
+| frame across dynamic allocation | 6.7.7.3 | run | PASS |
+| memory operations as arguments | 7.26 | run | PASS |
 
-491 / 491 matched expectations.
+495 / 495 matched expectations.

@@ -4,6 +4,7 @@
 use super::stack::Machine;
 use super::*;
 mod darwin;
+mod locals;
 mod loops;
 mod memory;
 mod registers;
@@ -12,6 +13,31 @@ mod system;
 mod windows;
 #[cfg(not(target_os = "none"))]
 pub(super) use windows::{win_api, win_thread};
+// Logical immediates consist of a rotated run of ones repeated in every
+// 2, 4, 8, 16, 32 or 64-bit element. Find the fundamental period, then
+// reject any element with more than one run.
+fn logical_mask(mut bits: u64, word: bool) -> Option<u32> {
+    if word {
+        bits = (bits as u32 as u64) * 0x100000001;
+    }
+    if bits == 0 || bits == u64::MAX {
+        return None;
+    }
+    let mut width = 64;
+    while width > 2 && bits.rotate_right(width / 2) == bits {
+        width /= 2;
+    }
+    let transitions = bits & !bits.rotate_left(1);
+    if transitions.count_ones() != 64 / width {
+        return None;
+    }
+    let start = transitions.trailing_zeros();
+    let ones = bits.rotate_right(start).trailing_ones();
+    let imms = ((128 - 2 * width) | (ones - 1)) & 63;
+    let immr = width.wrapping_sub(start) & (width - 1);
+    Some((u32::from(width == 64) << 22) | immr << 16 | imms << 10)
+}
+
 fn condition(op: B, k: K) -> u32 {
     use B::*;
     // FCMP produces unordered NZCV=0011, so use MI and LS for < and <=.
@@ -34,6 +60,7 @@ fn condition(op: B, k: K) -> u32 {
 struct Arm<'a> {
     e: &'a mut Encoder,
     pushed: Option<(usize, u32)>,
+    locals: locals::Locals,
 }
 
 pub(super) fn word(bytes: &[u8], at: usize) -> Result<u32> {
@@ -76,6 +103,15 @@ pub(super) fn patch(bytes: &mut [u8], at: usize, dest: usize) -> Result<()> {
 }
 
 impl Arm<'_> {
+    fn raw_address(&mut self, reg: u32, index: usize, func: bool) {
+        let pos = self.pos();
+        if func {
+            self.e.functions.push((pos, index));
+        } else {
+            self.e.globals.push((pos, index));
+        }
+        self.code(&[0x90000000 | reg, 0x91000000 | reg << 5 | reg]);
+    }
     fn emit(&mut self, w: u32) {
         self.e.raw(&w.to_le_bytes());
     }
@@ -133,9 +169,12 @@ impl Arm<'_> {
                 MulHigh => 0x9bc07c00,
                 Div => div,
                 Rem => {
-                    self.emit(div | y << 16 | x << 5 | 2);
-                    self.emit(0x9b008040 | y << 16 | x << 10 | d);
-                    self.normalize(k, d);
+                    let mask = if k == K::U { 0x7fff_ffff } else { u32::MAX };
+                    self.emit((div & mask) | y << 16 | x << 5 | 2);
+                    self.emit((0x9b008040 & mask) | y << 16 | x << 10 | d);
+                    if k != K::U {
+                        self.normalize(k, d);
+                    }
                     return;
                 }
                 And => 0x8a000000,
@@ -172,7 +211,11 @@ pub(super) fn startup(
     if n > 3 {
         return Err(error(0, "invalid main signature"));
     }
-    let mut a = Arm { e, pushed: None };
+    let mut a = Arm {
+        e,
+        pushed: None,
+        locals: locals::Locals::default(),
+    };
     // Linux initial stack: argc, argv[], NULL, envp[]. x19 is the TLS token.
     a.imm(19, 16);
     #[cfg(not(target_os = "none"))]
@@ -244,6 +287,12 @@ impl Machine for Arm<'_> {
         if neg {
             bits = !bits;
         }
+        if bits > 0xffff
+            && let Some(mask) = logical_mask(val as u64, false)
+        {
+            self.emit(0xb20003e0 | mask | r);
+            return;
+        }
         let lane = (bits.trailing_zeros() / 16).min(3);
         let part = |i: u32| ((bits >> (16 * i)) as u32) & 0xffff;
         self.emit((if neg { 0x92800000 } else { 0xd2800000 }) | lane << 21 | part(lane) << 5 | r);
@@ -290,13 +339,11 @@ impl Machine for Arm<'_> {
         self.emit(0xf84107e0 | r);
     }
     fn address(&mut self, reg: u32, index: usize, func: bool) {
-        let pos = self.pos();
-        if func {
-            self.e.functions.push((pos, index));
+        if !func && let Some(src) = self.locals.address(index) {
+            self.mov(reg, src);
         } else {
-            self.e.globals.push((pos, index));
+            self.raw_address(reg, index, func);
         }
-        self.code(&[0x90000000 | reg, 0x91000000 | reg << 5 | reg]);
     }
     fn call(&mut self, target: Option<usize>, n: usize) {
         self.imm(15, n as i64);
@@ -342,37 +389,75 @@ impl Machine for Arm<'_> {
         }
     }
     fn immediate(&mut self, op: B, k: K, n: i32, d: u32, x: u32) {
-        match op {
+        let word = k == K::U;
+        let sf = if word { 0 } else { 1 << 31 };
+        let insn = match op {
             B::Add | B::Sub if !k.real() => {
                 let v = if op == B::Add { n as i64 } else { -(n as i64) };
-                self.add(d, x, v);
-            }
-            B::Shl | B::Shr if (0..64).contains(&n) && !k.real() => {
-                let n = n as u32;
-                let op = if op == B::Shl {
-                    0xd3400000 | ((64 - n) & 63) << 16 | (63 - n) << 10
+                let size = v.unsigned_abs();
+                if word && (size < 4096 || size < 1 << 24 && size & 4095 == 0) {
+                    let imm = if size < 4096 {
+                        size as u32
+                    } else {
+                        1 << 12 | (size >> 12) as u32
+                    };
+                    0x11000000 | u32::from(v < 0) << 30 | imm << 10
                 } else {
-                    (if k.unsigned() { 0xd340fc00 } else { 0x9340fc00 }) | n << 16
-                };
-                self.emit(op | x << 5 | d);
+                    self.add(d, x, v);
+                    self.normalize(k, d);
+                    return;
+                }
             }
-            B::Mul if n > 0 && n.count_ones() == 1 && !k.real() => {
+            B::Shl | B::Shr if !k.real() && (0..if word { 32 } else { 64 }).contains(&n) => {
+                let n = n as u32;
+                let width = if word { 32 } else { 64 };
+                let (r, s) = if op == B::Shl {
+                    ((width - n) & (width - 1), width - 1 - n)
+                } else {
+                    (n, width - 1)
+                };
+                let kind = if op == B::Shr && !k.unsigned() {
+                    0x13000000
+                } else {
+                    0x53000000
+                };
+                kind | sf | u32::from(!word) << 22 | r << 16 | s << 10
+            }
+            B::Mul if !k.real() && n > 0 && n.count_ones() == 1 => {
                 self.immediate(B::Shl, k, n.trailing_zeros() as i32, d, x);
                 return;
+            }
+            B::Mul if !k.real() && n.abs_diff(1).is_power_of_two() => {
+                let shift = n.abs_diff(1).trailing_zeros();
+                sf | 0x0b000000 | u32::from(n < 1) << 30 | x << 16 | shift << 10
+            }
+            B::And | B::Or | B::Xor
+                if !k.real()
+                    && let Some(field) = logical_mask(n as u64, word) =>
+            {
+                let opcode = match op {
+                    B::And => 0x12000000,
+                    B::Or => 0x32000000,
+                    _ => 0x52000000,
+                };
+                sf | opcode | field
             }
             _ => {
                 self.imm(1, n as i64);
                 self.binary(op, k, d, x, 1, false);
                 return;
             }
+        };
+        self.emit(insn | x << 5 | d);
+        if !word {
+            self.normalize(k, d);
         }
-        self.normalize(k, d);
     }
     fn prologue(&mut self, f: &Function) -> usize {
         self.code(&[0xa9bf7bfd, 0x910003fd]); // save FP and LR
         let va = f.variadic || f.ops.iter().any(|op| matches!(op, Va));
         let size = (f.frame + 8 * usize::from(va)).next_multiple_of(16);
-        self.add(31, 31, -(size as i64));
+        self.save_locals(f, size);
         if va {
             self.emit(0x8b0f13a9); // x9 = FP + 16*argc
         }
@@ -407,6 +492,7 @@ impl Machine for Arm<'_> {
         size
     }
     fn ret(&mut self) {
+        self.preserve(true);
         self.code(&[0x910003bf, 0xa8c17bfd, 0xd65f03c0]);
     }
     fn mem(&mut self, load: bool, k: K, r: u32, base: u32, off: i64) {
@@ -461,5 +547,46 @@ impl Machine for Arm<'_> {
 }
 
 pub(super) fn function(e: &mut Encoder, f: &Function) -> Result<()> {
-    super::stack::function(Arm { e, pushed: None }, f)
+    super::stack::function(
+        Arm {
+            e,
+            pushed: None,
+            locals: locals::Locals::default(),
+        },
+        f,
+    )
+}
+
+#[cfg(test)]
+#[test]
+fn logical_masks_round_trip() {
+    // Enumerate every distinct element, run length and rotation. Compute
+    // the expected encoding directly from these parameters.
+    for word in [false, true] {
+        let mut count = 0;
+        for power in 1..=if word { 5 } else { 6 } {
+            let width = 1u32 << power;
+            for ones in 1..width {
+                let run = (1u64 << ones) - 1;
+                let mut base = 0;
+                for i in 0..64 / width {
+                    base |= run << (i * width);
+                }
+                for rotate in 0..width {
+                    let n = u32::from(width == 64);
+                    let s = (!((width << 1) - 1) & 63) | (ones - 1);
+                    let expected = (n << 22) | (rotate << 16) | (s << 10);
+                    assert_eq!(
+                        logical_mask(base.rotate_right(rotate), word),
+                        Some(expected)
+                    );
+                    count += 1;
+                }
+            }
+        }
+        assert_eq!(count, if word { 1302 } else { 5334 });
+        for x in [0, u64::MAX, 0x1013, 0xa0000005] {
+            assert_eq!(logical_mask(x, word), None);
+        }
+    }
 }

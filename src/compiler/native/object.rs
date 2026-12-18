@@ -23,7 +23,7 @@ mod coff;
 mod macho;
 
 // TLS uses a registered per-thread block and a three-word header.
-const ABI_TAG: &[u8; 4] = b"RCC5";
+const ABI_TAG: &[u8; 4] = b"RCC6";
 
 #[derive(Default)]
 pub(crate) struct Linkage {

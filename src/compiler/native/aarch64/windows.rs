@@ -32,7 +32,11 @@ impl Arm<'_> {
 }
 
 pub(in crate::compiler::native) fn win_api(e: &mut Encoder, n: usize) -> usize {
-    let mut a = Arm { e, pushed: None };
+    let mut a = Arm {
+        e,
+        pushed: None,
+        locals: locals::Locals::default(),
+    };
     a.code(&[0xa9bf7bfd, 0x910003fd]);
     // First eight arguments in X0..X7, then consecutive stack slots.
     // Incoming C arguments have a 16-byte stride and are reversed.
@@ -52,7 +56,11 @@ pub(in crate::compiler::native) fn win_api(e: &mut Encoder, n: usize) -> usize {
 }
 
 pub(in crate::compiler::native) fn win_thread(e: &mut Encoder) {
-    let mut a = Arm { e, pushed: None };
+    let mut a = Arm {
+        e,
+        pushed: None,
+        locals: locals::Locals::default(),
+    };
     // CreateThread supplies a pointer to the five words in win_spawn.
     for i in 0..4 {
         a.mem(true, K::UL, 19 + i, 0, 8 * i as i64);
