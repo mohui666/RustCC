@@ -14,6 +14,7 @@ pub struct Word {
     pub s: String,
     pub at: usize,
     space: bool,
+    hidden: bool,
 }
 impl Word {
     fn new(s: impl Into<String>, at: usize) -> Self {
@@ -22,6 +23,7 @@ impl Word {
             at,
 
             space: false,
+            hidden: false,
         }
     }
 }
@@ -203,6 +205,7 @@ pub fn tokens(line: &str, offset: usize) -> Result<Vec<Word>> {
                 s,
                 at: offset + start,
                 space,
+                hidden: false,
             });
             space = false;
             i += len;
@@ -247,6 +250,8 @@ pub fn tokens(line: &str, offset: usize) -> Result<Vec<Word>> {
             at: offset + start,
 
             space,
+
+            hidden: false,
         });
         space = false;
     }
@@ -261,6 +266,62 @@ struct Definition {
     args: Option<Vec<String>>,
     body: Vec<Word>,
 }
+// Save line mappings and conditional inclusion separately for each file.
+// Logical names from #line never change the directory for quoted includes.
+struct Source {
+    text: Translated,
+    offset: usize,
+    splice: usize,
+    levels: Vec<(bool, bool, bool)>,
+    active: bool,
+    mark: usize,
+    identity: String,
+    rebase: Option<(usize, usize)>,
+}
+impl Source {
+    fn new(src: &str, file: &str, mark: usize, rebase: Option<(usize, usize)>) -> Result<Self> {
+        let text = translate(src)?;
+        // Only a file with outgoing includes can participate in a cycle.
+        // Resolve file aliases after line splicing.
+        #[cfg(not(target_os = "none"))]
+        let identity = if rebase.is_some() || !text.text.contains("include") {
+            file.into()
+        } else {
+            std::fs::canonicalize(file)
+                .map_or_else(|_| file.into(), |p| p.to_string_lossy().into_owned())
+        };
+        #[cfg(target_os = "none")]
+        let identity = file
+            .split('/')
+            .filter(|s| !s.is_empty() && *s != ".")
+            .collect::<Vec<_>>()
+            .join("/");
+        Ok(Self {
+            text,
+            offset: 0,
+            splice: 0,
+            levels: Vec::new(),
+            active: true,
+            mark,
+            identity,
+            rebase,
+        })
+    }
+}
+
+impl PartialEq for Definition {
+    fn eq(&self, other: &Self) -> bool {
+        self.args == other.args
+            && self.variadic == other.variadic
+            && self.body.len() == other.body.len()
+            && self
+                .body
+                .iter()
+                .zip(&other.body)
+                .enumerate()
+                .all(|(i, (a, b))| a.s == b.s && (i == 0 || a.space == b.space))
+    }
+}
 #[cfg(target_os = "none")]
 type Reader = fn(&str, usize) -> Option<Vec<u8>>;
 #[derive(Default)]
@@ -272,6 +333,8 @@ pub struct Preprocessor {
     saved: BTreeMap<String, Vec<Option<Definition>>>,
     pub includes: Vec<String>,
     path: String,
+    file: String,
+    changes: Vec<(String, Option<Definition>)>,
     line: usize,
     lines: Vec<(usize, usize)>,
     pub timestamp: Option<u64>,
@@ -288,26 +351,6 @@ fn spelling(words: &[Word]) -> String {
 }
 fn quote(s: &str) -> String {
     format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
-}
-fn split_args(t: &[Word], i: &mut usize, at: usize) -> Result<Vec<Vec<Word>>> {
-    let mut args = vec![Vec::new()];
-    let mut level = 0;
-    while let Some(tok) = t.get(*i) {
-        *i += 1;
-        match tok.s.as_str() {
-            ")" if level == 0 => return Ok(args),
-            "(" => level += 1,
-            ")" => level -= 1,
-            "," if level == 0 => {
-                args.push(Vec::new());
-                continue;
-            }
-            _ => {}
-        }
-        let last = args.len() - 1;
-        args[last].push(tok.to_owned());
-    }
-    Err(error(at, "unterminated macro invocation"))
 }
 mod macros;
 mod resource;
@@ -339,9 +382,9 @@ impl Preprocessor {
             OperatingSystem::Windows => "#define _WIN32 1\n#define _WIN64 1\n#define _M_X64 100\n",
             OperatingSystem::RustLinux => "#define __rustlinux__ 1\n",
         };
-        pp.process(arch, "<cpu>", 0)?;
-        pp.process(os, "<system>", 0)?;
-        pp.process("#define __STDC_EMBED_NOT_FOUND__ 0\n#define __STDC_EMBED_FOUND__ 1\n#define __STDC_EMBED_EMPTY__ 2\n","<builtins>",0)?;
+        pp.process(arch, "<cpu>")?;
+        pp.process(os, "<system>")?;
+        pp.process("#define __STDC_EMBED_NOT_FOUND__ 0\n#define __STDC_EMBED_FOUND__ 1\n#define __STDC_EMBED_EMPTY__ 2\n","<builtins>")?;
         Ok(pp)
     }
     fn stamp(&self, date: bool) -> String {
@@ -376,115 +419,6 @@ impl Preprocessor {
             "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
         ][month];
         quote(&format!("{name} {:2} {year}", days + 1))
-    }
-    fn expand(&self, t: &[Word], blocked: &mut Vec<String>) -> Result<Vec<Word>> {
-        if blocked.len() > 64 {
-            return Err(error(0, "macro expansion too deep"));
-        }
-        let mut out = Vec::new();
-        let mut i = 0;
-        while let Some(tok) = t.get(i) {
-            i += 1;
-            let at = tok.at;
-            let name = &tok.s;
-            if matches!(name.as_str(), "__has_include" | "__has_embed")
-                && t.get(i).is_some_and(|w| w.s == "(")
-                && t.get(i + 1).is_some_and(|w| w.s == "<")
-                && let Some(n) = t[i + 1..].iter().position(|w| w.s == ">")
-            {
-                let end = i + n + 2;
-                out.extend_from_slice(&t[i - 1..end]);
-                i = end;
-                continue;
-            }
-            let builtin = match name.as_str() {
-                "__LINE__" => Some(
-                    self.lines
-                        .partition_point(|p| p.0 <= at)
-                        .checked_sub(1)
-                        .map_or(self.line, |i| self.lines[i].1)
-                        .to_string(),
-                ),
-                "__FILE__" => Some(quote(&self.path)),
-                "__STDC_VERSION__" => Some(crate::VERSION.into()),
-                "__STDC_HOSTED__" => Some("1".into()),
-                "__STDC__" | "__LP64__" | "__STDC_UTF_16__" | "__STDC_UTF_32__" => Some("1".into()),
-                "__DATE__" => Some(self.stamp(true)),
-                "__TIME__" => Some(self.stamp(false)),
-                _ => None,
-            };
-            if let Some(v) = builtin {
-                out.push(Word::new(v, at));
-                continue;
-            }
-            let Some(def) = self.defs.get(name).filter(|_| !blocked.contains(name)) else {
-                out.push(tok.to_owned());
-                continue;
-            };
-            let raw = if let Some(params) = &def.args {
-                if !t.get(i).is_some_and(|w| w.s == "(") {
-                    out.push(tok.to_owned());
-                    continue;
-                }
-                i += 1;
-                let mut args = split_args(t, &mut i, at)?;
-                if params.is_empty() && args.len() == 1 && args[0].is_empty() {
-                    args.clear();
-                }
-                if def.variadic && args.len() >= params.len() - 1 {
-                    let mut tail = Vec::new();
-                    for (i, mut arg) in args.split_off(params.len() - 1).into_iter().enumerate() {
-                        if i > 0 {
-                            tail.push(Word::new(",", at));
-                        }
-                        tail.append(&mut arg);
-                    }
-                    args.push(tail);
-                }
-                if args.len() != params.len() {
-                    return Err(error(at, "macro argument count mismatch"));
-                }
-                args
-            } else {
-                Vec::new()
-            };
-            let pasted = if def.args.is_none() && !def.body.iter().any(|w| w.s == "##") {
-                let mut words = def.body.clone();
-                for w in &mut words {
-                    w.at = at;
-                }
-                words
-            } else {
-                self.replace(def, raw, blocked, at)?
-            };
-            blocked.push(name.to_owned());
-            let mut expanded = self.expand(&pasted, blocked)?;
-            blocked.pop();
-            while t.get(i).is_some_and(|w| w.s == "(")
-                && expanded.last().is_some_and(|w| {
-                    w.s != *name
-                        && !blocked.contains(&w.s)
-                        && self.defs.get(&w.s).is_some_and(|d| d.args.is_some())
-                })
-            {
-                // A replacement can end with the name of a function macro.
-                // Include the invocation from the remaining source in the rescan.
-                let start = i;
-                i += 1;
-                split_args(t, &mut i, at)?;
-                let mut call = expanded.split_off(expanded.len() - 1);
-                call.extend_from_slice(&t[start..i]);
-                expanded.extend(self.expand(&call, blocked)?);
-            }
-            if let Some(first) = expanded.first_mut() {
-                first.space = tok.space;
-            }
-            out.extend(expanded);
-            if out.len() > 500_000 {
-                return Err(error(at, "macro expansion limit exceeded"));
-            }
-        }
-        Ok(out)
     }
     fn numbers(&mut self, words: &mut [Word]) -> Result<()> {
         for w in words {
@@ -537,7 +471,7 @@ impl Preprocessor {
                 i += 1;
             }
         }
-        let mut expanded = self.expand(&ts, &mut Vec::new())?;
+        let mut expanded = self.expand(ts)?;
         {
             expanded = self.probes(expanded)?;
         }
@@ -549,7 +483,7 @@ impl Preprocessor {
     }
     fn flush(&mut self, pending: &mut Vec<Word>, out: &mut Vec<Word>) -> Result<()> {
         if !pending.is_empty() {
-            let mut words = self.expand(pending, &mut Vec::new())?;
+            let mut words = self.expand(core::mem::take(pending))?;
             self.numbers(&mut words)?;
             if words.iter().any(|w| w.s == "_Pragma") {
                 let mut i = 0;
@@ -568,12 +502,20 @@ impl Preprocessor {
             } else {
                 out.extend(words);
             }
-            pending.clear();
         }
         self.lines.clear();
         Ok(())
     }
-    pub fn process(&mut self, src: &str, path: &str, depth: usize) -> Result<Vec<Word>> {
+    // A guarded self-include is valid if a definition has changed since
+    // entry. Compare the original state of just the affected names. A
+    // define/undef cycle with no net change cannot make progress either.
+    fn same_macros(&self, mark: usize) -> bool {
+        let mut seen = alloc::collections::BTreeSet::new();
+        self.changes[mark..]
+            .iter()
+            .all(|(name, old)| !seen.insert(name) || old.as_ref() == self.defs.get(name))
+    }
+    pub fn process(&mut self, src: &str, path: &str) -> Result<Vec<Word>> {
         #[cfg(not(target_os = "none"))]
         self.timestamp.get_or_insert_with(|| {
             std::env::var("SOURCE_DATE_EPOCH")
@@ -586,28 +528,43 @@ impl Preprocessor {
                         .as_secs()
                 })
         });
-        if depth > 32 {
-            return Err(error(0, "include depth exceeded"));
-        }
-        let orig = core::mem::replace(&mut self.path, path.into());
-        let saved = self.line;
-        let text = translate(src)?;
-        let mut out = Vec::new();
-        let mut pending = Vec::new();
-        let mut active = true;
-        let mut levels: Vec<(bool, bool, bool)> = Vec::new();
-        let mut offset = 0;
-        let mut splice = 0;
+        self.file = path.into();
+        self.path = path.into();
         self.line = 0;
-        for line in text.text.split_inclusive('\n') {
-            let start = offset;
-            offset += line.len();
+        self.lines.clear();
+        self.changes.clear();
+        let mut source = Source::new(src, path, 0, None)?;
+        let mut parents: Vec<(Source, String, String, usize)> = Vec::new();
+        let mut out: Vec<Word> = Vec::new();
+        let mut pending = Vec::new();
+        loop {
+            let text = &source.text;
+            let start = source.offset;
+            let Some(line) = text.text[start..].split_inclusive('\n').next() else {
+                self.flush(&mut pending, &mut out)?;
+                if !source.levels.is_empty() {
+                    return Err(error(text.original(start), "missing #endif"));
+                }
+                if let Some((base, at)) = source.rebase {
+                    for w in &mut out[base..] {
+                        w.at = at;
+                    }
+                }
+                if let Some(saved) = parents.pop() {
+                    (source, self.file, self.path, self.line) = saved;
+                    continue;
+                }
+                self.changes.clear();
+                return Ok(out);
+            };
+            source.offset += line.len();
+            let offset = source.offset;
             let pos = text.original(start);
             self.line += 1;
             let first_line = self.line;
-            let first_splice = splice;
-            while splice < text.splices.len() && text.splices[splice].0 < offset {
-                splice += 1;
+            let first_splice = source.splice;
+            while source.splice < text.splices.len() && text.splices[source.splice].0 < offset {
+                source.splice += 1;
                 self.line += 1;
             }
             if let Some(s) = line
@@ -622,8 +579,8 @@ impl Preprocessor {
                 };
                 let arg = t.first().map_or("", |w| w.s.as_str());
                 let cmd = first.s.as_str();
-                let checking = active
-                    || levels.last().is_some_and(|&(parent, taken, _)| {
+                let checking = source.active
+                    || source.levels.last().is_some_and(|&(parent, taken, _)| {
                         parent
                             && (matches!(cmd, "else" | "endif")
                                 || !taken && matches!(cmd, "elifdef" | "elifndef"))
@@ -649,24 +606,25 @@ impl Preprocessor {
                 }
                 match cmd {
                     "if" | "ifdef" | "ifndef" => {
-                        let pass = active
+                        let pass = source.active
                             && if cmd == "if" {
                                 self.test(t)?
                             } else {
                                 self.defined(arg) == (cmd == "ifdef")
                             };
-                        levels.push((active, pass, false));
-                        active = pass;
+                        source.levels.push((source.active, pass, false));
+                        source.active = pass;
                     }
                     "elif" | "elifdef" | "elifndef" | "else" => {
-                        let (parent, taken, seen) = levels
+                        let (parent, taken, seen) = source
+                            .levels
                             .last_mut()
                             .ok_or_else(|| error(pos, "unmatched conditional"))?;
                         if *seen {
                             return Err(error(pos, "directive after #else"));
                         }
                         *seen = cmd == "else";
-                        active = *parent
+                        source.active = *parent
                             && !*taken
                             && (*seen
                                 || if cmd == "elif" {
@@ -674,15 +632,16 @@ impl Preprocessor {
                                 } else {
                                     self.defined(arg) == (cmd == "elifdef")
                                 });
-                        *taken |= active;
+                        *taken |= source.active;
                     }
                     "endif" => {
-                        active = levels
+                        source.active = source
+                            .levels
                             .pop()
                             .ok_or_else(|| error(pos, "unmatched #endif"))?
                             .0
                     }
-                    _ if !active => {}
+                    _ if !source.active => {}
                     "define" => {
                         if !token_name(arg) {
                             return Err(error(pos, "invalid macro name"));
@@ -745,7 +704,9 @@ impl Preprocessor {
                         )?;
                     }
                     "undef" => {
-                        self.defs.remove(arg);
+                        if let Some(old) = self.defs.remove(arg) {
+                            self.changes.push((arg.into(), Some(old)));
+                        }
                     }
                     "warning" => {
                         self.warnings.push(error(pos, spelling(t)));
@@ -753,7 +714,7 @@ impl Preprocessor {
                     "error" => return Err(error(pos, spelling(t))),
                     "pragma" => self.pragma(t)?,
                     "line" => {
-                        let t = self.expand(t, &mut Vec::new())?;
+                        let t = self.expand(t.to_vec())?;
                         let arg = t.first().map_or("", |w| &w.s);
                         if t.len() > 2 || !arg.bytes().all(|b| b.is_ascii_digit()) {
                             return Err(error(pos, "bad #line"));
@@ -775,40 +736,53 @@ impl Preprocessor {
                     "include" => {
                         let spec = spelling(&self.resource_tokens(t)?);
                         let name = header_name(&spec, pos)?;
-                        if let Some((file, bytes)) =
+                        let (file, next) = if let Some((file, bytes)) =
                             self.external(name, spec.starts_with('"'), usize::MAX, pos)?
                         {
                             let input = core::str::from_utf8(&bytes)
                                 .map_err(|_| error(pos, "invalid UTF-8 header"))?;
-                            out.extend(self.process(input, &file, depth + 1)?);
+                            let next = Source::new(input, &file, self.changes.len(), None)?;
+                            (file, next)
                         } else if let Some(header) = super::library::header(name) {
-                            let mut v = self.process(header, name, depth + 1)?;
-                            for w in &mut v {
-                                w.at = pos;
-                            }
-                            out.extend(v);
+                            (
+                                name.into(),
+                                Source::new(
+                                    header,
+                                    name,
+                                    self.changes.len(),
+                                    Some((out.len(), pos)),
+                                )?,
+                            )
                         } else {
                             return Err(error(pos, format!("header not found: {name}")));
+                        };
+                        for previous in
+                            core::iter::once(&source).chain(parents.iter().rev().map(|p| &p.0))
+                        {
+                            if previous.identity == next.identity && self.same_macros(previous.mark)
+                            {
+                                return Err(error(pos, format!("recursive include: {name}")));
+                            }
                         }
+                        let old_file = core::mem::replace(&mut self.file, file.clone());
+                        let old_path = core::mem::replace(&mut self.path, file);
+                        parents.push((source, old_file, old_path, self.line));
+                        self.line = 0;
+                        source = next;
                     }
                     _ => return Err(error(pos, "unknown preprocessing directive")),
                 }
-            } else if active {
+            } else if source.active {
                 self.lines.push((pos, first_line));
-                for (i, &(at, removed)) in text.splices[first_splice..splice].iter().enumerate() {
+                for (i, &(at, removed)) in
+                    text.splices[first_splice..source.splice].iter().enumerate()
+                {
                     self.lines.push((at + removed, first_line + i + 1));
                 }
                 let words = text.lex(line, start)?;
                 pending.extend(words);
             }
         }
-        self.flush(&mut pending, &mut out)?;
-        if !levels.is_empty() {
-            return Err(error(src.len(), "missing #endif"));
-        }
-        self.path = orig;
-        self.line = saved;
-        Ok(out)
     }
 }
 fn destringize(token: &str, at: usize) -> Result<String> {
@@ -843,11 +817,12 @@ impl Preprocessor {
                 if first.s == "push_macro" {
                     stack.push(self.defs.get(&name).cloned());
                 } else if let Some(def) = stack.pop() {
-                    if let Some(v) = def {
-                        self.defs.insert(name, v);
+                    let old = if let Some(v) = def {
+                        self.defs.insert(name.clone(), v)
                     } else {
-                        self.defs.remove(&name);
-                    }
+                        self.defs.remove(&name)
+                    };
+                    self.changes.push((name, old));
                 }
             }
             "STDC"

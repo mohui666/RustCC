@@ -66,19 +66,33 @@ impl Compiler {
         Ok(())
     }
     pub(super) fn block(&mut self) -> Result<()> {
-        while !self.eat("}") {
+        // Plain compound statements need only their lexical scope. Keep
+        // nesting on the existing scope stack, including VLA cleanups.
+        let outer = self.scopes.len();
+        loop {
+            if self.eat("}") {
+                if self.scopes.len() == outer {
+                    return Ok(());
+                }
+                self.close_variable_scope();
+                self.scopes.pop();
+                continue;
+            }
             if self.s().is_empty() {
                 return Err(self.err("unterminated block"));
             }
             let attrs = self.attributes()?;
-            if self.is_type() && self.next() != ":" {
+            if self.eat("{") {
+                self.finish_fallthrough(false)?;
+                attrs.check(0, self)?;
+                self.scopes.push(Scope::default());
+            } else if self.is_type() && self.next() != ":" {
                 self.finish_fallthrough(false)?;
                 self.declare_with(false, attrs)?;
             } else {
                 self.statement_with(attrs, true)?;
             }
         }
-        Ok(())
     }
     fn discard(&mut self, end: &str) -> Result<()> {
         if !self.eat(end) {
@@ -125,9 +139,9 @@ impl Compiler {
         }
         let label = case || pp::ident(self.s()) && self.next() == ":";
         attrs.check(if label { UNUSED } else { 0 }, self)?;
-        self.enter()?;
-        self.inner(block_item)?;
-        self.depth -= 1;
+
+        self.nested(|c| c.inner(block_item))?;
+
         Ok(())
     }
     fn named(&mut self, name: String, define: bool) -> Result<usize> {

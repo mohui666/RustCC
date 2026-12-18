@@ -163,7 +163,7 @@ struct Adapter {
 fn adapter(e: &mut Encoder) -> Result<Adapter> {
     let src = include_str!("../../libc/windows.c");
     let mut pp = Preprocessor::for_target(e.target)?;
-    let words = pp.process(src, "windows.c", 0)?;
+    let words = pp.process(src, "windows.c")?;
     let mut c = Compiler::default();
     c.runtime_unit(words)
         .map_err(|d| error(0, d.render("windows.c", src)))?;

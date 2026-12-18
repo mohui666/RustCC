@@ -127,7 +127,8 @@ pub struct Compiler {
 
     ts: Vec<Word>,
     i: usize,
-    depth: usize,
+    stack_origin: usize,
+    stack_budget: usize,
     types: Types,
     globals: Scope,
     builtins: Scope,
@@ -222,12 +223,51 @@ impl Compiler {
         self.i += 1;
         Ok(name)
     }
-    fn enter(&mut self) -> Result<()> {
-        self.depth += 1;
-        if self.depth > 80 {
-            return Err(self.err("nesting limit exceeded"));
+    // Use the actual stack distance from the start of this parser segment.
+    // A long expression and a large declaration use very different frames.
+    #[inline]
+    fn nested<T: Send>(&mut self, parse: impl FnOnce(&mut Self) -> Result<T> + Send) -> Result<T> {
+        let marker = 0u8;
+        if core::ptr::from_ref(&marker)
+            .addr()
+            .abs_diff(self.stack_origin)
+            < self.stack_budget
+        {
+            parse(self)
+        } else {
+            self.grow_stack(parse)
         }
-        Ok(())
+    }
+    #[cfg(not(target_os = "none"))]
+    #[cold]
+    fn grow_stack<T: Send>(
+        &mut self,
+        parse: impl FnOnce(&mut Self) -> Result<T> + Send,
+    ) -> Result<T> {
+        const SEGMENT: usize = 8 * 1024 * 1024;
+        let saved = (self.stack_origin, self.stack_budget);
+        let result = std::thread::scope(|s| {
+            std::thread::Builder::new()
+                .stack_size(SEGMENT)
+                .spawn_scoped(s, || {
+                    let marker = 0u8;
+                    self.stack_origin = core::ptr::from_ref(&marker).addr();
+                    self.stack_budget = SEGMENT - 512 * 1024;
+                    parse(self)
+                })
+                .map(|thread| {
+                    thread
+                        .join()
+                        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+                })
+        });
+        (self.stack_origin, self.stack_budget) = saved;
+        result.map_err(|_| self.err("cannot allocate parser stack"))?
+    }
+    #[cfg(target_os = "none")]
+    #[cold]
+    fn grow_stack<T: Send>(&mut self, _: impl FnOnce(&mut Self) -> Result<T> + Send) -> Result<T> {
+        Err(self.err("not enough stack space in the guest process"))
     }
     fn lookup(&self, name: &str) -> Option<Symbol> {
         self.scopes
@@ -315,7 +355,14 @@ impl Compiler {
                 .functions
                 .retain(|id, _| *id < self.builtin_count);
         }
-        self.depth = 0;
+        let marker = 0u8;
+        self.stack_origin = core::ptr::from_ref(&marker).addr();
+        // Leave headroom for diagnostics and the host's thread builder.
+        self.stack_budget = if cfg!(target_os = "none") {
+            144 * 1024
+        } else {
+            384 * 1024
+        };
         while self.i < self.ts.len() {
             self.declare(true)?;
         }

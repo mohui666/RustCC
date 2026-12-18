@@ -290,9 +290,22 @@ impl Compiler {
         Ok(())
     }
     pub(super) fn expr(&mut self, min: u8) -> Result<Expr> {
-        self.enter()?;
+        self.nested(|c| c.expr_inner(min))
+    }
+    fn expr_inner(&mut self, min: u8) -> Result<Expr> {
+        // Grouping has no intermediate value of its own. Collapse opening
+        // parentheses, restoring postfix priority at every closing one.
+        let mut groups = 0usize;
+        while self.eat("(") {
+            if self.is_type() {
+                self.i -= 1;
+                break;
+            }
+            groups += 1;
+        }
         let mut lhs = self.prefix()?;
         loop {
+            let min = if groups == 0 { min } else { 0 };
             let assignment = matches!(
                 self.s(),
                 "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "<<=" | ">>=" | "&=" | "|=" | "^="
@@ -309,6 +322,12 @@ impl Compiler {
                 continue;
             }
             if p == 0 || p < min {
+                if groups > 0 {
+                    self.need(")")?;
+                    groups -= 1;
+                    lhs = self.postfix(lhs)?;
+                    continue;
+                }
                 break;
             }
             let op = self.s().to_string();
@@ -397,7 +416,7 @@ impl Compiler {
                 lhs = val(self.infix(left, &op, p + 1)?);
             }
         }
-        self.depth -= 1;
+
         Ok(lhs)
     }
     fn infix(&mut self, a: T, s: &str, min: u8) -> Result<T> {
@@ -654,76 +673,99 @@ impl Compiler {
             }
             self.i -= 1;
         }
-        if matches!(self.s(), "++" | "--" | "*" | "&" | "!" | "-" | "+" | "~") {
-            let op = self.s().to_string();
+        const PREFIX: [&str; 8] = ["++", "--", "*", "&", "!", "-", "+", "~"];
+        let begin = self.i;
+        while PREFIX.contains(&self.s()) {
             self.i += 1;
-            let e = self.expr(13)?;
-            match op.as_str() {
-                "++" | "--" => return self.update(e, op == "++", false),
-                "&" => {
-                    if !e.place || e.bits.is_some() {
-                        return Err(self.err("cannot take address"));
+        }
+        if self.i != begin {
+            let mut i = self.i;
+            let mut e = self.expr(13)?;
+            while i > begin {
+                i -= 1;
+                let op = PREFIX.into_iter().find(|&x| x == self.ts[i].s).unwrap();
+                if op == "!" {
+                    let end = i;
+                    while i > begin && self.ts[i - 1].s == "!" {
+                        i -= 1;
                     }
-                    return Ok(val(self.types.pointer(e.ty, e.readonly)));
-                }
-                "*" => {
-                    let t = self.load(e)?;
-                    let ty = self
-                        .types
-                        .element(t)
-                        .ok_or_else(|| self.err("dereference needs a pointer"))?;
-                    return Ok(Expr {
-                        readonly: matches!(self.types[t], Type::Ptr(_, true)),
-                        ..place(ty)
-                    });
-                }
-                "!" => {
                     self.truth(e)?;
-                    self.f.ops.extend([Kst(0), Bin(B::Eq, K::UL)]);
-                    return Ok(val(INT));
-                }
-                _ => {
-                    let ty = promote(self.load(e)?);
-                    if complex(ty) {
-                        if op == "~" {
-                            return Err(self.err("integer required"));
-                        }
-                        if op == "-" {
-                            self.negate_complex(ty)?;
-                        }
-                        return Ok(val(ty));
-                    }
-                    if wide(ty) {
-                        if op != "+" {
-                            self.emit(Kst(0));
-                            self.wide_eval(ty, if op == "-" { 10 } else { 11 })?;
-                        }
-                        return Ok(val(ty));
-                    }
-                    if ty > LDOUBLE && precision(ty).is_none() || ty == VOID {
-                        return Err(self.err("invalid unary operand"));
-                    }
-                    let k = self.types.kind(ty);
-                    if op == "-" {
-                        if k.real() {
-                            self.f.ops.extend([Kst(k.sign_mask()), Bin(B::Xor, K::L)]);
-                        } else {
-                            self.f.ops.extend([Kst(-1), Bin(B::Mul, k)]);
-                        }
-                    }
-                    if op == "~" {
-                        if k.real() {
-                            return Err(self.err("integer required"));
-                        }
-                        self.f.ops.extend([Kst(-1), Bin(B::Xor, k)]);
-                    }
-                    self.narrow(ty);
-                    return Ok(val(ty));
+                    let cmp = if (end - i).is_multiple_of(2) {
+                        B::Eq
+                    } else {
+                        B::Ne
+                    };
+                    self.f.ops.extend([Kst(0), Bin(cmp, K::UL)]);
+                    e = val(INT);
+                } else {
+                    e = self.unary(op, e)?;
                 }
             }
+            return Ok(e);
         }
         let e = self.atom()?;
         self.postfix(e)
+    }
+    fn unary(&mut self, op: &str, e: Expr) -> Result<Expr> {
+        match op {
+            "++" | "--" => self.update(e, op == "++", false),
+            "&" => {
+                if !e.place || e.bits.is_some() {
+                    return Err(self.err("cannot take address"));
+                }
+                Ok(val(self.types.pointer(e.ty, e.readonly)))
+            }
+            "*" => {
+                let t = self.load(e)?;
+                let ty = self
+                    .types
+                    .element(t)
+                    .ok_or_else(|| self.err("dereference needs a pointer"))?;
+                Ok(Expr {
+                    readonly: matches!(self.types[t], Type::Ptr(_, true)),
+                    ..place(ty)
+                })
+            }
+
+            _ => {
+                let ty = promote(self.load(e)?);
+                if complex(ty) {
+                    if op == "~" {
+                        return Err(self.err("integer required"));
+                    }
+                    if op == "-" {
+                        self.negate_complex(ty)?;
+                    }
+                    return Ok(val(ty));
+                }
+                if wide(ty) {
+                    if op != "+" {
+                        self.emit(Kst(0));
+                        self.wide_eval(ty, if op == "-" { 10 } else { 11 })?;
+                    }
+                    return Ok(val(ty));
+                }
+                if ty > LDOUBLE && precision(ty).is_none() || ty == VOID {
+                    return Err(self.err("invalid unary operand"));
+                }
+                let k = self.types.kind(ty);
+                if op == "-" {
+                    if k.real() {
+                        self.f.ops.extend([Kst(k.sign_mask()), Bin(B::Xor, K::L)]);
+                    } else {
+                        self.f.ops.extend([Kst(-1), Bin(B::Mul, k)]);
+                    }
+                }
+                if op == "~" {
+                    if k.real() {
+                        return Err(self.err("integer required"));
+                    }
+                    self.f.ops.extend([Kst(-1), Bin(B::Xor, k)]);
+                }
+                self.narrow(ty);
+                Ok(val(ty))
+            }
+        }
     }
     fn postfix(&mut self, mut e: Expr) -> Result<Expr> {
         loop {

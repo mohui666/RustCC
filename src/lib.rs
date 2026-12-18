@@ -56,7 +56,7 @@ pub fn analyze(source: &str) -> Result<Program> {
 }
 pub fn analyze_for_target(source: &str, target: Target) -> Result<Program> {
     let mut pp = Preprocessor::for_target(target)?;
-    let mut p = build_units(alloc::vec![pp.process(source, "input.c", 0)?], false)?;
+    let mut p = build_units(alloc::vec![pp.process(source, "input.c")?], false)?;
     pp.warnings.append(&mut p.0.warnings);
     p.0.warnings = pp.warnings;
     Ok(p)

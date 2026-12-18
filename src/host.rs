@@ -152,10 +152,10 @@ pub fn entry() -> Result<u8> {
         let mut pp = rustcc::Preprocessor::for_target(target).map_err(|e| e.message)?;
         pp.includes.clone_from(&includes);
 
-        pp.process(&defines, "<command>", 0)
+        pp.process(&defines, "<command>")
             .map_err(|e| e.render("<command>", &defines))?;
         let mut words = pp
-            .process(&source, input, 0)
+            .process(&source, input)
             .map_err(|e| e.render(input, &source))?;
         for w in pp.warnings {
             eprintln!("{}", w.render_as(input, &source, "warning"));

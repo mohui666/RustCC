@@ -1,3 +1,5 @@
+#[path = "independent/translation.rs"]
+mod translation;
 use rustcc::{Target, analyze, compile};
 use std::{fs, process::Command};
 
@@ -80,8 +82,10 @@ fn reject_invalid_sources() {
     ] {
         assert!(analyze(src).is_err(), "accepted {src}");
     }
-    let deep = format!("int main(){{return {}1;}}", "!".repeat(500));
-    assert!(analyze(&deep).is_err());
+    let prefix = "!".repeat(500);
+    assert!(analyze(&format!("int main(){{return {prefix};}}")).is_err());
+    let deep = format!("int main(){{return {prefix}1;}}");
+    assert_eq!(analyze(&deep).unwrap().run().unwrap().0, 1);
 }
 #[test]
 fn driver_needs_no_external_tools() -> Result {
@@ -865,7 +869,7 @@ fn mach_images_and_relocations() -> Result {
         let src = source
             + "#ifndef __APPLE__\n#error wrong platform\n#endif\nint n=17; int f(){return n;} int main(){return f()-17;}";
         let mut pp = rustcc::Preprocessor::for_target(t).unwrap();
-        let unit = pp.process(&src, "mac.c", 0).unwrap();
+        let unit = pp.process(&src, "mac.c").unwrap();
         let obj = rustcc::relocatable(vec![unit], t, true, false).unwrap();
         let word = |b: &[u8], i: usize| u32::from_le_bytes(b[i..i + 4].try_into().unwrap());
         assert_eq!(word(&obj, 0), 0xfeedfacf);
@@ -912,7 +916,7 @@ fn windows_image_and_objects() -> Result {
             + "#if !defined(_WIN64)||defined(__linux__)\n#error wrong OS\n#endif\nint x=42; int f(){return x;} int main(){return f()-42;}";
         let unit = rustcc::Preprocessor::for_target(target)
             .unwrap()
-            .process(&src, "app.c", 0)
+            .process(&src, "app.c")
             .unwrap();
         let obj = rustcc::relocatable(vec![unit], target, true, false).unwrap();
         assert_eq!(obj[..2], cpu.to_le_bytes());

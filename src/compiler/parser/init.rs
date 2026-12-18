@@ -116,7 +116,16 @@ impl Compiler {
         bits: Option<Bits>,
         nested: bool,
     ) -> Result<()> {
-        self.enter()?;
+        self.nested(|c| c.initialize_inner(ty, base, off, bits, nested))
+    }
+    fn initialize_inner(
+        &mut self,
+        ty: T,
+        base: Op,
+        off: usize,
+        bits: Option<Bits>,
+        nested: bool,
+    ) -> Result<()> {
         // An initializer runs before publication of an atomic object.
         let ty = self.types.unqualified(ty);
         if let Type::Array(elem, count) = self.types[ty]
@@ -227,7 +236,7 @@ impl Compiler {
             })?;
             self.emit(Pop);
         }
-        self.depth -= 1;
+
         Ok(())
     }
 }

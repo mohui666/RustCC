@@ -248,32 +248,36 @@ impl Types {
             _ => K::UL,
         }
     }
-    pub fn size(&self, t: T) -> usize {
-        if let Some(bits) = precision(t)
-            && bits > 64
-        {
-            return bits.div_ceil(64) * 8;
-        }
-        match self[t] {
-            Type::Atomic(x) => self.size(x),
-            Type::Complex(real) => 2 * self.size(real),
-            Type::Array(elem, n) => self.size(elem).saturating_mul(n),
-            Type::Record { size, .. } => size,
-            Type::Void | Type::Function { .. } => 0,
-            _ => self.kind(t).size(),
-        }
+    pub fn size(&self, mut t: T) -> usize {
+        let mut count = 1usize;
+        let elem = loop {
+            if let Some(bits) = precision(t)
+                && bits > 64
+            {
+                break bits.div_ceil(64) * 8;
+            }
+            match self[t] {
+                Type::Atomic(x) => t = x,
+                Type::Complex(real) => break 2 * self.kind(real).size(),
+                Type::Array(x, n) => {
+                    count = count.saturating_mul(n);
+                    t = x;
+                }
+                Type::Record { size, .. } => break size,
+                Type::Void | Type::Function { .. } => return 0,
+                _ => break self.kind(t).size(),
+            }
+        };
+        count.saturating_mul(elem)
     }
-    pub fn align(&self, t: T) -> usize {
-        if wide(t) {
-            return 8;
-        }
-        match self[t] {
-            Type::Atomic(elem)
-            | Type::Complex(elem)
-            | Type::Array(elem, _)
-            | Type::Vla(elem, _) => self.align(elem),
-            Type::Record { align, .. } => align,
-            _ => self.size(t).max(1),
+    pub fn align(&self, mut t: T) -> usize {
+        loop {
+            match self[t] {
+                Type::Atomic(x) | Type::Complex(x) | Type::Array(x, _) | Type::Vla(x, _) => t = x,
+                Type::Record { align, .. } => return align,
+                _ if wide(t) => return 8,
+                _ => return self.size(t).max(1),
+            }
         }
     }
     pub fn arity(&self, t: T) -> usize {
@@ -290,14 +294,22 @@ impl Types {
         }
     }
     pub fn leaves(&self, t: T) -> usize {
-        match &self[t] {
-            Type::Array(elem, n) => n.saturating_mul(self.leaves(*elem)),
-            Type::Record { fields, .. } => fields
-                .iter()
-                .take(self.arity(t))
-                .fold(0usize, |a, f| a.saturating_add(self.leaves(f.ty))),
-            _ => 1,
+        let mut pending = Vec::new();
+        let mut count = 0usize;
+        let mut next = Some((t, 1usize));
+        while let Some((mut ty, mut n)) = next {
+            while let Type::Array(elem, width) = self[ty] {
+                n = n.saturating_mul(width);
+                ty = elem;
+            }
+            if let Type::Record { ref fields, .. } = self[ty] {
+                pending.extend(fields.iter().take(self.arity(ty)).map(|f| (f.ty, n)));
+            } else {
+                count = count.saturating_add(n);
+            }
+            next = pending.pop();
         }
+        count
     }
     pub fn element(&self, t: T) -> Option<T> {
         match self[t] {
@@ -305,12 +317,11 @@ impl Types {
             _ => None,
         }
     }
-    pub fn variable(&self, t: T) -> bool {
-        match self[t] {
-            Type::Vla(..) => true,
-            Type::Array(t, _) | Type::Ptr(t, _) => self.variable(t),
-            _ => false,
+    pub fn variable(&self, mut t: T) -> bool {
+        while let Type::Array(x, _) | Type::Ptr(x, _) = self[t] {
+            t = x;
         }
+        matches!(self[t], Type::Vla(..))
     }
     pub fn function(&self, t: T) -> bool {
         matches!(self[t], Type::Function { .. })
@@ -318,19 +329,22 @@ impl Types {
     // Anonymous structures and unions occupy one initializer position.
     // Selection by name descends through them and accumulates byte offsets.
     pub fn member(&self, t: T, name: &str) -> Option<(usize, Field)> {
-        let Type::Record { fields, .. } = &self[t] else {
-            return None;
-        };
-        for (i, f) in fields.iter().enumerate() {
-            if f.name == name {
-                return Some((i, f.clone()));
+        let mut pending = Vec::new();
+        let mut node = Some((t, 0, None));
+        while let Some((ty, offset, index)) = node {
+            if let Type::Record { ref fields, .. } = self[ty] {
+                for (i, f) in fields.iter().enumerate() {
+                    if f.name == name {
+                        let mut field = f.clone();
+                        field.offset += offset;
+                        return Some((index.unwrap_or(i), field));
+                    }
+                    if f.name.is_empty() {
+                        pending.push((f.ty, offset + f.offset, Some(index.unwrap_or(i))));
+                    }
+                }
             }
-            if f.name.is_empty()
-                && let Some((_, mut child)) = self.member(f.ty, name)
-            {
-                child.offset += f.offset;
-                return Some((i, child));
-            }
+            node = pending.pop();
         }
         None
     }
@@ -380,21 +394,33 @@ impl Types {
     // 6.2.7 allows structural compatibility of tagged types. Redeclaring
     // the same tag in one scope instead requires identical member types.
     // Only active record pairs are assumed compatible for recursive links.
-    fn compare(&self, a: T, b: T, same: bool, anonymous: bool, path: &mut Vec<(T, T)>) -> bool {
-        if a == b {
-            return true;
-        }
-        if !same && (underlying(a) == b || underlying(b) == a) {
-            return true;
+    fn compare(
+        &self,
+        mut a: T,
+        mut b: T,
+        same: bool,
+        mut anonymous: bool,
+        path: &mut Vec<(T, T)>,
+    ) -> bool {
+        loop {
+            if a == b || !same && (underlying(a) == b || underlying(b) == a) {
+                return true;
+            }
+            (a, b) = match (&self[a], &self[b]) {
+                (Type::Atomic(x), Type::Atomic(y)) => (*x, *y),
+                (Type::Ptr(x, q), Type::Ptr(y, r)) if q == r => (*x, *y),
+                (Type::Array(x, _) | Type::Vla(x, _), Type::Vla(y, _))
+                | (Type::Vla(x, _), Type::Array(y, _)) => (*x, *y),
+                (Type::Array(x, n), Type::Array(y, m))
+                    if n == m || !same && (*n == 0 || *m == 0) =>
+                {
+                    (*x, *y)
+                }
+                _ => break,
+            };
+            anonymous = false;
         }
         match (&self[a], &self[b]) {
-            (Type::Atomic(x), Type::Atomic(y)) => self.compare(*x, *y, same, false, path),
-            (Type::Ptr(x, q), Type::Ptr(y, r)) => q == r && self.compare(*x, *y, same, false, path),
-            (Type::Array(x, _) | Type::Vla(x, _), Type::Vla(y, _))
-            | (Type::Vla(x, _), Type::Array(y, _)) => self.compare(*x, *y, same, false, path),
-            (Type::Array(x, n), Type::Array(y, m)) => {
-                (n == m || !same && (*n == 0 || *m == 0)) && self.compare(*x, *y, same, false, path)
-            }
             (
                 Type::Function {
                     ret: r,

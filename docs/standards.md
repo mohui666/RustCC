@@ -483,5 +483,15 @@
 | wide negative unsigned constexpr | 6.7.2 | reject `not exactly representable` | PASS |
 | wide explicit real range | 6.3.1.4 | reject `not a constant expression` | PASS |
 | wide null initializer | 6.7.2 | run | PASS |
+| block translation depth | 5.2.5.2 | run | PASS |
+| grouped declarator depth | 5.2.5.2, 6.7.7 | run | PASS |
+| pointer declarators | 5.2.5.2, 6.7.7.2 | run | PASS |
+| deep conditional directive | 5.2.5.2, 6.10.2 | run | PASS |
+| rescan across invocation boundary | 6.10.5.4 | run | PASS |
+| recursive macro occurrence | 6.10.5.4 | run | PASS |
+| mutually recursive macro occurrence | 6.10.5.4 | run | PASS |
+| unused macro argument | 6.10.5.1 | run | PASS |
+| macro argument punctuation | 6.10.5.2 | run | PASS |
+| macro alias chaining | 6.10.5.4 | run | PASS |
 
-481 / 481 matched expectations.
+491 / 491 matched expectations.

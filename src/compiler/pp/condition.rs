@@ -116,80 +116,97 @@ impl Integer {
     }
 }
 
-struct Parser<'a>(&'a [Word], usize);
-pub(super) fn evaluate(words: &[Word]) -> Result<Integer> {
-    let mut expr = Parser(words, 0);
-    let v = expr.parse(0, 0, true)?;
-    if let Some(extra) = words.get(expr.1) {
-        return Err(error(extra.at, "invalid #if expression"));
-    }
-    Ok(v)
+// Each pending operator records the precedence and evaluation state of
+// its enclosing expression. Inactive branches still supply their type.
+enum Pending<'a> {
+    Group,
+    Unary(&'a Word),
+    Binary(Integer, &'a Word),
+    Then(bool),
+    Else(bool, Integer),
 }
-impl Parser<'_> {
-    fn parse(&mut self, min: u8, depth: usize, active: bool) -> Result<Integer> {
-        if depth > 256 {
-            return Err(error(0, "#if nesting too deep"));
-        }
-        let word = self
-            .0
-            .get(self.1)
-            .ok_or_else(|| error(0, "incomplete #if"))?;
-        self.1 += 1;
-        let mut a = match word.s.as_str() {
+pub(super) fn evaluate(words: &[Word]) -> Result<Integer> {
+    use Pending::*;
+    let mut input = words.iter().peekable();
+    let missing = || error(words.last().map_or(0, |w| w.at), "incomplete #if");
+    let mut stack = Vec::new();
+    let (mut min, mut active) = (0, true);
+    'operand: loop {
+        let word = input.next().ok_or_else(missing)?;
+        let mut value = match word.s.as_str() {
             "(" => {
-                let v = self.parse(0, depth + 1, active)?;
-                self.require(")")?;
-                v
+                stack.push((min, active, Group));
+                min = 0;
+                continue;
             }
             "-" | "+" | "!" | "~" => {
-                let v = self.parse(13, depth + 1, active)?;
-                match word.s.as_str() {
-                    "-" if active && !v.unsigned && v.bits == 1 << 63 => {
-                        return Err(error(word.at, "signed overflow in #if"));
-                    }
-                    "-" => Integer {
-                        bits: v.bits.wrapping_neg(),
-                        ..v
-                    },
-                    "!" => Integer::signed(i64::from(v.bits == 0)),
-                    "~" => Integer { bits: !v.bits, ..v },
-                    _ => v,
-                }
+                stack.push((min, active, Unary(word)));
+                min = 13;
+                continue;
             }
             _ => Integer::literal(word)?,
         };
-        while let Some(op) = self.0.get(self.1) {
-            let p = if op.s == "," { 1 } else { precedence(&op.s) };
-            if p == 0 || p < min {
-                break;
+        loop {
+            if let Some(&op) = input.peek() {
+                let p = if op.s == "," { 1 } else { precedence(&op.s) };
+                if p != 0 && p >= min {
+                    input.next();
+                    let yes = value.bits != 0;
+                    if op.s == "?" {
+                        stack.push((min, active, Then(yes)));
+                        min = 0;
+                        active &= yes;
+                    } else {
+                        stack.push((min, active, Binary(value, op)));
+                        min = p + 1;
+                        active &= match op.s.as_str() {
+                            "&&" => yes,
+                            "||" => !yes,
+                            _ => true,
+                        };
+                    }
+                    continue 'operand;
+                }
             }
-            self.1 += 1;
-            if op.s == "?" {
-                let yes = self.parse(0, depth + 1, active && a.bits != 0)?;
-                self.require(":")?;
-                let no = self.parse(p, depth + 1, active && a.bits == 0)?;
-                a = Integer {
-                    bits: if a.bits != 0 { yes.bits } else { no.bits },
-                    unsigned: yes.unsigned || no.unsigned,
-                };
-                continue;
+            let Some((outer, run, action)) = stack.pop() else {
+                if let Some(extra) = input.next() {
+                    return Err(error(extra.at, "invalid #if expression"));
+                }
+                return Ok(value);
+            };
+            (min, active) = (outer, run);
+            match action {
+                Group => {
+                    if !input.next().is_some_and(|w| w.s == ")") {
+                        return Err(missing());
+                    }
+                }
+                Unary(op) => match op.s.as_str() {
+                    "-" if active && !value.unsigned && value.bits == 1 << 63 => {
+                        return Err(error(op.at, "signed overflow in #if"));
+                    }
+                    "-" => value.bits = value.bits.wrapping_neg(),
+                    "!" => value = Integer::signed(i64::from(value.bits == 0)),
+                    "~" => value.bits = !value.bits,
+                    _ => {}
+                },
+                Binary(left, op) => value = left.binary(op, value, active)?,
+                Then(yes) => {
+                    if !input.next().is_some_and(|w| w.s == ":") {
+                        return Err(missing());
+                    }
+                    stack.push((min, active, Else(yes, value)));
+                    min = precedence("?");
+                    active &= !yes;
+                    continue 'operand;
+                }
+                Else(yes, then) => {
+                    value.unsigned |= then.unsigned;
+                    if yes {
+                        value.bits = then.bits;
+                    }
+                }
             }
-            let run = active
-                && match op.s.as_str() {
-                    "&&" => a.bits != 0,
-                    "||" => a.bits == 0,
-                    _ => true,
-                };
-            let b = self.parse(p + 1, depth + 1, run)?;
-            a = a.binary(op, b, active)?;
         }
-        Ok(a)
-    }
-    fn require(&mut self, s: &str) -> Result<()> {
-        if !self.0.get(self.1).is_some_and(|w| w.s == s) {
-            return Err(error(0, "incomplete #if"));
-        }
-        self.1 += 1;
-        Ok(())
     }
 }

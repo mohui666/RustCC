@@ -137,7 +137,7 @@ extern "C" fn _start(argc: usize, argv: *const *const u8) -> ! {
     pp.timestamp = Some(syscall(13, 0, 0, 0).max(0) as u64);
 
     let result = pp
-        .process(source, src.to_str().unwrap_or("input"), 0)
+        .process(source, src.to_str().unwrap_or("input"))
         .and_then(|tokens| build_units(alloc::vec![tokens], false))
         .and_then(|mut program| {
             for w in pp.warnings.into_iter().chain(program.take_warnings()) {

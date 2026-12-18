@@ -29,7 +29,7 @@ impl Preprocessor {
             0
         };
         let mut words = t[..len].to_vec();
-        words.extend(self.expand(&t[len..], &mut Vec::new())?);
+        words.extend(self.expand(t[len..].to_vec())?);
         Ok(words)
     }
     // Quoted names start relative to the including source. Both targets
@@ -42,9 +42,9 @@ impl Preprocessor {
         at: usize,
     ) -> Result<Option<(String, Vec<u8>)>> {
         #[cfg(target_os = "none")]
-        let relative = self.path.rsplit_once('/').map_or("", |(dir, _)| dir);
+        let relative = self.file.rsplit_once('/').map_or("", |(dir, _)| dir);
         #[cfg(not(target_os = "none"))]
-        let relative = std::path::Path::new(&self.path)
+        let relative = std::path::Path::new(&self.file)
             .parent()
             .and_then(std::path::Path::to_str)
             .unwrap_or_default();

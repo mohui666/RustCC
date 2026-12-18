@@ -77,6 +77,9 @@ impl Compiler {
         Ok(out)
     }
     fn spec_with(&mut self, attrs: &mut Attrs) -> Result<(T, Storage, usize, bool)> {
+        self.nested(|c| c.spec_inner(attrs))
+    }
+    fn spec_inner(&mut self, attrs: &mut Attrs) -> Result<(T, Storage, usize, bool)> {
         let mut frozen = false;
         let mut atomic = false;
         let mut thread = false;
@@ -112,10 +115,10 @@ impl Compiler {
                         return Err(self.err("conflicting atomic specifiers"));
                     }
                     self.i += 2;
-                    self.enter()?;
+
                     let start = self.i;
                     let inner = self.type_name()?;
-                    self.depth -= 1;
+
                     if self.readonly
                         || matches!(self.types[inner], Type::Atomic(_))
                         || self.ts[start..self.i]
@@ -178,7 +181,7 @@ impl Compiler {
                     let keep = self.s() == "typeof";
                     self.i += 1;
                     self.need("(")?;
-                    self.enter()?;
+
                     let t = if self.is_type() {
                         let ty = self.type_name()?;
                         readonly |= keep && self.readonly;
@@ -193,7 +196,7 @@ impl Compiler {
                         readonly |= keep && value.readonly;
                         value.ty
                     };
-                    self.depth -= 1;
+
                     self.need(")")?;
                     base = Some(if keep { t } else { self.types.unqualified(t) });
                     continue;
@@ -201,14 +204,14 @@ impl Compiler {
                 "_Alignas" | "alignas" => {
                     self.i += 1;
                     self.need("(")?;
-                    self.enter()?;
+
                     let alignment = if self.is_type() {
                         let t = self.type_name()?;
                         self.types.align(t)
                     } else {
                         self.constant()? as usize
                     };
-                    self.depth -= 1;
+
                     self.need(")")?;
                     if alignment != 0 && (!alignment.is_power_of_two() || alignment > MAX_ALIGN) {
                         return Err(self.err(
@@ -242,9 +245,8 @@ impl Compiler {
                 "void" => base = Some(VOID),
                 "char" => base = Some(CHAR),
                 "struct" | "union" | "enum" => {
-                    self.enter()?;
                     base = Some(self.aggregate()?);
-                    self.depth -= 1;
+
                     continue;
                 }
                 _ if base.is_none() && !short && !long && !sign => {
@@ -641,193 +643,210 @@ impl Compiler {
     }
 
     fn derived(&mut self) -> Result<(String, Vec<Derived>, Attrs)> {
-        self.enter()?;
+        self.nested(Self::derived_inner)
+    }
+    fn derived_inner(&mut self) -> Result<(String, Vec<Derived>, Attrs)> {
         let mut ptrs = Vec::new();
-        while self.eat("*") {
-            self.attributes()?.check(0, self)?;
-            let mut qualified = false;
-            let mut atomic = false;
-            while matches!(self.s(), "const" | "volatile" | "restrict" | "_Atomic") {
-                atomic |= self.s() == "_Atomic";
-                qualified |= self.s() == "const";
-                self.i += 1;
-            }
-            ptrs.push((qualified, atomic));
-        }
-        let (name, mut chain, attrs) = if self.s() == "("
-            && !matches!(
-                self.next(),
-                ")" | "int" | "void" | "char" | "double" | "float" | "long" | "short" | "unsigned"
-            ) {
-            self.i += 1;
-            let d = self.derived()?;
-            self.need(")")?;
-            d
-        } else {
-            if pp::ident(self.s()) {
-                let name = self.id()?;
-                (name, Vec::new(), self.attributes()?)
-            } else {
-                (String::new(), Vec::new(), Attrs::default())
-            }
-        };
+        let mut groups = Vec::new();
         loop {
-            if self.s() == "[" && self.next() == "[" {
-                let a = self.attributes()?;
-                a.check(
-                    if matches!(chain.last(), Some(Derived::Function(..))) {
-                        FUNCTION_TYPE
-                    } else {
-                        0
-                    },
-                    self,
-                )?;
+            while self.eat("*") {
+                self.attributes()?.check(0, self)?;
+                let mut qualified = false;
+                let mut atomic = false;
+                while matches!(self.s(), "const" | "volatile" | "restrict" | "_Atomic") {
+                    atomic |= self.s() == "_Atomic";
+                    qualified |= self.s() == "const";
+                    self.i += 1;
+                }
+                ptrs.push((qualified, atomic));
             }
-            if self.eat("[") {
-                let mut bound = false;
-                let mut pointer_const = false;
-                let mut pointer_atomic = false;
-                while matches!(
-                    self.s(),
-                    "const" | "volatile" | "restrict" | "static" | "_Atomic"
-                ) {
-                    pointer_atomic |= self.s() == "_Atomic";
-                    if !self.in_parameter || !chain.is_empty() {
-                        return Err(
-                            self.err("array qualifiers require outermost parameter dimension")
-                        );
-                    }
-                    bound |= self.s() == "static";
-                    pointer_const |= self.s() == "const";
-                    self.i += 1;
-                }
-                if bound && matches!(self.s(), "*" | "]") {
-                    return Err(self.err("static parameter requires a bound"));
-                }
-                if self.in_parameter && self.s() == "*" && self.next() == "]" {
-                    self.prototype_star = true;
-                    self.i += 1;
-                }
-                let n = if self.eat("]") {
-                    0
-                } else {
-                    let start = self.i;
-                    let mark = self.f.ops.len();
-                    let n = match self.constant() {
-                        Ok(n) => n,
-                        Err(_) if !self.scopes.is_empty() => {
-                            self.i = start;
-                            self.f.ops.truncate(mark);
-                            let expr = self.expr(1)?;
-                            let ty = self.load(expr)?;
-                            if !integral(ty) {
-                                return Err(self.err("array bound must be integral"));
-                            }
-                            if wide(ty) {
-                                self.wide_convert(ty, ULONG)?;
-                            }
-                            self.need("]")?;
-                            if self.in_parameter && chain.is_empty() {
-                                // Only the outermost array is adjusted to a pointer.
-                                self.emit(Pop);
-                                chain.push(Derived::Pointer(pointer_const, pointer_atomic));
-                            } else {
-                                chain.push(Derived::Dynamic(self.f.ops.split_off(mark)));
-                            }
-                            continue;
-                        }
-                        Err(e) => return Err(e),
-                    };
-                    self.need("]")?;
-                    if n <= 0 {
-                        return Err(self.err("array length out of range"));
-                    }
-                    n as usize
-                };
-                if self.in_parameter && chain.is_empty() {
-                    chain.push(Derived::Pointer(pointer_const, pointer_atomic));
-                } else {
-                    chain.push(Derived::Array(n));
-                }
-            } else if self.eat("(") {
-                let outer = core::mem::take(&mut self.f);
-                let star = core::mem::take(&mut self.prototype_star);
-                self.f.frame = self.parameter_space();
-                self.scopes.push(Scope::default());
-                let mut params = Vec::new();
-                let mut va = false;
-                let empty = self.s() == ")";
-                if self.s() == "void" && self.next() == ")" {
-                    self.i += 1;
-                } else if !empty {
-                    loop {
-                        if self.eat("...") {
-                            va = true;
-                            break;
-                        }
-                        let (name, ty, attrs) = {
-                            let prefix = self.attributes()?;
-                            let (b, storage, align, frozen) = self.spec()?;
-                            if frozen || storage != Storage::Auto || align != 0 {
-                                return Err(self.err("invalid parameter specifier"));
-                            }
-                            let previous = core::mem::replace(&mut self.in_parameter, true);
-                            let (name, ty, attrs) = self.declarator(b)?;
-                            self.in_parameter = previous;
-                            let attrs = prefix.merge(attrs);
-                            attrs.check(NAMED, self)?;
-                            (name, ty, attrs)
-                        };
-                        let ty = match self.types[ty] {
-                            Type::Array(elem, _) => self
-                                .types
-                                .pointer(elem, core::mem::take(&mut self.readonly)),
-                            Type::Function { .. } => self.types.ptr(ty),
-                            _ => ty,
-                        };
-                        if ty == VOID {
-                            return Err(self.err("invalid void parameter"));
-                        }
-                        if !name.is_empty() {
-                            self.mark_name(&name, attrs.deprecated);
-                            self.bind(
-                                name.clone(),
-                                Symbol {
-                                    ty,
-                                    readonly: self.readonly,
-                                    loc: Loc::Local((params.len() + 1) * 8),
-                                },
-                            )?;
-                        }
-                        params.push(Param {
-                            deprecated: attrs.deprecated,
-                            name,
-                            ty,
-                            readonly: self.readonly,
-                        });
-                        if !self.eat(",") {
-                            break;
-                        }
-                    }
-                }
-                self.need(")")?;
-                self.scopes.pop();
-                let bounds = core::mem::replace(&mut self.f, outer);
-                let has_star = core::mem::replace(&mut self.prototype_star, star);
-                let init = (!bounds.ops.is_empty() || has_star)
-                    .then(|| alloc::boxed::Box::new((bounds, has_star)));
-                chain.push(Derived::Function(params, va, init));
+            if self.s() == "("
+                && !matches!(
+                    self.next(),
+                    ")" | "int"
+                        | "void"
+                        | "char"
+                        | "double"
+                        | "float"
+                        | "long"
+                        | "short"
+                        | "unsigned"
+                )
+            {
+                self.i += 1;
+                groups.push(ptrs.len());
             } else {
                 break;
             }
         }
-        for (q, atomic) in ptrs.into_iter().rev() {
-            chain.push(Derived::Pointer(q, atomic));
+        let (name, mut chain, attrs) = if pp::ident(self.s()) {
+            let name = self.id()?;
+            (name, Vec::new(), self.attributes()?)
+        } else {
+            (String::new(), Vec::new(), Attrs::default())
+        };
+        loop {
+            loop {
+                if self.s() == "[" && self.next() == "[" {
+                    let a = self.attributes()?;
+                    a.check(
+                        if matches!(chain.last(), Some(Derived::Function(..))) {
+                            FUNCTION_TYPE
+                        } else {
+                            0
+                        },
+                        self,
+                    )?;
+                }
+                if self.eat("[") {
+                    let mut bound = false;
+                    let mut pointer_const = false;
+                    let mut pointer_atomic = false;
+                    while matches!(
+                        self.s(),
+                        "const" | "volatile" | "restrict" | "static" | "_Atomic"
+                    ) {
+                        pointer_atomic |= self.s() == "_Atomic";
+                        if !self.in_parameter || !chain.is_empty() {
+                            return Err(
+                                self.err("array qualifiers require outermost parameter dimension")
+                            );
+                        }
+                        bound |= self.s() == "static";
+                        pointer_const |= self.s() == "const";
+                        self.i += 1;
+                    }
+                    if bound && matches!(self.s(), "*" | "]") {
+                        return Err(self.err("static parameter requires a bound"));
+                    }
+                    if self.in_parameter && self.s() == "*" && self.next() == "]" {
+                        self.prototype_star = true;
+                        self.i += 1;
+                    }
+                    let n = if self.eat("]") {
+                        0
+                    } else {
+                        let start = self.i;
+                        let mark = self.f.ops.len();
+                        let n = match self.constant() {
+                            Ok(n) => n,
+                            Err(_) if !self.scopes.is_empty() => {
+                                self.i = start;
+                                self.f.ops.truncate(mark);
+                                let expr = self.expr(1)?;
+                                let ty = self.load(expr)?;
+                                if !integral(ty) {
+                                    return Err(self.err("array bound must be integral"));
+                                }
+                                if wide(ty) {
+                                    self.wide_convert(ty, ULONG)?;
+                                }
+                                self.need("]")?;
+                                if self.in_parameter && chain.is_empty() {
+                                    // Only the outermost array is adjusted to a pointer.
+                                    self.emit(Pop);
+                                    chain.push(Derived::Pointer(pointer_const, pointer_atomic));
+                                } else {
+                                    chain.push(Derived::Dynamic(self.f.ops.split_off(mark)));
+                                }
+                                continue;
+                            }
+                            Err(e) => return Err(e),
+                        };
+                        self.need("]")?;
+                        if n <= 0 {
+                            return Err(self.err("array length out of range"));
+                        }
+                        n as usize
+                    };
+                    if self.in_parameter && chain.is_empty() {
+                        chain.push(Derived::Pointer(pointer_const, pointer_atomic));
+                    } else {
+                        chain.push(Derived::Array(n));
+                    }
+                } else if self.eat("(") {
+                    let outer = core::mem::take(&mut self.f);
+                    let star = core::mem::take(&mut self.prototype_star);
+                    self.f.frame = self.parameter_space();
+                    self.scopes.push(Scope::default());
+                    let mut params = Vec::new();
+                    let mut va = false;
+                    let empty = self.s() == ")";
+                    if self.s() == "void" && self.next() == ")" {
+                        self.i += 1;
+                    } else if !empty {
+                        loop {
+                            if self.eat("...") {
+                                va = true;
+                                break;
+                            }
+                            let (name, ty, attrs) = {
+                                let prefix = self.attributes()?;
+                                let (b, storage, align, frozen) = self.spec()?;
+                                if frozen || storage != Storage::Auto || align != 0 {
+                                    return Err(self.err("invalid parameter specifier"));
+                                }
+                                let previous = core::mem::replace(&mut self.in_parameter, true);
+                                let (name, ty, attrs) = self.declarator(b)?;
+                                self.in_parameter = previous;
+                                let attrs = prefix.merge(attrs);
+                                attrs.check(NAMED, self)?;
+                                (name, ty, attrs)
+                            };
+                            let ty = match self.types[ty] {
+                                Type::Array(elem, _) => self
+                                    .types
+                                    .pointer(elem, core::mem::take(&mut self.readonly)),
+                                Type::Function { .. } => self.types.ptr(ty),
+                                _ => ty,
+                            };
+                            if ty == VOID {
+                                return Err(self.err("invalid void parameter"));
+                            }
+                            if !name.is_empty() {
+                                self.mark_name(&name, attrs.deprecated);
+                                self.bind(
+                                    name.clone(),
+                                    Symbol {
+                                        ty,
+                                        readonly: self.readonly,
+                                        loc: Loc::Local((params.len() + 1) * 8),
+                                    },
+                                )?;
+                            }
+                            params.push(Param {
+                                deprecated: attrs.deprecated,
+                                name,
+                                ty,
+                                readonly: self.readonly,
+                            });
+                            if !self.eat(",") {
+                                break;
+                            }
+                        }
+                    }
+                    self.need(")")?;
+                    self.scopes.pop();
+                    let bounds = core::mem::replace(&mut self.f, outer);
+                    let has_star = core::mem::replace(&mut self.prototype_star, star);
+                    let init = (!bounds.ops.is_empty() || has_star)
+                        .then(|| alloc::boxed::Box::new((bounds, has_star)));
+                    chain.push(Derived::Function(params, va, init));
+                } else {
+                    break;
+                }
+            }
+            let group = groups.pop();
+            // Pointers bind outside this group's array and function suffixes.
+            for (q, atomic) in ptrs.drain(group.unwrap_or(0)..).rev() {
+                chain.push(Derived::Pointer(q, atomic));
+            }
+            if group.is_none() {
+                break;
+            }
+            self.need(")")?;
         }
-        if chain.len() > 64 {
-            return Err(self.err("declarator too deep"));
-        }
-        self.depth -= 1;
+
         Ok((name, chain, attrs))
     }
     fn variable_array(&mut self, elem: T, code: Vec<Op>) -> Result<T> {
