@@ -147,7 +147,7 @@ pub(super) fn image(mut e: Encoder, data: &[u8]) -> Result<Vec<u8>> {
     if names.is_empty() || names.len() > page / 8 {
         return Err(error(0, "invalid Mach-O binding table"));
     }
-    let slots = (8 * names.len()).next_multiple_of(16);
+    let slots = (8 * names.len()).next_multiple_of(e.alignment);
     let start = text + slots;
     for (at, value) in core::mem::take(&mut e.globals) {
         e.relocate(at, start + value)?;

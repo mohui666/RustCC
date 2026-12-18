@@ -22,7 +22,7 @@ pub(super) fn write(obj: &Object, target: Target) -> Result<Vec<u8>> {
     let meta = obj.details(target);
     let data = obj.text.len().next_multiple_of(16);
     let attr = (data + obj.data.len()).next_multiple_of(8);
-    let bss = (attr + meta.len()).next_multiple_of(16);
+    let bss = (attr + meta.len()).next_multiple_of(obj.alignment);
     let reloc = HEAD + bss;
     let mut out = vec![0; HEAD];
     out.extend_from_slice(&obj.text);
@@ -114,7 +114,13 @@ pub(super) fn write(obj: &Object, target: Target) -> Result<Vec<u8>> {
             &mut h,
             &[
                 if flags == 1 { 0 } else { HEAD + addr },
-                if section == "__rustcc" { 3 } else { 4 },
+                if section == "__rustcc" {
+                    3
+                } else if section == "__bss" {
+                    obj.alignment.trailing_zeros() as usize
+                } else {
+                    4
+                },
                 r,
                 n,
                 flags,

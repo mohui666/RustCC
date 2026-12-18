@@ -225,18 +225,22 @@ fn large_static_storage_stays_virtual() -> Result {
             .env("PATH", "/no-tools")
             .output()
     };
-    fs::write(dir.join("a.c"), "unsigned char buffer[16777216];int n=42;")?;
+    fs::write(
+        dir.join("a.c"),
+        "alignas(4096) unsigned char buffer[201326592];int n=42;",
+    )?;
     fs::write(
         dir.join("b.c"),
-        r#"extern unsigned char buffer[];extern int n;static int v[8192];
-        int main(){ if (buffer[16777215] || v[8191]) return 1;
-        buffer[16777215]=n;v[8191]=buffer[16777215];return v[8191]-42;}"#,
+        r#"extern unsigned char buffer[];extern int n;static alignas(256) int v[8192];
+        int main(){ if (buffer[201326591] || v[8191] || (unsigned long)buffer%4096 || (unsigned long)v%256) return 1;
+        buffer[201326591]=n;v[8191]=buffer[201326591];return v[8191]-42;}"#,
     )?;
     for args in [
         &["-c", "a.c"][..],
         &["-c", "b.c"],
-        &["a.o", "b.o", "-o", "linked.exe"],
+        &["b.o", "a.o", "-o", "linked.exe"],
         &["a.c", "b.c", "-o", "direct.exe"],
+        &["--run", "a.c", "b.c"],
     ] {
         let out = run(args)?;
         assert!(
@@ -258,6 +262,30 @@ fn large_static_storage_stays_virtual() -> Result {
     }
     fs::remove_dir_all(dir)?;
     Ok(())
+}
+
+#[test]
+fn vm_sparse_files_and_independent_mappings() {
+    let p = analyze(
+        r#"#include <stdlib.h>
+#include <stdio.h>
+#include <string.h>
+int main(void){
+    size_t n=134217744;
+    char *a=malloc(n),*b=malloc(200000);
+    if(!a||!b)return 1;
+    strcpy(a+n-4,"abc");memcpy(b,a+n-4,4);free(a);
+    if(strcmp(b,"abc"))return 2;
+    free(b);
+    FILE *f=fopen("sparse","w+b");
+    if(!f||fseek(f,5000000000L,SEEK_SET)||fputc(7,f)!=7||ftell(f)!=5000000001L)return 3;
+    if(rename("sparse","moved")||remove("moved"))return 4;
+    if(fseek(f,-2,SEEK_END)||fgetc(f)||fgetc(f)!=7)return 5;
+    return fclose(f);
+}"#,
+    )
+    .unwrap();
+    assert_eq!(p.run().unwrap().0, 0);
 }
 
 #[test]

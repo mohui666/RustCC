@@ -424,8 +424,8 @@ impl Machine for Arm<'_> {
     fn vla(&mut self, op: super::super::ir::Op, slot: usize) {
         Arm::vla(self, op, slot);
     }
-    fn tls(&mut self, n: usize) {
-        Arm::tls(self, n);
+    fn tls(&mut self) {
+        Arm::tls(self);
     }
     fn atomic(&mut self, a: A) {
         Arm::atomic(self, a);

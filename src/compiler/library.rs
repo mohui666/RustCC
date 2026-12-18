@@ -179,6 +179,10 @@ pub fn select(units: &[Vec<Word>]) -> Result<(Vec<Word>, Vec<&'static str>)> {
                         request("snprintf");
                     }
                     "__rcc_bitop" => request("__rcc_bits"),
+                    "thread_local" | "_Thread_local" | "thrd_create" => {
+                        request("__rcc_tls_register");
+                        request(&w.s);
+                    }
                     "atexit" => {
                         request("atexit");
                         request("__rcc_finish");
@@ -201,6 +205,7 @@ pub fn select(units: &[Vec<Word>]) -> Result<(Vec<Word>, Vec<&'static str>)> {
     while let Some(id) = work.pop() {
         let f = &FUNCTIONS[id];
         threads |= f.name == "call_once"
+            || f.name == "__rcc_tls_register"
             || ["thrd_", "mtx_", "cnd_", "tss_"]
                 .iter()
                 .any(|p| f.name.starts_with(p));

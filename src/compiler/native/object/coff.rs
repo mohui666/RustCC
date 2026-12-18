@@ -32,7 +32,11 @@ pub(super) fn write(obj: &Object, target: Target) -> Result<Vec<u8>> {
             0x60500020 | if overflow { OVERFLOW } else { 0 },
         ),
         (b".data", &obj.data, 0xc0500040),
-        (b".bss", &[], 0xc0500080),
+        (
+            b".bss",
+            &[],
+            0xc0000080 | ((obj.alignment.trailing_zeros() as usize + 1) << 20),
+        ),
         (b".rcc", &meta, 0x40400840),
     ];
     for (i, (name, bytes, attributes)) in sections.into_iter().enumerate() {

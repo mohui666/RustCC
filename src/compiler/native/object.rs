@@ -6,7 +6,7 @@ use crate::{
     Result, Target,
     compiler::{
         library,
-        parser::Compiler,
+        parser::{Compiler, MAX_ALIGN},
         pp::{self, Word},
     },
     error,
@@ -22,8 +22,8 @@ use core::fmt::Write;
 mod coff;
 mod macho;
 
-// Float arguments and results carry binary32 object bits.
-const ABI_TAG: &[u8; 4] = b"RCC3";
+// TLS uses a registered per-thread block and a three-word header.
+const ABI_TAG: &[u8; 4] = b"RCC4";
 
 #[derive(Default)]
 pub(crate) struct Linkage {
@@ -42,6 +42,7 @@ struct Symbol {
 #[derive(Default)]
 struct Object {
     bss: usize,
+    alignment: usize,
     text: Vec<u8>,
     data: Vec<u8>,
     symbols: Vec<Symbol>,
@@ -56,6 +57,7 @@ fn encoder(target: Target, heap: usize) -> Encoder {
         imports: Vec::new(),
         target,
         heap,
+        alignment: 16,
         needs_heap: false,
         cooperative: target == Target::RustLinux,
         variadic: Vec::new(),
@@ -91,6 +93,7 @@ fn compile(
     let mut obj = Object {
         data: m.data,
         bss: m.zero_size,
+        alignment: m.zero_align,
         ..Object::default()
     };
     let mut funcs = Vec::new();
@@ -232,7 +235,12 @@ fn tag(target: Target) -> u8 {
 impl Object {
     fn details(&self, target: Target) -> Vec<u8> {
         let mut meta = ABI_TAG.to_vec();
-        meta.extend([tag(target), self.argc as u8, 0, 0]);
+        meta.extend([
+            tag(target),
+            self.argc as u8,
+            self.alignment.trailing_zeros() as u8,
+            0,
+        ]);
         for sym in &self.symbols {
             push64(&mut meta, sym.size | (usize::from(sym.code) << 63));
         }
@@ -246,6 +254,10 @@ impl Object {
             return Err(invalid());
         }
         self.argc = meta[5] as usize;
+        self.alignment = 1usize.checked_shl(u32::from(meta[6])).ok_or_else(invalid)?;
+        if !(16..=MAX_ALIGN).contains(&self.alignment) || self.bss > i32::MAX as usize {
+            return Err(invalid());
+        }
         for (i, sym) in self.symbols.iter_mut().enumerate() {
             let field = word(meta, 8 + i * 8)?;
             sym.size = field & !(1 << 63);
@@ -335,6 +347,7 @@ impl Object {
         } else {
             ".bss"
         })?;
+        line(&format!(".balign {}", self.alignment))?;
         let mut zeros: Vec<_> = self.symbols.iter().filter(|s| s.section == 7).collect();
         zeros.sort_by_key(|s| s.value);
         let mut pos = 0;
@@ -452,7 +465,7 @@ impl Object {
             }
             push32(&mut headers, link);
             push32(&mut headers, info);
-            push64(&mut headers, 8);
+            push64(&mut headers, if ty == 8 { self.alignment } else { 8 });
             push64(&mut headers, stride);
             out.extend_from_slice(bytes);
         };
@@ -516,7 +529,12 @@ fn read(b: &[u8], target: Target) -> Result<Object> {
     }
     let headers = slice(b, word(b, 40)?, 9 * 64)?;
     let bss = word(headers, 7 * 64 + 32)?;
-    if slice(headers, 7 * 64 + 4, 4)? != [8, 0, 0, 0] || bss > 128 * 1024 * 1024 {
+    let alignment = word(headers, 7 * 64 + 48)?;
+    if slice(headers, 7 * 64 + 4, 4)? != [8, 0, 0, 0]
+        || bss > i32::MAX as usize
+        || !alignment.is_power_of_two()
+        || !(16..=MAX_ALIGN).contains(&alignment)
+    {
         return Err(invalid());
     }
     let section = |i: usize| slice(b, word(headers, i * 64 + 24)?, word(headers, i * 64 + 32)?);
@@ -526,6 +544,7 @@ fn read(b: &[u8], target: Target) -> Result<Object> {
     }
     let mut obj = Object {
         bss,
+        alignment,
         text: section(1)?.to_vec(),
         data: section(2)?.to_vec(),
         argc: meta[5].into(),
@@ -671,6 +690,7 @@ pub fn link_with_warnings(
         .map(|o| o.data.len().next_multiple_of(16))
         .sum::<usize>();
     for obj in &objects {
+        zero = zero.next_multiple_of(obj.alignment);
         let bss_base = zero;
         zero = zero
             .checked_add(obj.bss.next_multiple_of(16))
@@ -706,6 +726,7 @@ pub fn link_with_warnings(
         }
     }
     let mut entry = encoder(target, zero);
+    entry.alignment = objects.iter().map(|obj| obj.alignment).max().unwrap_or(16);
     let &(1, main) = defs
         .get(&String::from("main"))
         .ok_or_else(|| error(0, "undefined main"))?

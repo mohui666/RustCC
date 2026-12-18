@@ -41,6 +41,7 @@ struct Encoder {
     imports: Vec<(usize, alloc::string::String)>,
     target: Target,
     heap: usize,
+    alignment: usize,
     needs_heap: bool,
     cooperative: bool,
     variadic: Vec<bool>,
@@ -54,6 +55,7 @@ pub fn emit(m: &Module, target: Target) -> Result<Vec<u8>> {
         globals: Vec::new(),
         imports: Vec::new(),
         target,
+        alignment: m.zero_align,
         heap: m.memory_size().next_multiple_of(16),
         needs_heap: false,
         cooperative: target == Target::RustLinux
@@ -133,7 +135,7 @@ fn startup(
         e.raw(&[0x49, 0x89, 0xfc, 0x49, 0x89, 0xf5, 0x49, 0x89, 0xd6]);
     }
     e.cpu_features();
-    e.raw(&[0xbb, 16, 0, 0, 0]); // RBX is the main thread token.
+    e.raw(&[0xbb, 16, 0, 0, 0]); // RBX distinguishes the main thread from worker descriptors.
     for i in 0..inits {
         e.direct(i, 0);
     }
@@ -181,7 +183,7 @@ fn image(mut e: Encoder, data: &[u8]) -> Result<Vec<u8>> {
     // file page, keeping RX and private RW on distinct virtual pages.
     // RustLinux's loader requires page-aligned file offsets as well.
     let (data_file, data_start) = if target.is_linux() {
-        let offset = code_len.next_multiple_of(16);
+        let offset = code_len.next_multiple_of(e.alignment);
         (offset, offset + page)
     } else {
         let offset = code_len.next_multiple_of(page);
@@ -197,7 +199,7 @@ fn image(mut e: Encoder, data: &[u8]) -> Result<Vec<u8>> {
     }
     let mem = e.heap
         + if e.needs_heap && target != Target::RustLinux {
-            8 * 1024 * 1024
+            524288
         } else {
             0
         };
@@ -251,7 +253,7 @@ impl Encoder {
         n
     }
     fn patch(&mut self, n: usize, to: usize) {
-        self.bytes[n..n + 4].copy_from_slice(&(to as i32 - n as i32 - 4).to_le_bytes());
+        self.bytes[n..n + 4].copy_from_slice(&((to as i64 - n as i64 - 4) as i32).to_le_bytes());
     }
     fn here(&mut self, n: usize) {
         self.patch(n, self.bytes.len());
@@ -290,6 +292,9 @@ impl Encoder {
         }
         if self.target.arch == Architecture::Aarch64 {
             return aarch64::patch(&mut self.bytes, at, dest);
+        }
+        if i32::try_from(dest as i64 - at as i64 - 4).is_err() {
+            return Err(error(0, "x86-64 relocation out of range"));
         }
         self.patch(at, dest);
         Ok(())
@@ -475,7 +480,7 @@ impl Encoder {
                     }
                     self.raw(&[0x50]);
                 }
-                ThreadLocal(n) => self.thread_local(n),
+                ThreadLocal => self.thread_local(),
                 Memory(op) => self.byte_operation(op),
                 SquareRoot => {
                     self.raw(&[0xf2, 0x0f, 0x51, 0x04, 0x24, 0xf2, 0x0f, 0x11, 0x04, 0x24])

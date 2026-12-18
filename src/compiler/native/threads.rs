@@ -1,20 +1,13 @@
-//! Thread support in the private stack ABI. RBX holds a generation and a
-//! four-bit slot index. A new thread inherits the other process registers.
+//! Thread support in the private stack ABI. Workers use RBX for the
+//! address of their thread descriptor. The main thread keeps the value 16.
 use super::*;
 
 impl Encoder {
-    pub(super) fn thread_local(&mut self, n: usize) {
-        // RSI points to the initialization template. The token immediately
-        // before each copy distinguishes successive users of a slot.
-        self.raw(&[0x5e, 0x89, 0xda, 0x83, 0xe2, 15, 0x48, 0x69, 0xd2]);
-        self.int((n + 8) as i32);
-        self.raw(&[0x48, 0x8d, 0xbc, 0x16]);
-        self.int((n + 8) as i32);
+    pub(super) fn thread_local(&mut self) {
+        // Worker address = task->tls + header->offset.
         self.raw(&[
-            0x57, 0x48, 0x39, 0x5f, 0xf8, 0x74, 11, 0x48, 0x89, 0x5f, 0xf8, 0xb9,
+            0x58, 0x48, 0x83, 0xfb, 16, 0x74, 7, 0x48, 0x8b, 0x40, 0xf8, 0x48, 0x03, 0x03, 0x50,
         ]);
-        self.int(n as i32);
-        self.raw(&[0xf3, 0xa4]);
     }
     // The first reserved word holds the record lock, a loop counter and
     // the guest's 32-bit code address for thrd_yield. Relocatable objects

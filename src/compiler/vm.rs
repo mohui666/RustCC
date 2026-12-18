@@ -1,8 +1,11 @@
 //! Interpreter with byte-addressed C memory. Pointers are offsets, never
 //! addresses in the host process. The file namespace lives for one run.
+mod file;
+mod memory;
 use super::ir::{A, Bytes, K, Module, Op::*, Sys};
 use crate::{Diagnostic, Result, error};
 use alloc::{collections::BTreeMap, string::String, vec, vec::Vec};
+use memory::{MAP_BASE, Memory};
 #[derive(Clone, Copy, Default)]
 struct Frame {
     id: usize,
@@ -23,7 +26,7 @@ struct Task {
 struct Vm<'a> {
     module: &'a Module,
     labels: Vec<Vec<usize>>,
-    mem: Vec<u8>,
+    mem: Memory,
     sp: usize,
     limit: usize,
     thread: i64,
@@ -32,10 +35,8 @@ struct Vm<'a> {
     calls: Vec<Frame>,
     out: Vec<u8>,
     heap: usize,
-    maps: BTreeMap<usize, usize>,
-    map_base: usize,
-    fds: BTreeMap<i64, (Vec<u8>, usize)>,
-    files: BTreeMap<Vec<u8>, Vec<u8>>,
+    fds: BTreeMap<i64, file::File>,
+    files: BTreeMap<Vec<u8>, file::Entry>,
     jumps: BTreeMap<usize, Task>,
     process: [i64; 3],
     steps: u64,
@@ -78,8 +79,11 @@ pub fn run(m: &Module, argv: &[String]) -> Result<(i32, Vec<u8>)> {
             labels
         })
         .collect();
-    let mut mem = m.data.to_vec();
-    mem.resize(m.memory_size(), 0);
+    let needs_heap = m
+        .funcs
+        .iter()
+        .any(|f| f.ops.iter().any(|op| matches!(op, Trap(Sys::Heap))));
+    let mut mem = Memory::image(m, needs_heap)?;
     let process = [
         argv.len() as i64,
         strings(&mut mem, argv.iter().cloned()),
@@ -90,10 +94,7 @@ pub fn run(m: &Module, argv: &[String]) -> Result<(i32, Vec<u8>)> {
         ),
     ];
     let heap = mem.len().next_multiple_of(16);
-    if m.funcs
-        .iter()
-        .any(|f| f.ops.iter().any(|op| matches!(op, Trap(Sys::Heap))))
-    {
+    if needs_heap {
         mem.resize(heap + 512 * 1024, 0);
     } else {
         mem.resize(heap, 0);
@@ -103,15 +104,13 @@ pub fn run(m: &Module, argv: &[String]) -> Result<(i32, Vec<u8>)> {
         process,
         labels,
         sp: mem.len(),
-        limit: 128 * 1024 * 1024,
+        limit: MAP_BASE,
         thread: 16,
         tasks: BTreeMap::new(),
-        mem,
+        mem: Memory::new(mem),
         stack: Vec::new(),
         calls: Vec::new(),
         heap,
-        maps: BTreeMap::new(),
-        map_base: 0,
         out: Vec::new(),
         fds: BTreeMap::new(),
         files: BTreeMap::new(),
@@ -148,7 +147,7 @@ impl Vm<'_> {
         self.stack.push(x);
     }
     fn range(&self, p: usize, n: usize) -> Result<core::ops::Range<usize>> {
-        if p < 8 || p > self.mem.len() || n > self.mem.len() - p {
+        if p < 8 || !self.mem.contains(p, n) {
             return Err(fault());
         }
         Ok(p..p + n)
@@ -176,16 +175,10 @@ impl Vm<'_> {
     // All stacks share one address space. Worker stacks live in their
     // reserved ranges in the arena and must not truncate another stack.
     fn grow_stack(&mut self, end: usize) -> Result<()> {
-        if self.map_base != 0 && end > self.map_base && self.maps.is_empty() {
-            self.map_base = 0;
-        }
-        if end > self.limit || self.map_base != 0 && end > self.map_base {
+        if end > self.limit {
             return Err(error(0, "interpreter stack exhausted"));
         }
-        if self.mem.len() < end {
-            self.mem.resize(end, 0);
-        }
-        self.mem[self.sp..end].fill(0);
+        self.mem.grow(self.sp, end)?;
         self.sp = end;
         Ok(())
     }
@@ -196,6 +189,8 @@ impl Vm<'_> {
         let to = self.ptr()?;
         let from = self.ptr()?;
         self.push(0);
+        self.write(from, K::UL, 1)?;
+        let resume = self.read(to, K::UL)? != 0;
         self.tasks.insert(
             from,
             Task {
@@ -208,7 +203,11 @@ impl Vm<'_> {
             },
         );
         self.thread = thread;
-        if let Some(t) = self.tasks.remove(&to).filter(|t| t.thread == thread) {
+        if let Some(t) = self
+            .tasks
+            .remove(&to)
+            .filter(|t| resume && t.thread == thread)
+        {
             self.sp = t.sp;
             self.limit = t.limit;
             self.calls = t.calls;
@@ -226,8 +225,8 @@ impl Vm<'_> {
     fn enter(&mut self, id: usize, argc: usize, indirect: bool) -> Result<()> {
         let f = self.module.funcs.get(id).ok_or_else(fault)?;
         let base = self.sp;
-        let end = base + argc * 8 + 8 + f.frame;
-        if self.calls.len() >= 4096 {
+        let end = base.checked_add(argc * 8 + 8 + f.frame).ok_or_else(fault)?;
+        if self.calls.try_reserve(1).is_err() {
             return Err(error(0, "interpreter stack exhausted"));
         }
         self.grow_stack(end)?;
@@ -254,10 +253,7 @@ impl Vm<'_> {
     }
     fn execute(&mut self) -> Result<(i64, bool)> {
         loop {
-            self.steps += 1;
-            if self.steps > 2_000_000_000 || self.out.len() > 16 * 1024 * 1024 {
-                return Err(error(0, "interpreter resource limit"));
-            }
+            self.steps = self.steps.saturating_add(1);
             let active = self.calls.last_mut().ok_or_else(fault)?;
             let f = *active;
             active.pc += 1;
@@ -285,16 +281,16 @@ impl Vm<'_> {
                     self.write(p + kind.size(), kind, y)?;
                     self.push(p as i64);
                 }
-                ThreadLocal(n) => {
-                    let src = self.ptr()?;
-                    let p = src + (n + 8) * ((self.thread as usize & 15) + 1);
-                    if self.read(p - 8, K::UL)? != self.thread {
-                        let bytes = self.range(src, n)?;
-                        self.range(p, n)?;
-                        self.mem.copy_within(bytes, p);
-                        self.write(p - 8, K::UL, self.thread)?;
-                    }
-                    self.push(p as i64);
+                ThreadLocal => {
+                    let base = self.ptr()?;
+                    let p = if self.thread == 16 {
+                        base as i64
+                    } else {
+                        self.read(offset(self.thread)?, K::UL)?
+                            .checked_add(self.read(base.checked_sub(8).ok_or_else(fault)?, K::UL)?)
+                            .ok_or_else(fault)?
+                    };
+                    self.push(p);
                 }
                 Func(n) => self.push(n as i64 + 1),
                 Va => self.push(f.va as i64),
@@ -312,10 +308,15 @@ impl Vm<'_> {
                 StackAlloc(slot) => {
                     let bytes = self.ptr()?;
                     let base = self.sp;
-                    if bytes == 0 || bytes > 16 * 1024 * 1024 {
+                    if bytes == 0 {
                         return Err(fault());
                     }
-                    self.grow_stack(base + bytes.next_multiple_of(16))?;
+                    self.grow_stack(
+                        bytes
+                            .checked_next_multiple_of(16)
+                            .and_then(|n| base.checked_add(n))
+                            .ok_or_else(fault)?,
+                    )?;
                     self.write(f.end - slot, K::UL, base as i64)?;
                     self.write(f.end - slot + 8, K::UL, bytes as i64)?;
                 }
@@ -480,7 +481,7 @@ impl Vm<'_> {
                             && let Some(entry) = self.scheduler
                             && !self.module.funcs[f.id].runtime
                         {
-                            self.next_tick = self.steps + 1024;
+                            self.next_tick = self.steps.saturating_add(1024);
                             self.enter(entry, 0, false)?;
                             self.calls.last_mut().ok_or_else(fault)?.discard = true;
                         }
@@ -554,42 +555,6 @@ impl Vm<'_> {
             }
         }
     }
-    // Mappings live above the interpreter's stacks and use offsets, so
-    // growing the backing vector never changes a C pointer. The gap is
-    // reserved only on demand. Free ranges can be reused without growing.
-    fn map(&mut self, bytes: usize) -> i64 {
-        const LIMIT: usize = 128 * 1024 * 1024;
-        if bytes == 0 || bytes > LIMIT {
-            return 0;
-        }
-        let n = bytes.next_multiple_of(4096);
-        let base = if self.map_base != 0 {
-            self.map_base
-        } else {
-            (self.mem.len() + 8 * 1024 * 1024).next_multiple_of(4096)
-        };
-        let mut start = base;
-        for (&addr, &len) in &self.maps {
-            if start + n <= addr {
-                break;
-            }
-            start = addr + len;
-        }
-        let end = start + n;
-        if end > LIMIT {
-            return 0;
-        }
-        if end > self.mem.len() {
-            if self.mem.try_reserve(end - self.mem.len()).is_err() {
-                return 0;
-            }
-            self.mem.resize(end, 0);
-        }
-        self.mem[start..end].fill(0);
-        self.map_base = base;
-        self.maps.insert(start, n);
-        start as i64
-    }
     fn trap(&mut self, sys: Sys) -> Result<i64> {
         match sys {
             Sys::Scheduler => {
@@ -630,20 +595,12 @@ impl Vm<'_> {
             }
             Sys::Map => {
                 let len = self.pop()?;
-                Ok(self.map(len as usize))
+                Ok(self.mem.map(len as usize))
             }
             Sys::Unmap => {
                 let len = self.ptr()?;
                 let addr = self.ptr()?;
-                if self.maps.remove(&addr)
-                    != Some(len.checked_next_multiple_of(4096).ok_or_else(fault)?)
-                {
-                    return Err(fault());
-                }
-                if self.maps.is_empty() {
-                    self.mem.truncate(self.map_base);
-                }
-                Ok(0)
+                self.mem.unmap(addr, len)
             }
             Sys::Clock => Ok(self.started.elapsed().as_micros() as i64),
             Sys::Time => Ok(std::time::SystemTime::now()
@@ -681,16 +638,13 @@ impl Vm<'_> {
                 if flags & 64 == 0 && !self.files.contains_key(&name) {
                     return Ok(-1);
                 }
-                let data = self.files.entry(name.to_vec()).or_default();
-                if flags & 512 != 0 {
-                    data.clear();
-                }
-                let pos = if flags & 1024 != 0 { data.len() } else { 0 };
+                let data = self.files.entry(name).or_default();
+                let file = file::File::open(data, flags);
                 let mut fd = 3;
                 while self.fds.contains_key(&fd) {
                     fd += 1;
                 }
-                self.fds.insert(fd, (name, pos));
+                self.fds.insert(fd, file);
                 Ok(fd)
             }
             Sys::Close => {
@@ -704,6 +658,9 @@ impl Vm<'_> {
                 let fd = self.pop()?;
                 let r = self.range(p, n)?;
                 if matches!(sys, Sys::Write) && matches!(fd, 1 | 2) {
+                    if self.out.try_reserve(n).is_err() {
+                        return Ok(-1);
+                    }
                     self.out.extend_from_slice(&self.mem[r]);
                     return Ok(n as i64);
                 }
@@ -713,47 +670,20 @@ impl Vm<'_> {
                         .read(&mut self.mem[r])
                         .map_or(-1, |n| n as i64));
                 }
-                let Some((name, pos)) = self.fds.get_mut(&fd) else {
+                let Some(file) = self.fds.get_mut(&fd) else {
                     return Ok(-1);
                 };
-                let Some(data) = self.files.get_mut(name) else {
-                    return Ok(-1);
-                };
-                if matches!(sys, Sys::Write) {
-                    if *pos + n > 32 * 1024 * 1024 {
-                        return Ok(-1);
-                    }
-                    data.resize(data.len().max(*pos + n), 0);
-                    data[*pos..*pos + n].copy_from_slice(&self.mem[r]);
-                    *pos += n;
-                    Ok(n as i64)
+                Ok(if sys == Sys::Write {
+                    file.write(&self.mem[r])
                 } else {
-                    let m = n.min(data.len().saturating_sub(*pos));
-                    if m > 0 {
-                        self.mem[p..p + m].copy_from_slice(&data[*pos..*pos + m]);
-                    }
-                    *pos += m;
-                    Ok(m as i64)
-                }
+                    file.read(&mut self.mem[r])
+                })
             }
             Sys::Seek => {
                 let how = self.pop()?;
                 let by = self.pop()?;
                 let fd = self.pop()?;
-                let Some((name, pos)) = self.fds.get_mut(&fd) else {
-                    return Ok(-1);
-                };
-                let base = match how {
-                    1 => *pos,
-                    2 => self.files.get(name).map_or(0, Vec::len),
-                    _ => 0,
-                };
-                let n = (base as i64).saturating_add(by);
-                if !(0..=32 * 1024 * 1024).contains(&n) {
-                    return Ok(-1);
-                }
-                *pos = n as usize;
-                Ok(n)
+                Ok(self.fds.get_mut(&fd).map_or(-1, |file| file.seek(by, how)))
             }
             Sys::Delete => {
                 let p = self.ptr()?;

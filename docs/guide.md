@@ -73,6 +73,8 @@ rcc=target/release/rcc
 
 [C89 历史 Release](https://github.com/mohui666/RustCC/releases/tag/c89) 和 Git 标签 `c89` 均指向 [3395955](https://github.com/mohui666/RustCC/commit/3395955890033e58e131869a1ee5e19d7a81be0b)。可用 `git show c89:README.md` 阅读当时的文档。后续正式版本直接更新主线规则，保留符合新标准的原有功能。标准变更可查阅 [WG14 公开工作文档](https://www.open-std.org/jtc1/sc22/wg14/www/docs/)，编写用例时注明所核对的版本。
 
+对象和结构体成员的 `alignas` 支持从 1 到 4096 的二次幂，指定 0 忽略该要求。局部对象在为其保留的栈区内对齐。静态对象的对齐要求写入目标文件，链接器逐个对齐零初始化区。可寻址静态区和单个栈帧受有符号 32 位位移范围限制，大数组在可执行文件内只占用必要的初始化数据和代码空间。
+
 变长数组的长度在声明时计算，类型别名复用已计算的长度。支持多维变长数组、函数形参里的动态行宽和空初始化。离开作用域会回收动态栈空间，非法跨过变长声明的跳转会收到诊断。位域可使用 `bool` 和位精确整数类型，`offsetof` 可定位嵌套成员和数组元素。
 
 [枚举类型](../src/compiler/parser/enumeration.rs)保持各自的标识，参与运算时使用兼容的整数类型。未指定底层类型时，非负范围选用可容纳全部值的 `unsigned int` 或 `unsigned long`，含负值时使用 `int` 或 `long`。同一作用域内重新定义标签会检查成员名、类型、位宽、对齐和顺序。跨翻译单元比较递归类型时会沿指针核对成员，允许联合体的成员顺序不同。较大的 `switch` 按转换后的常量二分派发。
@@ -81,7 +83,7 @@ rcc=target/release/rcc
 
 [标准属性](../src/compiler/parser/attributes.rs)按声明位置检查参数和适用对象。丢弃 `[[nodiscard]]` 结果、使用 `[[deprecated]]` 实体或存在可返回路径的 `[[noreturn]]` 定义会产生警告。显式转换到 `void` 表示有意忽略返回值。`[[fallthrough]]` 后必须在当前循环的同一次迭代中到达同一 `switch` 的 `case` 或 `default`。`[[unsequenced]]` 和 `[[reproducible]]` 暂用于检查函数类型上的写法。
 
-[内存分配器](../src/libc/runtime.c)按大小管理空闲块，合并相邻空闲区域，尽量原地调整 `realloc` 大小。`malloc` 提供 16 字节对齐，`aligned_alloc` 接受最大 1 GiB 的二次幂对齐值，实际分配还受平台内存限制。Linux 使用匿名映射扩充内存池，解释器按需扩展模拟地址空间。RustLinux 中的编译器和 C 程序都通过 `brk` 使用镜像末端到用户栈保护页之间的剩余空间，由内核按需分配物理页。零字节申请按最小块处理。
+[内存分配器](../src/libc/runtime.c)按大小管理空闲块，合并相邻空闲区域，尽量原地调整 `realloc` 大小。`malloc` 提供 16 字节对齐，`aligned_alloc` 接受最大 1 GiB 的二次幂对齐值，实际分配还受平台内存限制。Linux 使用匿名映射扩充内存池，解释器把独立映射与主栈分开管理，释放映射会归还内存。[解释器文件系统](../src/compiler/vm/file.rs)按被写入的页分配空间，删除或改名不影响已有打开的文件。RustLinux 中的编译器和 C 程序都通过 `brk` 使用镜像末端到用户栈保护页之间的剩余空间，由内核按需分配物理页。零字节申请按最小块处理。
 
 默认 `C` 环境使用单字节 ASCII。调用 `setlocale(LC_CTYPE, "C.UTF-8")` 选择 UTF-8，`MB_CUR_MAX` 随之变为 4。可重启转换支持分段输入和 UTF-8、UTF-16 的多单元输出，未指定的转换状态按函数和线程隔离。宽字符流在确定方向时保存编码。宽字符分类和大小写转换采用 [Unicode 字符数据库](https://www.unicode.org/reports/tr44/)的派生属性与简单映射。
 
@@ -132,7 +134,7 @@ shutdown
 
 [`<stdatomic.h>`](../src/libc/include/stdatomic.h) 和 `_Atomic` 共用同一套[原子操作](../src/compiler/parser/atomic.rs)。目标机上自然对齐的标量操作无锁。复合赋值采用原子加法或比较交换重试，操作数只求值一次。结构体使用整个可执行文件共享的锁。当前各内存序统一加强为顺序一致，弱比较交换采用强比较交换实现。
 
-[`<threads.h>`](../src/libc/include/threads.h) 提供线程、互斥锁、条件变量、一次初始化和线程专属存储。Linux 通过 [`clone`](https://man7.org/linux/man-pages/man2/clone.2.html) 创建共享地址空间的内核线程，通过 futex 等待其退出。macOS 通过 pthread、Windows 通过 CreateThread 创建原生线程。RustLinux 与解释器使用独立的线程栈协作调度，在等待、主动让出和用户循环回跳时切换。[`thread_local`](../src/compiler/native/threads.rs) 按线程代次从模板初始化，`errno`、线程专属数据和浮点环境彼此隔离。每个进程支持主线程和最多 15 个工作线程、32 个线程专属键，退出时最多执行四轮析构。Linux 工作线程栈为 512 KiB，RustLinux 和解释器为 24 KiB。
+[`<threads.h>`](../src/libc/include/threads.h) 提供线程、互斥锁、条件变量、一次初始化和线程专属存储。Linux 通过 [`clone`](https://man7.org/linux/man-pages/man2/clone.2.html) 创建共享地址空间的内核线程，通过 futex 等待其退出。macOS 通过 pthread、Windows 通过 CreateThread 创建原生线程。RustLinux 与解释器使用独立的线程栈协作调度，在等待、主动让出和用户循环回跳时切换。[`thread_local`](../src/compiler/native/threads.rs) 为每个新线程分配一个对齐的存储块，从不可变的初始值复制各对象，`errno`、线程专属数据和浮点环境彼此隔离。线程记录、专属键表和条件变量的等待队列随实际使用量增长。退出时最多执行四轮析构。Linux 按需映射 512 KiB 工作线程栈，RustLinux 和解释器分配 24 KiB。创建线程仍取决于系统资源，跨单元的线程变量需要重新编译为同一 ABI 的目标文件。
 
 [标准库导出表](../src/libc/exports.tsv)按头文件划分作用域。[构建脚本](../scripts/build.rs)生成函数依赖表、位操作函数和泛型数学分派。编译时只选取源文件提到的函数及其传递依赖。
 

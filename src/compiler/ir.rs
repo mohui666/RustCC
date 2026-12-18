@@ -269,7 +269,7 @@ pub enum Bytes {
 pub enum Op {
     Memory(Bytes),
     Atomic(A),
-    ThreadLocal(usize),
+    ThreadLocal,
     // Pop imaginary and real values. Return a pointer to the two
     // consecutive components in the destination slot.
     Pair(K, usize),
@@ -315,6 +315,7 @@ pub struct Function {
     pub variadic: bool,
     pub returns_record: bool,
     pub frame: usize,
+    pub aligned: Vec<(usize, usize)>,
     pub labels: usize,
     pub volatile: bool,
     pub runtime: bool,
@@ -656,6 +657,7 @@ pub struct Module {
     pub funcs: Vec<Function>,
     pub data: Vec<u8>,
     pub zero_size: usize,
+    pub zero_align: usize,
     pub main: usize,
     pub finish: Option<usize>,
     pub warnings: Vec<crate::Diagnostic>,
@@ -669,6 +671,7 @@ impl Default for Module {
             }],
             data: vec![0; 8],
             zero_size: 8,
+            zero_align: 16,
             main: 0,
             finish: None,
             warnings: Vec::new(),
@@ -846,7 +849,7 @@ impl Module {
         }
     }
     pub fn zero_base(&self) -> usize {
-        self.data.len().next_multiple_of(16)
+        self.data.len().next_multiple_of(self.zero_align)
     }
     pub fn memory_size(&self) -> usize {
         self.zero_base() + self.zero_size
@@ -855,6 +858,29 @@ impl Module {
         // Keep zero-filled storage virtual until execution. Encoding a large
         // array must not allocate that array in the compiler's address space.
         let base = self.zero_base();
+        for f in &mut self.funcs {
+            if f.aligned.is_empty() {
+                continue;
+            }
+            // The stack ABI guarantees eight-byte alignment even through
+            // indirect and variadic calls. Round within the reserved slot,
+            // keeping both the caller frame and the original stack intact.
+            let slots = core::mem::take(&mut f.aligned);
+            let mut ops = Vec::with_capacity(f.ops.len() + slots.len() * 2);
+            for op in core::mem::take(&mut f.ops) {
+                ops.push(op);
+                if let Op::Addr(pos) = op
+                    && let Ok(i) = slots.binary_search_by_key(&pos, |p| p.0)
+                {
+                    let a = slots[i].1 as i32;
+                    ops.extend([
+                        Op::Immediate(B::Add, K::UL, a - 1),
+                        Op::Immediate(B::And, K::UL, -a),
+                    ]);
+                }
+            }
+            f.ops = ops;
+        }
         for op in self.funcs.iter_mut().flat_map(|f| &mut f.ops) {
             if let Op::Global(p) = op {
                 *p = if *p > usize::MAX / 2 { !*p } else { base + *p };

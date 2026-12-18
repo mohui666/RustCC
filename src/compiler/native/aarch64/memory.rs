@@ -263,19 +263,14 @@ impl Arm<'_> {
         }
         self.push(0);
     }
-    pub(super) fn tls(&mut self, n: usize) {
-        self.pop(1);
-        self.emit(0x92400e62);
-        self.add(2, 2, 1);
-        self.imm(3, n as i64 + 8);
-        self.emit(0x9b030440);
-        self.mem(true, K::UL, 4, 0, -8);
-        self.emit(0xeb13009f);
-        let ready = self.hole(0x54000000);
-        self.mem(false, K::UL, 19, 0, -8);
-        self.imm(2, n as i64);
-        self.move_bytes(false);
-        self.here(ready);
+    pub(super) fn tls(&mut self) {
+        self.pop(0);
+        self.emit(0xf100427f); // cmp x19, #16
+        let main = self.hole(0x54000000);
+        self.mem(true, K::UL, 1, 19, 0);
+        self.mem(true, K::UL, 0, 0, -8);
+        self.emit(0x8b010000); // add x0,x0,x1
+        self.here(main);
         self.push(0);
     }
     pub(super) fn vla(&mut self, op: Op, slot: usize) {

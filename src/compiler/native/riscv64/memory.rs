@@ -136,19 +136,14 @@ impl Rv<'_> {
             }
         }
     }
-    pub(super) fn thread_local(&mut self, n: usize) {
-        self.pop(A1);
-        self.emit(i(0x7013, A2, TOKEN, 15));
-        self.add(A2, A2, 1);
-        self.imm(A3, n as i64 + 8);
-        self.emit(r(0x02000033, A2, A2, A3));
-        self.sum(A0, A1, A2);
-        self.mem(true, K::UL, A4, A0, -8);
-        let ready = self.forward(EQ, A4, TOKEN);
-        self.mem(false, K::UL, TOKEN, A0, -8);
-        self.imm(A2, n as i64);
-        self.transfer(false, false);
-        self.here(ready);
+    pub(super) fn thread_local(&mut self) {
+        self.pop(A0);
+        self.imm(A1, 16);
+        let main = self.forward(EQ, TOKEN, A1);
+        self.mem(true, K::UL, A1, TOKEN, 0);
+        self.mem(true, K::UL, A0, A0, -8);
+        self.sum(A0, A0, A1);
+        self.here(main);
         self.push(A0);
     }
     pub(super) fn atomic_op(&mut self, a: A) {

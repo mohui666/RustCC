@@ -525,8 +525,8 @@ impl Machine for Rv<'_> {
     fn vla(&mut self, op: Op, slot: usize) {
         self.dynamic(op, slot)
     }
-    fn tls(&mut self, n: usize) {
-        self.thread_local(n)
+    fn tls(&mut self) {
+        self.thread_local()
     }
     fn atomic(&mut self, a: A) {
         self.atomic_op(a)

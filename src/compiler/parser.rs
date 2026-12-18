@@ -16,6 +16,10 @@ use alloc::{
     vec::Vec,
 };
 
+// Native frame slots and the small code model use signed 32-bit
+// displacements. Validate the complete layout, including alignment padding.
+const MAX_OFFSET: usize = i32::MAX as usize;
+pub(super) const MAX_ALIGN: usize = 4096;
 mod atomic;
 mod attributes;
 use attributes::*;
@@ -33,7 +37,7 @@ enum Loc {
     Constant(i64),
     Frozen(Op, usize),
     Local(usize),
-    Dynamic(usize),
+    Dynamic(usize, usize),
     Global(usize),
     Thread(usize),
     Function(usize),
@@ -129,6 +133,8 @@ pub struct Compiler {
     f: Function,
     ret: T,
     init: Function,
+    tls: BTreeMap<usize, (usize, usize)>,
+    aligned_globals: BTreeMap<String, usize>,
     labels: BTreeMap<String, (usize, bool)>,
     controls: Vec<(usize, Option<usize>)>,
     switches: Vec<Switch>,
@@ -252,21 +258,26 @@ impl Compiler {
         self.f.label()
     }
     fn slot(&mut self, size: usize) -> Result<usize> {
-        if size == 0 || size > 16 * 1024 * 1024 || self.f.frame > 16 * 1024 * 1024 {
+        self.aligned_slot(size, 8)
+    }
+    fn aligned_slot(&mut self, size: usize, align: usize) -> Result<usize> {
+        let padded = size.saturating_add(align.saturating_sub(8));
+        if size == 0 || self.f.frame.saturating_add(padded) > MAX_OFFSET - 32 {
             return Err(self.err("invalid object size"));
         }
-        Ok(self.f.slot(size))
+        let slot = self.f.slot(padded);
+        if align > 8 {
+            self.f.aligned.push((slot, align));
+        }
+        Ok(slot)
     }
-    fn data(&mut self, n: usize) -> Result<usize> {
-        if n == 0 || n > 32 * 1024 * 1024 || self.module.zero_size > 64 * 1024 * 1024 {
+    fn data(&mut self, n: usize, align: usize) -> Result<usize> {
+        let align = align.max(if n >= 16 { 16 } else { 8 });
+        let base = self.module.zero_size.next_multiple_of(align);
+        if n == 0 || base.saturating_add(n) > MAX_OFFSET {
             return Err(self.err("invalid static object size"));
         }
-        // Vector loads and stores can use their natural alignment for
-        // arrays and records without padding every small scalar.
-        let base = self
-            .module
-            .zero_size
-            .next_multiple_of(if n >= 16 { 16 } else { 8 });
+        self.module.zero_align = self.module.zero_align.max(align);
         self.module.zero_size = base + n;
         Ok(base)
     }
@@ -304,6 +315,8 @@ impl Compiler {
     pub fn imports_only(&mut self) {
         self.init = Function::default();
         self.defined.clear();
+        self.tls.clear();
+        self.aligned_globals.clear();
     }
     #[cfg(not(target_os = "none"))]
     pub fn linkage(&self) -> super::native::object::Linkage {
@@ -320,7 +333,7 @@ impl Compiler {
                             name.clone(),
                             self.defined.contains_key(name),
                             if matches!(sym.loc, Loc::Thread(_)) {
-                                thread_storage(self.types.size(sym.ty))
+                                self.types.size(sym.ty).saturating_mul(2)
                             } else {
                                 self.types.size(sym.ty)
                             },
@@ -333,6 +346,23 @@ impl Compiler {
         links
     }
     pub fn finish(mut self, check: bool) -> Result<Module> {
+        // Register TLS after all initializers, before main can create
+        // workers. The main thread always uses the original object.
+        if let Some(Symbol {
+            loc: Loc::Function(id),
+            ..
+        }) = self.globals.names.get("__rcc_tls_register")
+        {
+            for (base, (size, align)) in self.tls {
+                self.init.ops.extend([
+                    Global(base),
+                    Kst(size as i64),
+                    Kst(align as i64),
+                    Direct(*id, 3),
+                    Pop,
+                ]);
+            }
+        }
         self.init.ops.extend([Kst(0), Ret]);
         self.module.funcs[0] = self.init;
         self.module.layout();
@@ -378,11 +408,4 @@ impl Compiler {
         });
         Ok(self.module)
     }
-}
-
-// A template and sixteen separately aligned slots. Each slot has a
-// generation token so reusing a thread ID resets its initial value.
-fn thread_storage(bytes: usize) -> usize {
-    let n = bytes.saturating_add(7) & !7;
-    n.saturating_add(n.saturating_add(8).saturating_mul(16))
 }

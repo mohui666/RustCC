@@ -546,9 +546,9 @@ impl Compiler {
                     let size = self.types.size(t);
                     let start = self.f.ops.len();
                     let addr = if self.scopes.is_empty() || static_object {
-                        Global(self.data(size)?)
+                        Global(self.data(size, self.types.align(t))?)
                     } else {
-                        Addr(self.slot(size)?)
+                        Addr(self.aligned_slot(size, self.types.align(t))?)
                     };
                     let hoist = static_object && !self.scopes.is_empty();
                     if hoist {
@@ -790,7 +790,7 @@ impl Compiler {
             return Err(self.err("missing arguments"));
         }
         if self.types.indirect(ret) {
-            let offset = self.slot(self.types.size(ret))?;
+            let offset = self.aligned_slot(self.types.size(ret), self.types.align(ret))?;
             self.emit(Addr(offset));
             argc += 1;
         }
@@ -1298,7 +1298,16 @@ impl Compiler {
         };
         match sym.loc {
             Loc::Alias => return Err(self.err("type used as expression")),
-            Loc::Dynamic(slot) => self.emit(Local(slot, K::UL)),
+            Loc::Dynamic(slot, alignment) => {
+                self.emit(Local(slot, K::UL));
+                if alignment > 8 {
+                    let a = alignment as i32;
+                    self.f.ops.extend([
+                        Immediate(B::Add, K::UL, a - 1),
+                        Immediate(B::And, K::UL, -a),
+                    ]);
+                }
+            }
             Loc::Local(n) => self.emit(Addr(n)),
             Loc::Global(n) | Loc::Thread(n) => {
                 if self.globals.names.contains_key(&name) {
@@ -1306,7 +1315,7 @@ impl Compiler {
                 }
                 self.emit(Global(n));
                 if matches!(sym.loc, Loc::Thread(_)) {
-                    self.emit(ThreadLocal(self.types.size(sym.ty).next_multiple_of(8)));
+                    self.emit(ThreadLocal);
                 }
             }
             Loc::Frozen(addr, n) => {

@@ -437,5 +437,14 @@
 | array arithmetic with mixed tails | 6.5, 6.8.6 | run | PASS |
 | deep argument evaluation and joins | 6.5.3.3 | run | PASS |
 | large region reclamation | 7.24.3 | run | PASS |
+| extended object alignment | 6.7.6 | run | PASS |
+| extended record alignment | 6.7.3.2, 6.7.6 | run | PASS |
+| extended VLA alignment | 6.7.6 | run | PASS |
+| invalid alignment power | 6.7.6 | reject `unsupported alignment` | PASS |
+| large complete array type | 6.7.7.3 | run | PASS |
+| dynamic thread table and TLS alignment | 6.2.4, 7.28.5 | run | PASS |
+| dynamic thread-specific key table | 7.28.6 | run | PASS |
+| conflicting alignment declarations | 6.7.6 | reject `conflicting alignment declarations` | PASS |
+| stronger alignment on definition | 6.7.6 | run | PASS |
 
-435 / 435 matched expectations.
+444 / 444 matched expectations.

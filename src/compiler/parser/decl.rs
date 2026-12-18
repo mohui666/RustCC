@@ -210,8 +210,10 @@ impl Compiler {
                     };
                     self.depth -= 1;
                     self.need(")")?;
-                    if !matches!(alignment, 0 | 1 | 2 | 4 | 8) {
-                        return Err(self.err("unsupported alignment (maximum 8)"));
+                    if alignment != 0 && (!alignment.is_power_of_two() || alignment > MAX_ALIGN) {
+                        return Err(self.err(
+                            "unsupported alignment (expected a power of two no larger than 4096)",
+                        ));
                     }
                     requested = requested.max(alignment);
                     continue;
@@ -520,7 +522,7 @@ impl Compiler {
                     && !names.is_empty()
                     && !name.is_empty()
                     && self.s() == ";";
-                if bytes == 0 && !flexible || bytes > 16 * 1024 * 1024 {
+                if bytes == 0 && !flexible || bytes > MAX_OFFSET {
                     return Err(self.err("invalid field size"));
                 }
                 let natural = self.types.align(field);
@@ -731,7 +733,7 @@ impl Compiler {
                         Err(e) => return Err(e),
                     };
                     self.need("]")?;
-                    if !(1..=16_777_216).contains(&n) {
+                    if n <= 0 {
                         return Err(self.err("array length out of range"));
                     }
                     n as usize
@@ -1008,7 +1010,7 @@ impl Compiler {
         for (i, p) in params.iter().enumerate() {
             if self.types.indirect(self.types.unqualified(p.ty)) {
                 let n = self.types.size(p.ty);
-                let temp = self.slot(n)?;
+                let temp = self.aligned_slot(n, self.types.align(p.ty))?;
                 self.emit(Addr(temp));
                 self.emit(Local((i + 1) * 8, K::UL));
                 self.emit(Copy(n));
@@ -1093,10 +1095,10 @@ impl Compiler {
         self.convert(actual, ty)?;
         let size = self.types.size(ty);
         let (addr, loc) = if persistent {
-            let p = self.data(size)?;
+            let p = self.data(size, align.max(self.types.align(ty)))?;
             (Global(p), Loc::Global(p))
         } else {
-            let p = self.slot(size)?;
+            let p = self.aligned_slot(size, align.max(self.types.align(ty)))?;
             (Addr(p), Loc::Local(p))
         };
         let loc = if frozen {
@@ -1329,7 +1331,7 @@ impl Compiler {
                                         .ts
                                         .get(pos + 1)
                                         .and_then(|n| pp::number(&n.s))
-                                        .filter(|v| *v < 16_777_216)
+                                        .filter(|v| *v < MAX_OFFSET as u64)
                                     else {
                                         return Err(self
                                             .err("inferred array requires a literal designator"));
@@ -1362,32 +1364,64 @@ impl Compiler {
                     ty = self.types.add(Type::Array(elem, count));
                 }
                 let n = self.types.size(ty);
-                let storage_bytes = if thread { thread_storage(n) } else { n };
+                let external = storage == Storage::External || file && storage != Storage::Internal;
+                if external
+                    && requested != 0
+                    && let Some(previous) = self.aligned_globals.insert(name.clone(), requested)
+                    && previous != requested
+                {
+                    return Err(self.err("conflicting alignment declarations"));
+                }
+                let alignment = if external {
+                    self.aligned_globals.get(&name).copied().unwrap_or(0)
+                } else {
+                    requested
+                }
+                .max(self.types.align(ty));
+                // The three-word TLS header immediately precedes the main
+                // object. Reserve one immutable initial image after it.
+                let header = if thread {
+                    24usize.next_multiple_of(alignment.max(8))
+                } else {
+                    0
+                };
+                let storage_bytes = if thread {
+                    n.max(1).saturating_mul(2).saturating_add(header)
+                } else {
+                    n
+                };
                 let location = |offset| {
                     if thread {
-                        Loc::Thread(offset)
+                        Loc::Thread(offset + header)
                     } else {
                         Loc::Global(offset)
                     }
                 };
                 let persistent = file || matches!(storage, Storage::External | Storage::Internal);
+                if persistent {
+                    self.module.zero_align = self.module.zero_align.max(alignment);
+                }
                 let loc = if let Type::Vla(_, bytes) = self.types[ty] {
                     if persistent || initialized && !(self.s() == "{" && self.next() == "}") {
                         return Err(self.err("invalid variable length array"));
                     }
                     let slot = self.slot(16)?;
                     self.variable_scopes.last_mut().unwrap().allocation = Some(slot);
-                    self.f.ops.extend([Local(bytes, K::UL), StackAlloc(slot)]);
+                    self.emit(Local(bytes, K::UL));
+                    if alignment > 8 {
+                        self.emit(Immediate(B::Add, K::UL, (alignment - 8) as i32));
+                    }
+                    self.emit(StackAlloc(slot));
                     if initialized {
                         self.i += 2;
                         initialized = false;
                         self.emit(ZeroVla(slot));
                     }
-                    Loc::Dynamic(slot)
+                    Loc::Dynamic(slot, alignment)
                 } else if !persistent {
-                    Loc::Local(self.slot(n)?)
+                    Loc::Local(self.aligned_slot(n, alignment)?)
                 } else if storage == Storage::Internal {
-                    location(self.data(storage_bytes)?)
+                    location(self.data(storage_bytes, alignment)?)
                 } else {
                     let sym = if let Some(sym) = self.globals.names.get(&name).copied() {
                         if matches!(sym.loc, Loc::Thread(_)) != thread {
@@ -1399,10 +1433,21 @@ impl Compiler {
                             );
                         }
                         if n > 0
-                            && self.types.size(sym.ty) == 0
+                            && (self.types.size(sym.ty) == 0
+                                || matches!(sym.loc, Loc::Global(g)|Loc::Thread(g) if !g.is_multiple_of(alignment)))
                             && let Loc::Global(old) | Loc::Thread(old) = sym.loc
                         {
-                            let new = self.data(storage_bytes)?;
+                            let new = self.data(storage_bytes, alignment)? + header;
+                            self.tls.remove(&old);
+                            for sym in
+                                self.statics.names.values_mut().chain(
+                                    self.scopes.iter_mut().flat_map(|s| s.names.values_mut()),
+                                )
+                            {
+                                if matches!(sym.loc,Loc::Global(pos)|Loc::Thread(pos) if pos==old) {
+                                    sym.loc = location(new);
+                                }
+                            }
                             for f in self
                                 .module
                                 .funcs
@@ -1429,7 +1474,7 @@ impl Compiler {
                         let sym = Symbol {
                             readonly,
                             ty,
-                            loc: location(self.data(storage_bytes.max(1))?),
+                            loc: location(self.data(storage_bytes.max(1), alignment)?),
                         };
                         self.globals.names.insert(name.to_owned(), sym);
                         sym
@@ -1445,6 +1490,11 @@ impl Compiler {
                     }
                     sym.loc
                 };
+                if let Loc::Thread(pos) = loc
+                    && (storage != Storage::External || initialized)
+                {
+                    self.tls.insert(pos, (n, alignment));
+                }
                 if !file || storage == Storage::Internal {
                     self.bind(name.clone(), Symbol { ty, loc, readonly })?;
                 } else if let Some(old) = self

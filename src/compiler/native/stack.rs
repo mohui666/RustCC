@@ -31,7 +31,7 @@ pub(super) trait Machine {
     fn move_bytes(&mut self, fill: bool);
     fn bytes(&mut self, b: Bytes);
     fn vla(&mut self, op: Op, slot: usize);
-    fn tls(&mut self, n: usize);
+    fn tls(&mut self);
     fn atomic(&mut self, a: A);
     fn trap(&mut self, s: Sys);
     fn patch(&mut self, at: usize, dest: usize) -> Result<()>;
@@ -296,9 +296,9 @@ pub(super) fn function<M: Machine>(mut a: M, f: &Function) -> Result<()> {
                 values.flush(&mut a);
                 a.bytes(b)
             }
-            ThreadLocal(n) => {
+            ThreadLocal => {
                 values.flush(&mut a);
-                a.tls(n)
+                a.tls()
             }
             Atomic(action) => {
                 values.flush(&mut a);
