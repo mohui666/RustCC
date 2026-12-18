@@ -273,8 +273,7 @@ impl Compiler {
             };
             if self.s() == "," && min == 0 {
                 self.i += 1;
-                self.load(lhs)?;
-                self.emit(Pop);
+                self.discard_value(lhs)?;
                 lhs = self.expr(1)?;
                 continue;
             }
@@ -679,13 +678,17 @@ impl Compiler {
                     self.i += 1;
                     e.ty
                 };
+                let at = self.at();
                 let name = self.id()?;
                 let (_, f) = self
                     .types
                     .member(record, &name)
                     .ok_or_else(|| self.err("unknown field"))?;
+                self.deprecated(at, &name, f.deprecated);
                 let offset = f.offset;
                 e = Expr {
+                    must_use: 0,
+                    call_at: 0,
                     ty: f.ty,
                     place: true,
                     bits: f.bits,
@@ -717,6 +720,7 @@ impl Compiler {
         else {
             return Err(self.err("not callable"));
         };
+        let at = self.ts[self.i.saturating_sub(2)].at;
         let mut required = 0;
         if let Some(Func(id)) = self.f.ops.last()
             && self.module.funcs[*id].name == "printf"
@@ -784,7 +788,17 @@ impl Compiler {
         }
         let argc = u32::try_from(argc).map_err(|_| self.err("too many arguments"))?;
         self.emit(direct.map_or(Call(argc), |id| Direct(id, argc)));
-        Ok(val(ret))
+        let mut result = val(ret);
+        if !self.marks.notes.is_empty() {
+            result.call_at = at as u32;
+            result.must_use = direct
+                .and_then(|id| self.marks.functions.get(&id))
+                .map_or(0, |a| a.nodiscard);
+            if result.must_use == 0 {
+                result.must_use = self.marks.types.get(&ret).map_or(0, |a| a.nodiscard);
+            }
+        }
+        Ok(result)
     }
     // Lower type-generic library calls after evaluating each operand once.
     fn generic_library(&mut self, name: &str) -> Result<Expr> {
@@ -1265,6 +1279,7 @@ impl Compiler {
             self.emit(Trap(sys));
             return Ok(val(LONG));
         }
+        self.use_name(at, &name);
         let sym = if let Some(s) = self.lookup(&name) {
             s
         } else {

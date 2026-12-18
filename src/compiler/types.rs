@@ -53,6 +53,7 @@ pub struct Bits {
 }
 #[derive(Debug, Clone)]
 pub struct Field {
+    pub deprecated: u32,
     pub readonly: bool,
     pub name: String,
     pub ty: T,
@@ -61,6 +62,7 @@ pub struct Field {
 }
 #[derive(Debug, Clone)]
 pub struct Param {
+    pub deprecated: u32,
     pub readonly: bool,
     pub name: String,
     pub ty: T,

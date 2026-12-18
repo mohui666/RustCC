@@ -203,6 +203,8 @@ impl Compiler {
                 self.convert(actual, ty)?;
             }
             self.store(Expr {
+                must_use: 0,
+                call_at: 0,
                 ty,
                 place: true,
                 bits,

@@ -334,5 +334,42 @@
 | wide file scan and pushback | 7.31.2.2, 7.31.3 | run | PASS |
 | incomplete UTF-8 at end of file | 7.31.3.1 | run | PASS |
 | wide numeric whitespace | 7.31.2.2, 7.31.4.1 | run | PASS |
+| balanced attribute prefix | 6.7.13.2 | run | PASS |
+| unbalanced attribute | 6.7.13.2 | reject `unbalanced attribute token` | PASS |
+| unknown unprefixed attribute | 6.7.13.2 | reject `unknown standard attribute` | PASS |
+| nodiscard consumed | 6.7.13.3 | run | PASS |
+| nodiscard variable | 6.7.13.3 | reject `invalid placement of nodiscard` | PASS |
+| nodiscard pointer | 6.7.13.3 | reject `invalid placement of nodiscard` | PASS |
+| nodiscard forward declaration | 6.7.13.3 | reject `invalid placement of nodiscard` | PASS |
+| maybe unused placements | 6.7.13.4 | run | PASS |
+| maybe unused expression | 6.7.13.4 | reject `invalid placement of maybe_unused` | PASS |
+| deprecated context and shadow | 6.7.13.5 | run | PASS |
+| deprecated statement | 6.7.13.5 | reject `invalid placement of deprecated` | PASS |
+| switch fallthrough | 6.7.13.6 | run | PASS |
+| fallthrough outside switch | 6.7.13.6 | reject `fallthrough outside switch` | PASS |
+| fallthrough at switch end | 6.7.13.6 | reject `fallthrough must lead` | PASS |
+| fallthrough wrong switch | 6.7.13.6 | reject `fallthrough must lead` | PASS |
+| fallthrough crosses loop | 6.7.13.6 | reject `fallthrough must lead` | PASS |
+| fallthrough intervening item | 6.7.13.6 | reject `fallthrough must lead` | PASS |
+| noreturn control flow | 6.7.13.7 | run | PASS |
+| noreturn late | 6.7.13.7 | reject `noreturn must appear on the first declaration` | PASS |
+| function type attributes | 6.7.13.8 | run | PASS |
+| function attribute misplaced | 6.7.13.8 | reject `invalid placement of function type` | PASS |
+| function attribute arguments | 6.7.13.8 | reject `attribute takes no arguments` | PASS |
+| discarded nodiscard redeclaration | 6.7.13.3 | warn `nodiscard call: check result` | PASS |
+| discarded nodiscard type | 6.7.13.3 | warn `nodiscard call` | PASS |
+| discarded comma lhs | 6.7.13.3 | warn `nodiscard call` | PASS |
+| discarded iteration | 6.7.13.3 | warn `nodiscard call` | PASS |
+| deprecated function | 6.7.13.5 | warn `'old' is deprecated: use next` | PASS |
+| deprecated field | 6.7.13.5 | warn `'n' is deprecated` | PASS |
+| deprecated enumerator | 6.7.13.5 | warn `'A' is deprecated: try B` | PASS |
+| deprecated typedef | 6.7.13.5 | warn `'old' is deprecated` | PASS |
+| deprecated parameter | 6.7.13.5 | warn `'x' is deprecated` | PASS |
+| deprecated tag | 6.7.13.5 | warn `'A' is deprecated` | PASS |
+| noreturn control reaches end | 6.7.13.7 | warn `noreturn function 'quit' can return` | PASS |
+| warning directive | 6.10.7 | warn `project message` | PASS |
+| main function specifier | 6.7.5 | reject `function specifier on main` | PASS |
+| inline on object | 6.7.5 | reject `invalid placement of inline` | PASS |
+| noreturn specifier on typedef | 6.7.5 | reject `invalid placement of _Noreturn` | PASS |
 
-332 / 332 matched expectations.
+369 / 369 matched expectations.

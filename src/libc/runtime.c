@@ -532,9 +532,9 @@ int atexit(__callback callback){if(__count==32)return 1;__callbacks[__count++]=c
 /*@*/
 void __rcc_finish(void){while(__count)__callbacks[--__count]();}
 /*@*/
-void exit(int status){__rcc_finish();__exit(status);}
+[[noreturn]] void exit(int status){__rcc_finish();__exit(status);}
 /*@*/
-void abort(void){raise(6);__exit(134);}
+[[noreturn]] void abort(void){raise(6);__exit(134);}
 /*@*/
 char *getenv(const char *name){
     char **v=(char **)__env();
@@ -558,7 +558,7 @@ int raise(int n){
     if(h!=(__handler)1){__signals[n]=0;h(n);}return 0;
 }
 /*@*/
-void longjmp(jmp_buf buf,int val){__restore(buf,val);}
+[[noreturn]] void longjmp(jmp_buf buf,int val){__restore(buf,val);}
 /*@*/
 void __assert_fail(char *text,char *file,int line){printf("%s:%d: assertion failed: %s\n",file,line,text);abort();}
 /*@*/
@@ -1503,7 +1503,7 @@ long long strtoll(const char *s,char **end,int base){return strtol(s,end,base);}
 /*@*/
 unsigned long long strtoull(const char *s,char **end,int base){return strtoul(s,end,base);}
 /*@*/
-void _Exit(int status){__exit(status);}
+[[noreturn]] void _Exit(int status){__exit(status);}
 /*@*/
 double trunc(double x){return x<0?ceil(x):floor(x);}
 /*@*/
@@ -1525,7 +1525,7 @@ int timespec_get(struct timespec *t,int base){
 /*@*/
 int at_quick_exit(__callback f){if(__nquick==32)return 1;__quick[__nquick++]=f;return 0;}
 /*@*/
-void quick_exit(int status){while(__nquick)__quick[--__nquick]();__exit(status);}
+[[noreturn]] void quick_exit(int status){while(__nquick)__quick[--__nquick]();__exit(status);}
 /*@*/
 char *strndup(const char *s,size_t n){
     char *p;size_t i=0;while(i<n&&s[i])i++;

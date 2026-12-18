@@ -252,6 +252,58 @@ fn large_static_storage_stays_virtual() -> Result {
 }
 
 #[test]
+fn attribute_diagnostics() -> Result {
+    let dir = std::env::temp_dir().join(format!("rustcc-attributes-{}", std::process::id()));
+    fs::create_dir(&dir)?;
+    let compiler =
+        std::env::var_os("RUSTCC_TEST_BIN").unwrap_or_else(|| env!("CARGO_BIN_EXE_rcc").into());
+    fs::write(
+        dir.join("old.c"),
+        r#"[[deprecated("use new")]] int old(){return 2;}
+[[nodiscard("check status")]] int check(){return 1;}
+int main(){(void)check();check();return old()-2;}
+"#,
+    )?;
+    for flags in [
+        &[][..],
+        &["-fsyntax-only"],
+        &["-c"],
+        &["-S"],
+        &["--run", "-O2"],
+    ] {
+        let out = Command::new(&compiler)
+            .current_dir(&dir)
+            .args(flags)
+            .arg("old.c")
+            .env_clear()
+            .env("PATH", "/no-tools")
+            .output()?;
+        let msg = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            out.status.success()
+                && msg.matches("warning:").count() == 2
+                && msg.contains(
+                    "old.c:3:26: warning: discarded result of nodiscard call: check status"
+                )
+                && msg.contains("old.c:3:41: warning: 'old' is deprecated: use new"),
+            "{flags:?} {msg}"
+        );
+    }
+    fs::write(dir.join("first.c"), "[[nodiscard]] int f(void){return 0;}")?;
+    fs::write(
+        dir.join("second.c"),
+        "int f(void);int main(){f();return 0;}",
+    )?;
+    let out = Command::new(&compiler)
+        .current_dir(&dir)
+        .args(["--run", "first.c", "second.c"])
+        .output()?;
+    assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
+    fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+#[test]
 fn diagnostics_preserve_outputs() -> Result {
     let dir = std::env::temp_dir().join(format!("rustcc-diagnostics-{}", std::process::id()));
     fs::create_dir(&dir)?;

@@ -42,10 +42,14 @@ fn check() -> Result<()> {
         let mut fields = row.split('\t');
         let name = fields.next().unwrap();
         let _clause = fields.next().unwrap();
-        let valid = fields.next() == Some("run");
+        let mode = fields.next().unwrap();
+        let valid = mode != "reject";
         let src = fields.next().unwrap();
         let diagnostic = fields.next();
-        if valid == diagnostic.is_some() {
+        if !matches!(
+            (mode, diagnostic),
+            ("run", None) | ("warn" | "reject", Some(_))
+        ) {
             return Err(EINVAL);
         }
         let fd = open("case.c", 1 | 0o100 | 0o200)?;

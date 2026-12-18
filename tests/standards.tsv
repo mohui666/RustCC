@@ -1,4 +1,4 @@
-# feature	clause	expect	source	diagnostic (reject only)
+# feature	clause	expect	source	diagnostic (warn, reject)
 baseline	6.5	run	int main(void){return (6*7!=42);}
 trigraph	5.1.1.2	reject	??=define X 23\nint main(void){return X-23;}	expected type specifier
 implicit int	6.7.3	reject	main(void){return 0;}	expected type specifier
@@ -331,3 +331,40 @@ wide descriptors and case mapping	7.32.2.2, 7.32.3	run	#include <locale.h>\n#inc
 wide file scan and pushback	7.31.2.2, 7.31.3	run	#include <locale.h>\n#include <stdio.h>\n#include <wchar.h>\nint main(){FILE *f=tmpfile();setlocale(LC_ALL,"C.UTF-8");wchar_t b[5];if(!f||fwprintf(f,L"%s","你好🌍")!=3)return 1;rewind(f);if(fwscanf(f,L"%2ls",b)!=1||wcscmp(b,L"你好")||ftell(f)!=6||fgetwc(f)!=L'🌍')return 2;return fclose(f);}
 incomplete UTF-8 at end of file	7.31.3.1	run	#include <stdio.h>\n#include <wchar.h>\n#include <locale.h>\n#include <errno.h>\nint main(){char name[L_tmpnam];if(!tmpnam(name))return 1;FILE *f=fopen(name,"wbx");if(!f)return 1;fputc(0xf0,f);fputc(0x9f,f);fclose(f);setlocale(LC_ALL,"C.UTF-8");f=fopen(name,"rb");if(!f)return 2;errno=0;int bad=fgetwc(f)!=WEOF||!ferror(f)||errno!=EILSEQ;fclose(f);remove(name);return bad;}
 wide numeric whitespace	7.31.2.2, 7.31.4.1	run	#include <locale.h>\n#include <wchar.h>\nint main(){setlocale(LC_ALL,"C.UTF-8");wchar_t *end;int n;if(wcstol(L"　-31日",&end,10)!=-31||*end!=L'日')return 1;return swscanf(L"　123",L"%d",&n)!=1||n!=123;}
+balanced attribute prefix	6.7.13.2	run	[[,v::for((1+2),{[x]},void),]] int main(void){[[]];return 0;}
+unbalanced attribute	6.7.13.2	reject	[[v::x([)])]] int main(){return 0;}	unbalanced attribute token
+unknown unprefixed attribute	6.7.13.2	reject	[[notstandard]] int main(){return 0;}	unknown standard attribute
+nodiscard consumed	6.7.13.3	run	int f [[__nodiscard__]] (int x){return x;}int main(){(void)f(3);return f(42)-42;}
+nodiscard variable	6.7.13.3	reject	[[nodiscard]] int a;int main(){return a;}	invalid placement of nodiscard
+nodiscard pointer	6.7.13.3	reject	int *[[nodiscard]]p;int main(){return 0;}	invalid placement of nodiscard
+nodiscard forward declaration	6.7.13.3	reject	struct [[nodiscard]] S;int main(){return 0;}	invalid placement of nodiscard
+maybe unused placements	6.7.13.4	run	struct [[maybe_unused]] S{[[maybe_unused]]int n;};enum E{X [[maybe_unused]]};[[maybe_unused]]void f([[maybe_unused]]int i){}int main(){[[maybe_unused]]here:[[maybe_unused]]auto x=1;return 0;}
+maybe unused expression	6.7.13.4	reject	int main(){[[maybe_unused]]return 0;}	invalid placement of maybe_unused
+deprecated context and shadow	6.7.13.5	run	[[deprecated]] int a;[[deprecated]] int f(void){return a;}int main(){int a=1;return a-1;}
+deprecated statement	6.7.13.5	reject	int main(){[[deprecated]]label:return 0;}	invalid placement of deprecated
+switch fallthrough	6.7.13.6	run	int main(){int n=0;switch(n){case 0:{n++;[[fallthrough]];}case 1:n++;[[__fallthrough__]];default:n++;}return n-3;}
+fallthrough outside switch	6.7.13.6	reject	int main(){[[fallthrough]];return 0;}	fallthrough outside switch
+fallthrough at switch end	6.7.13.6	reject	int main(){switch(0){case 0:[[fallthrough]];}return 0;}	fallthrough must lead
+fallthrough wrong switch	6.7.13.6	reject	int main(){switch(0){case 0:switch(0){default:[[fallthrough]];}case 1:;}return 0;}	fallthrough must lead
+fallthrough crosses loop	6.7.13.6	reject	int main(){switch(1){case 0:while(false){[[fallthrough]];}case 1:;}return 0;}	fallthrough must lead
+fallthrough intervening item	6.7.13.6	reject	int main(){switch(0){case 0:[[fallthrough]];int x;default:break;}return 0;}	fallthrough must lead
+noreturn control flow	6.7.13.7	run	#include <stdlib.h>\n[[_Noreturn]]void forever(void){for(;;){}}[[noreturn]]void quit(void);void quit(void){abort();}int main(){return 0;}
+noreturn late	6.7.13.7	reject	void f();[[noreturn]] void f(){for(;;){}}int main(){return 0;}	noreturn must appear on the first declaration
+function type attributes	6.7.13.8	run	typedef int F(int);F [[reproducible]] f;int f(int n)[[unsequenced]]{return n;}int main(){int(*p)(int)[[reproducible]]=f;return p(1)-1;}
+function attribute misplaced	6.7.13.8	reject	[[unsequenced]] int main(){return 0;}	invalid placement of function type
+function attribute arguments	6.7.13.8	reject	int main()[[reproducible(1)]]{return 0;}	attribute takes no arguments
+discarded nodiscard redeclaration	6.7.13.3	warn	int f();[[nodiscard("check " "result")]]int f();int f(){return 4;}int main(){(f());return 0;}	nodiscard call: check result
+discarded nodiscard type	6.7.13.3	warn	struct [[nodiscard]] S{int a;};struct S f(void){return (struct S){4};}int main(){struct S(*p)(void)=f;p();return 0;}	nodiscard call
+discarded comma lhs	6.7.13.3	warn	[[nodiscard]]int f(){return 4;}int main(){return f(),0;}	nodiscard call
+discarded iteration	6.7.13.3	warn	[[nodiscard]]int f(){return 4;}int main(){for(;false;f()){}return 0;}	nodiscard call
+deprecated function	6.7.13.5	warn	[[deprecated("use next")]]int old(void);int old(void){return 0;}int main(){return old();}	'old' is deprecated: use next
+deprecated field	6.7.13.5	warn	struct A{int n [[deprecated]];};int main(){struct A a={};return a.n;}	'n' is deprecated
+deprecated enumerator	6.7.13.5	warn	enum E{A [[deprecated("try B")]],B};int main(){return A;}	'A' is deprecated: try B
+deprecated typedef	6.7.13.5	warn	[[deprecated]]typedef int old;int main(){old x=0;return x;}	'old' is deprecated
+deprecated parameter	6.7.13.5	warn	int f(int x [[deprecated]]){return x;}int main(){return f(0);}	'x' is deprecated
+deprecated tag	6.7.13.5	warn	struct [[deprecated]] A{int n;};int main(){struct A a={};return a.n;}	'A' is deprecated
+noreturn control reaches end	6.7.13.7	warn	#include <stdlib.h>\n[[noreturn]]void quit(int x){if(x)abort();}int main(){return 0;}	noreturn function 'quit' can return
+warning directive	6.10.7	warn	#warning project message\nint main(){return 0;}	project message
+main function specifier	6.7.5	reject	inline int main(){return 0;}	function specifier on main
+inline on object	6.7.5	reject	inline int n;int main(){return n;}	invalid placement of inline
+noreturn specifier on typedef	6.7.5	reject	typedef _Noreturn void f();int main(){return 0;}	invalid placement of _Noreturn

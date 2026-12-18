@@ -17,6 +17,8 @@ use alloc::{
 };
 
 mod atomic;
+mod attributes;
+use attributes::*;
 mod complex;
 mod constant;
 mod decl;
@@ -49,6 +51,8 @@ struct Frozen {
 }
 #[derive(Clone, Copy, Debug)]
 struct Expr {
+    must_use: u32,
+    call_at: u32,
     readonly: bool,
     ty: T,
     place: bool,
@@ -57,6 +61,8 @@ struct Expr {
 }
 fn val(ty: T) -> Expr {
     Expr {
+        must_use: 0,
+        call_at: 0,
         ty,
         place: false,
         bits: None,
@@ -66,6 +72,8 @@ fn val(ty: T) -> Expr {
 }
 fn place(ty: T) -> Expr {
     Expr {
+        must_use: 0,
+        call_at: 0,
         ty,
         place: true,
         bits: None,
@@ -75,11 +83,13 @@ fn place(ty: T) -> Expr {
 }
 #[derive(Default)]
 struct Scope {
+    deprecated: BTreeMap<String, u32>,
     names: BTreeMap<String, Symbol>,
     tags: BTreeMap<String, T>,
 }
 #[derive(Default)]
 struct Switch {
+    fallthrough: bool,
     values: Vec<(i64, usize)>,
     default: Option<usize>,
 }
@@ -91,6 +101,8 @@ struct VariableScope {
 }
 #[derive(Default)]
 pub struct Compiler {
+    marks: Marks,
+    builtin_count: usize,
     variable_scopes: Vec<VariableScope>,
     func_name: Option<usize>,
     constants: Vec<BTreeMap<(usize, u8), i64>>,
@@ -254,6 +266,7 @@ impl Compiler {
     pub fn prelude(&mut self, ts: Vec<Word>) -> Result<()> {
         self.runtime_unit(ts)?;
         self.builtins = core::mem::take(&mut self.statics);
+        self.builtin_count = self.module.funcs.len();
         Ok(())
     }
     pub fn runtime_unit(&mut self, ts: Vec<Word>) -> Result<()> {
@@ -267,6 +280,11 @@ impl Compiler {
         self.ts = ts;
         self.i = 0;
         self.statics = Scope::default();
+        if !self.runtime {
+            self.marks
+                .functions
+                .retain(|id, _| *id < self.builtin_count);
+        }
         self.depth = 0;
         while self.i < self.ts.len() {
             self.declare(true)?;

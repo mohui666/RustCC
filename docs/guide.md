@@ -45,6 +45,8 @@ rcc=target/release/rcc
 
 单精度值在解释器和机器码中直接以 32 位浮点位型传递，定参调用、原子交换和符号操作保留 NaN 载荷。可变参数调用按语言规则将 `float` 提升为 `double`。浮点常量按目标精度直接舍入。栈调用约定更新后，旧目标文件需从源码重新编译。
 
+[标准属性](../src/compiler/parser/attributes.rs)按声明位置检查参数和适用对象。丢弃 `[[nodiscard]]` 结果、使用 `[[deprecated]]` 实体或存在可返回路径的 `[[noreturn]]` 定义会产生警告。显式转换到 `void` 表示有意忽略返回值。`[[fallthrough]]` 后必须在当前循环的同一次迭代中到达同一 `switch` 的 `case` 或 `default`。`[[unsequenced]]` 和 `[[reproducible]]` 暂用于检查函数类型上的写法。
+
 默认 `C` 环境使用单字节 ASCII。调用 `setlocale(LC_CTYPE, "C.UTF-8")` 选择 UTF-8，`MB_CUR_MAX` 随之变为 4。可重启转换支持分段输入和 UTF-8、UTF-16 的多单元输出，未指定的转换状态按函数和线程隔离。宽字符流在确定方向时保存编码。宽字符分类和大小写转换采用 [Unicode 字符数据库](https://www.unicode.org/reports/tr44/)的派生属性与简单映射。
 
 标准库提供浮点邻值、舍入方向转换、余数及商、NaN 载荷、全序比较和融合乘加。软件融合乘加将两个二进制有效数的乘积与加数对齐到同一个整数范围，再根据目标精度和舍入模式生成结果。独立测试用宿主的融合运算逐位核对有限值样本。

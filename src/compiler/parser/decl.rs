@@ -71,6 +71,12 @@ impl Compiler {
             )
     }
     fn spec(&mut self) -> Result<(T, Storage, usize, bool)> {
+        let mut attrs = Attrs::default();
+        let out = self.spec_with(&mut attrs)?;
+        attrs.check(0, self)?;
+        Ok(out)
+    }
+    fn spec_with(&mut self, attrs: &mut Attrs) -> Result<(T, Storage, usize, bool)> {
         let mut frozen = false;
         let mut atomic = false;
         let mut thread = false;
@@ -167,7 +173,7 @@ impl Compiler {
                 }
                 "bool" => base = Some(BOOL),
                 "__rcc_nullptr_t" => base = Some(NULLPTR),
-                "inline" => {}
+                "inline" => attrs.mark(INLINE),
                 "typeof" | "typeof_unqual" => {
                     let keep = self.s() == "typeof";
                     self.i += 1;
@@ -210,7 +216,7 @@ impl Compiler {
                     requested = requested.max(alignment);
                     continue;
                 }
-                "_Noreturn" => {}
+                "_Noreturn" => attrs.mark(SPEC_NORETURN),
                 "_BitInt" => {
                     if base.is_some() || width.is_some() {
                         return Err(self.err("conflicting bit-precise type"));
@@ -246,6 +252,10 @@ impl Compiler {
                         readonly: q,
                     }) = self.lookup(self.s())
                     {
+                        if !self.marks.notes.is_empty() {
+                            let name = self.s().to_owned();
+                            self.use_name(self.at(), &name);
+                        }
                         base = Some(ty);
                         readonly |= q;
                     } else {
@@ -319,6 +329,17 @@ impl Compiler {
                 _ => return Err(self.err("invalid thread_local storage")),
             };
         }
+        if self.s() == "[" && self.next() == "[" {
+            let a = self.attributes()?;
+            a.check(
+                if !matches!(ty, INFER | ATOMIC_INFER) && self.types.function(ty) {
+                    FUNCTION_TYPE
+                } else {
+                    0
+                },
+                self,
+            )?;
+        }
         self.readonly = readonly;
         Ok((ty, storage, requested, frozen))
     }
@@ -336,7 +357,8 @@ impl Compiler {
         let union = self.s() == "union";
         let enumeration = self.s() == "enum";
         self.i += 1;
-        self.attributes()?;
+        let attrs = self.attributes()?;
+        let at = self.at();
         let tag = if pp::ident(self.s()) {
             self.id()?
         } else {
@@ -364,9 +386,25 @@ impl Compiler {
         } else {
             None
         };
+        attrs.check(
+            if self.s() == "{" {
+                NAMED | NODISCARD
+            } else {
+                NAMED
+            },
+            self,
+        )?;
         if self.s() != "{"
             && let Some(t) = existing
         {
+            if self.s() != ";" {
+                attrs.check(0, self)?;
+                if let Some(old) = self.marks.types.get(&t) {
+                    self.deprecated(at, &tag, old.deprecated);
+                }
+            } else if !enumeration && attrs.deprecated != 0 {
+                self.marks.types.entry(t).or_default().deprecated = attrs.deprecated;
+            }
             return Ok(t);
         }
         let ty = if enumeration {
@@ -385,15 +423,30 @@ impl Compiler {
         if !tag.is_empty() {
             self.scope().tags.insert(tag.clone(), ty);
         }
+        if !enumeration && (attrs.deprecated != 0 || attrs.nodiscard != 0) {
+            let old = self.marks.types.entry(ty).or_default();
+            *old = old.merge(attrs);
+        }
         if !self.eat("{") {
             return Ok(ty);
         }
+        let context = self.marks.deprecated_context;
+        self.marks.deprecated_context |= attrs.deprecated != 0;
         if enumeration {
             let mut n = 0;
             let mut unsigned = true;
             loop {
                 let name = self.id()?;
-                self.attributes()?;
+                let a = self.attributes()?;
+                a.check(NAMED, self)?;
+                self.mark_name(
+                    &name,
+                    if a.deprecated != 0 {
+                        a.deprecated
+                    } else {
+                        attrs.deprecated
+                    },
+                );
                 if self.eat("=") {
                     n = self.constant()?;
                 }
@@ -417,6 +470,7 @@ impl Compiler {
                 }
             }
             self.need("}")?;
+            self.marks.deprecated_context = context;
             let ty = fixed.unwrap_or(if unsigned { UINT } else { INT });
             if !tag.is_empty() {
                 self.scope().tags.insert(tag, ty);
@@ -433,11 +487,12 @@ impl Compiler {
             if flexible {
                 return Err(self.err("flexible array must be last"));
             }
-            self.attributes()?;
+            let fields_attrs = self.attributes()?;
             if !self.is_type() {
                 return Err(self.err("expected field type"));
             }
             if self.s() == "_Static_assert" || self.s() == "static_assert" {
+                fields_attrs.check(0, self)?;
                 self.declare(false)?;
                 continue;
             }
@@ -446,7 +501,9 @@ impl Compiler {
                 return Err(self.err("invalid member storage class"));
             }
             loop {
-                let (name, field) = self.declarator(base)?;
+                let (name, field, a) = self.declarator(base)?;
+                let attributes = fields_attrs.merge(a);
+                attributes.check(NAMED, self)?;
                 if self.types.variable(field) {
                     return Err(self.err("variably modified member"));
                 }
@@ -517,6 +574,7 @@ impl Compiler {
                         return Err(self.err("duplicate field"));
                     }
                     fields.push(Field {
+                        deprecated: attributes.deprecated,
                         readonly: self.readonly,
                         name,
                         ty: field,
@@ -530,6 +588,7 @@ impl Compiler {
             }
             self.need(";")?;
         }
+        self.marks.deprecated_context = context;
         self.types.entries[ty] = Type::Record {
             tag,
             fields,
@@ -557,10 +616,11 @@ impl Compiler {
         args * 8
     }
 
-    fn derived(&mut self) -> Result<(String, Vec<Derived>)> {
+    fn derived(&mut self) -> Result<(String, Vec<Derived>, Attrs)> {
         self.enter()?;
         let mut ptrs = Vec::new();
         while self.eat("*") {
+            self.attributes()?.check(0, self)?;
             let mut qualified = false;
             let mut atomic = false;
             while matches!(self.s(), "const" | "volatile" | "restrict" | "_Atomic") {
@@ -570,7 +630,7 @@ impl Compiler {
             }
             ptrs.push((qualified, atomic));
         }
-        let (name, mut chain) = if self.s() == "("
+        let (name, mut chain, attrs) = if self.s() == "("
             && !matches!(
                 self.next(),
                 ")" | "int" | "void" | "char" | "double" | "float" | "long" | "short" | "unsigned"
@@ -580,17 +640,25 @@ impl Compiler {
             self.need(")")?;
             d
         } else {
-            (
-                if pp::ident(self.s()) {
-                    self.id()?
-                } else {
-                    String::new()
-                },
-                Vec::new(),
-            )
+            if pp::ident(self.s()) {
+                let name = self.id()?;
+                (name, Vec::new(), self.attributes()?)
+            } else {
+                (String::new(), Vec::new(), Attrs::default())
+            }
         };
         loop {
-            self.attributes()?;
+            if self.s() == "[" && self.next() == "[" {
+                let a = self.attributes()?;
+                a.check(
+                    if matches!(chain.last(), Some(Derived::Function(..))) {
+                        FUNCTION_TYPE
+                    } else {
+                        0
+                    },
+                    self,
+                )?;
+            }
             if self.eat("[") {
                 let mut bound = false;
                 let mut pointer_const = false;
@@ -670,15 +738,18 @@ impl Compiler {
                             va = true;
                             break;
                         }
-                        let (name, ty) = {
+                        let (name, ty, attrs) = {
+                            let prefix = self.attributes()?;
                             let (b, storage, align, frozen) = self.spec()?;
                             if frozen || storage != Storage::Auto || align != 0 {
                                 return Err(self.err("invalid parameter specifier"));
                             }
                             let previous = core::mem::replace(&mut self.in_parameter, true);
-                            let d = self.declarator(b)?;
+                            let (name, ty, attrs) = self.declarator(b)?;
                             self.in_parameter = previous;
-                            d
+                            let attrs = prefix.merge(attrs);
+                            attrs.check(NAMED, self)?;
+                            (name, ty, attrs)
                         };
                         let ty = match self.types[ty] {
                             Type::Array(elem, _) => self
@@ -691,6 +762,7 @@ impl Compiler {
                             return Err(self.err("invalid void parameter"));
                         }
                         if !name.is_empty() {
+                            self.mark_name(&name, attrs.deprecated);
                             self.bind(
                                 name.clone(),
                                 Symbol {
@@ -701,6 +773,7 @@ impl Compiler {
                             )?;
                         }
                         params.push(Param {
+                            deprecated: attrs.deprecated,
                             name,
                             ty,
                             readonly: self.readonly,
@@ -728,7 +801,7 @@ impl Compiler {
             return Err(self.err("declarator too deep"));
         }
         self.depth -= 1;
-        Ok((name, chain))
+        Ok((name, chain, attrs))
     }
     fn variable_array(&mut self, elem: T, code: Vec<Op>) -> Result<T> {
         if self.types.size(elem) == 0 {
@@ -742,12 +815,12 @@ impl Compiler {
         Ok(self.types.add(Type::Vla(elem, slot)))
     }
 
-    fn declarator(&mut self, mut ty: T) -> Result<(String, T)> {
+    fn declarator(&mut self, mut ty: T) -> Result<(String, T, Attrs)> {
         let mut readonly = core::mem::take(&mut self.readonly);
         if matches!(ty, INFER | ATOMIC_INFER) {
             return Err(self.err("auto requires an initialized object"));
         }
-        let (name, chain) = self.derived()?;
+        let (name, chain, attrs) = self.derived()?;
         for item in chain.into_iter().rev() {
             ty = match item {
                 Derived::Pointer(q, atomic) => {
@@ -784,11 +857,12 @@ impl Compiler {
             };
         }
         self.readonly = readonly;
-        Ok((name, ty))
+        Ok((name, ty, attrs))
     }
     pub(super) fn cast_type(&mut self) -> Result<(T, bool, bool)> {
         let (base, storage, align, frozen) = self.spec()?;
-        let (name, ty) = self.declarator(base)?;
+        let (name, ty, attrs) = self.declarator(base)?;
+        attrs.check(0, self)?;
         if !name.is_empty() || matches!(storage, Storage::External | Storage::Alias) || align != 0 {
             return Err(self.err("invalid compound literal type"));
         }
@@ -799,7 +873,8 @@ impl Compiler {
         if frozen || storage != Storage::Auto || align != 0 {
             return Err(self.err("invalid type name"));
         }
-        let (name, ty) = self.declarator(base)?;
+        let (name, ty, attrs) = self.declarator(base)?;
+        attrs.check(0, self)?;
         if !name.is_empty() {
             return Err(self.err("identifier in type name"));
         }
@@ -889,6 +964,7 @@ impl Compiler {
                 self.slot(8)?;
                 continue;
             }
+            self.mark_name(&arg.name, arg.deprecated);
             let loc = Loc::Local(self.slot(8)?);
             self.bind(
                 arg.name.to_owned(),
@@ -929,6 +1005,20 @@ impl Compiler {
         if let Some((name, _)) = self.labels.iter().find(|(_, (_, set))| !*set) {
             return Err(self.err(&format!("undefined label {name}")));
         }
+        if !self.runtime
+            && self
+                .marks
+                .functions
+                .get(&id)
+                .is_some_and(|a| a.has(NORETURN | SPEC_NORETURN))
+            && self.may_return()
+        {
+            let at = self.ts[self.i - 1].at;
+            self.module.warnings.push(error(
+                at,
+                format!("noreturn function '{}' can return", self.f.name),
+            ));
+        }
         self.f.ops.extend([Kst(0), Ret]);
         self.module.funcs[id] = core::mem::take(&mut self.f);
         self.scopes.pop();
@@ -941,16 +1031,19 @@ impl Compiler {
         storage: Storage,
         align: usize,
         frozen: bool,
+        prefix: Attrs,
     ) -> Result<()> {
         if matches!(storage, Storage::Alias | Storage::External) {
             return Err(self.err("invalid storage for inferred or constexpr object"));
         }
-        let (name, declared) = if matches!(base, INFER | ATOMIC_INFER) {
-            (self.id()?, INFER)
+        let (name, declared, a) = if matches!(base, INFER | ATOMIC_INFER) {
+            (self.id()?, INFER, self.attributes()?)
         } else {
             self.declarator(base)?
         };
-        self.attributes()?;
+        let attrs = prefix.merge(a);
+        attrs.check(NAMED, self)?;
+        self.mark_name(&name, attrs.deprecated);
         self.need("=")?;
         let readonly = frozen || self.readonly;
         let persistent = file || storage == Storage::Internal;
@@ -1014,64 +1107,6 @@ impl Compiler {
         self.bind(name, Symbol { ty, loc, readonly })?;
         self.need(";")
     }
-    pub(super) fn attributes(&mut self) -> Result<()> {
-        while self.s() == "[" && self.next() == "[" {
-            self.i += 2;
-            while self.s() != "]" {
-                if self.eat(",") {
-                    continue;
-                }
-                if !pp::ident(self.s()) {
-                    return Err(self.err("expected attribute name"));
-                }
-                let name = crate::standard::attribute(self.s()).to_string();
-                self.i += 1;
-                let qualified = self.eat(":");
-                if qualified {
-                    self.need(":")?;
-                    self.id()?;
-                }
-                if self.eat("(") {
-                    if !qualified
-                        && matches!(
-                            name.as_str(),
-                            "fallthrough"
-                                | "maybe_unused"
-                                | "noreturn"
-                                | "unsequenced"
-                                | "reproducible"
-                        )
-                    {
-                        return Err(self.err("attribute takes no arguments"));
-                    }
-                    if !qualified && matches!(name.as_str(), "deprecated" | "nodiscard") {
-                        if !self.s().starts_with('"') {
-                            return Err(self.err("expected attribute string"));
-                        }
-                        self.literal()?;
-                        self.need(")")?;
-                    } else {
-                        let mut level = 1;
-                        while level > 0 {
-                            match self.s() {
-                                "" => return Err(self.err("unterminated attribute")),
-                                "(" => level += 1,
-                                ")" => level -= 1,
-                                _ => {}
-                            }
-                            self.i += 1;
-                        }
-                    }
-                }
-                if !self.eat(",") {
-                    break;
-                }
-            }
-            self.need("]")?;
-            self.need("]")?;
-        }
-        Ok(())
-    }
     // A runtime declaration in a different translation unit carries linkage
     // but becomes visible in C only at its declaration or header inclusion.
     fn import_header(&mut self) -> Result<()> {
@@ -1105,11 +1140,27 @@ impl Compiler {
         Ok(())
     }
     pub(super) fn declare(&mut self, file: bool) -> Result<()> {
-        self.attributes()?;
+        let has_attrs = self.s() == "[" && self.next() == "[";
+        let attrs = self.attributes()?;
+        if has_attrs && self.eat(";") {
+            return attrs.check(0, self);
+        }
+        self.declare_with(file, attrs)
+    }
+    pub(super) fn declare_with(&mut self, file: bool, attrs: Attrs) -> Result<()> {
+        let old = self.marks.deprecated_context;
+        self.marks.deprecated_context |= attrs.deprecated != 0;
+        self.declaration(file, attrs)?;
+        self.marks.deprecated_context = old;
+        Ok(())
+    }
+    fn declaration(&mut self, file: bool, mut prefix: Attrs) -> Result<()> {
         if self.eat("__rcc_import") {
+            prefix.check(0, self)?;
             return self.import_header();
         }
         if self.s() == "_Static_assert" || self.s() == "static_assert" {
+            prefix.check(0, self)?;
             self.i += 1;
             self.need("(")?;
             let v = self.constant()?;
@@ -1130,7 +1181,7 @@ impl Compiler {
             }
             return Ok(());
         }
-        let (base, mut storage, requested, frozen) = self.spec()?;
+        let (base, mut storage, requested, frozen) = self.spec_with(&mut prefix)?;
         let thread = matches!(
             storage,
             Storage::Thread | Storage::ThreadStatic | Storage::ThreadExtern
@@ -1145,12 +1196,13 @@ impl Compiler {
             other => other,
         };
         if matches!(base, INFER | ATOMIC_INFER) {
-            return self.deduced(file, base, storage, requested, frozen);
+            return self.deduced(file, base, storage, requested, frozen, prefix);
         }
         if frozen && file {
             storage = Storage::Internal;
         }
         if self.eat(";") {
+            prefix.check(0, self)?;
             if frozen {
                 return Err(self.err("constexpr requires an initializer"));
             }
@@ -1159,7 +1211,11 @@ impl Compiler {
         let qualifier = self.readonly;
         loop {
             self.readonly = qualifier;
-            let (name, mut ty) = self.declarator(base)?;
+            let (name, mut ty, a) = self.declarator(base)?;
+            let attrs = prefix.merge(a);
+            let func = self.types.function(ty) && storage != Storage::Alias;
+            attrs.check(if func { FUNCTION } else { NAMED }, self)?;
+            self.mark_name(&name, attrs.deprecated);
             if thread && (self.types.function(ty) || self.types.variable(ty)) {
                 return Err(self.err("invalid thread_local type"));
             }
@@ -1204,8 +1260,14 @@ impl Compiler {
                     },
                 )?;
             } else if self.types.function(ty) {
+                if name == "main" && attrs.has(INLINE | SPEC_NORETURN) {
+                    return Err(self.err("function specifier on main"));
+                }
+                let earlier = self.statics.names.contains_key(&name);
                 let id = self.prototype(&name, ty, storage == Storage::Internal)?;
+                let marks = self.function_attrs(id, attrs, earlier)?;
                 if file && self.s() == "{" {
+                    self.marks.deprecated_context |= marks.deprecated != 0;
                     return self.function(id, ty);
                 }
             } else {

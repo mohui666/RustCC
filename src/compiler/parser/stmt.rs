@@ -66,18 +66,16 @@ impl Compiler {
         Ok(())
     }
     pub(super) fn block(&mut self) -> Result<()> {
-        while self.is_type() {
-            self.declare(false)?;
-        }
         while !self.eat("}") {
             if self.s().is_empty() {
                 return Err(self.err("unterminated block"));
             }
-            self.attributes()?;
+            let attrs = self.attributes()?;
             if self.is_type() && self.next() != ":" {
-                self.declare(false)?;
+                self.finish_fallthrough(false)?;
+                self.declare_with(false, attrs)?;
             } else {
-                self.statement()?;
+                self.statement_with(attrs, true)?;
             }
         }
         Ok(())
@@ -85,8 +83,7 @@ impl Compiler {
     fn discard(&mut self, end: &str) -> Result<()> {
         if !self.eat(end) {
             let e = self.expr(0)?;
-            self.load(e)?;
-            self.emit(Pop);
+            self.discard_value(e)?;
             self.need(end)?;
         }
         Ok(())
@@ -98,9 +95,38 @@ impl Compiler {
         self.need(")")
     }
     fn statement(&mut self) -> Result<()> {
+        let attrs = self.attributes()?;
+        self.statement_with(attrs, false)
+    }
+    fn finish_fallthrough(&mut self, case: bool) -> Result<()> {
+        if let Some(sw) = self.switches.last_mut()
+            && core::mem::take(&mut sw.fallthrough)
+            && !case
+        {
+            return Err(self.err(
+                "fallthrough must lead to a case or default label in the same switch and iteration",
+            ));
+        }
+        Ok(())
+    }
+    fn statement_with(&mut self, attrs: Attrs, block_item: bool) -> Result<()> {
+        let case = matches!(self.s(), "case" | "default");
+        self.finish_fallthrough(case)?;
+        if attrs.has(FALLTHROUGH) {
+            attrs.check(FALLTHROUGH, self)?;
+            if !block_item || !self.eat(";") {
+                return Err(self.err("invalid placement of fallthrough"));
+            }
+            let Some(sw) = self.switches.last_mut() else {
+                return Err(self.err("fallthrough outside switch"));
+            };
+            sw.fallthrough = true;
+            return Ok(());
+        }
+        let label = case || pp::ident(self.s()) && self.next() == ":";
+        attrs.check(if label { UNUSED } else { 0 }, self)?;
         self.enter()?;
-        self.attributes()?;
-        self.inner()?;
+        self.inner(block_item)?;
         self.depth -= 1;
         Ok(())
     }
@@ -119,10 +145,11 @@ impl Compiler {
     fn loop_body(&mut self, done: usize, step: usize) -> Result<()> {
         self.controls.push((done, Some(step)));
         self.statement()?;
+        self.finish_fallthrough(false)?;
         self.controls.pop();
         Ok(())
     }
-    fn inner(&mut self) -> Result<()> {
+    fn inner(&mut self, block_item: bool) -> Result<()> {
         if self.eat("{") {
             self.scopes.push(Scope::default());
             self.block()?;
@@ -182,7 +209,7 @@ impl Compiler {
             let (head, body, step, end) = (self.label(), self.label(), self.label(), self.label());
             self.need("(")?;
             self.scopes.push(Scope::default());
-            if self.is_type() {
+            if self.is_type() || self.s() == "[" && self.next() == "[" {
                 self.declare(false)?;
             } else {
                 self.discard(";")?;
@@ -216,6 +243,7 @@ impl Compiler {
             self.controls.push((end, None));
             self.switches.push(Switch::default());
             self.statement()?;
+            self.finish_fallthrough(false)?;
             self.controls.pop();
             let switch = self
                 .switches
@@ -242,7 +270,7 @@ impl Compiler {
             }
             sw.values.push((n, id));
             self.emit(Label(id));
-            if self.s() != "}" && !self.is_type() {
+            if !block_item {
                 self.statement()?;
             }
         } else if self.eat("default") {
@@ -255,7 +283,7 @@ impl Compiler {
                 return Err(self.err("duplicate default"));
             }
             self.emit(Label(id));
-            if self.s() != "}" && !self.is_type() {
+            if !block_item {
                 self.statement()?;
             }
         } else if self.eat("break") {
@@ -285,13 +313,12 @@ impl Compiler {
             self.need(":")?;
             let id = self.named(name, true)?;
             self.emit(Label(id));
-            if self.s() != "}" && !self.is_type() {
+            if !block_item {
                 self.statement()?;
             }
         } else if !self.eat(";") {
             let e = self.expr(0)?;
-            self.load(e)?;
-            self.emit(Pop);
+            self.discard_value(e)?;
             self.need(";")?;
         }
         Ok(())

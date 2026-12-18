@@ -20,13 +20,16 @@ fn language_matrix() -> Result {
         let fields: Vec<_> = row.split('\t').collect();
         let (feature, clause, expected, source, diagnostic) = match *fields.as_slice() {
             [f, c, "run", src] => (f, c, "run", src, None),
-            [f, c, "reject", src, d] if !d.is_empty() => (f, c, "reject", src, Some(d)),
+            [f, c, mode @ ("reject" | "warn"), src, d] if !d.is_empty() => {
+                (f, c, mode, src, Some(d))
+            }
             _ => return Err(format!("bad row {row}").into()),
         };
         assert!(names.insert(feature), "duplicate {feature}");
-        let expect = diagnostic.is_none();
+        let expect = expected != "reject";
         let source = source.replace("\\n", "\n");
-        let outcome = diagnostic.map_or_else(|| expected.to_string(), |d| format!("reject `{d}`"));
+        let outcome =
+            diagnostic.map_or_else(|| expected.to_string(), |d| format!("{expected} `{d}`"));
         write!(table, "| {feature} | {clause} | {outcome} |")?;
         checks += 1;
         let mut result = "PASS";
@@ -40,8 +43,14 @@ fn language_matrix() -> Result {
             Ok(mut program) => {
                 let mut issue = None;
                 let warnings = program.take_warnings();
-                if !warnings.is_empty() {
-                    issue = Some(format!("unexpected warnings {warnings:?}"));
+                match (diagnostic, warnings.as_slice()) {
+                    (None, []) => {}
+                    (Some(msg), [w]) if w.message.contains(msg) => {}
+                    _ => {
+                        issue = Some(format!(
+                            "expected {diagnostic:?}, got warnings {warnings:?}"
+                        ))
+                    }
                 }
                 for level in 0..=2 {
                     if level == 1 {
