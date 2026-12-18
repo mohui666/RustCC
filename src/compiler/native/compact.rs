@@ -207,7 +207,7 @@ impl Encoder {
         }
         None
     }
-    pub(super) fn store_to_frame(&mut self, slot: usize, k: K, top: bool) {
+    pub(super) fn store_to(&mut self, address: Op, k: K, top: bool) {
         if top {
             self.bytes.pop();
         } else {
@@ -215,7 +215,11 @@ impl Encoder {
         }
         self.width_prefix(k);
         self.raw(&[if k.size() == 1 { 0x88 } else { 0x89 }]);
-        self.frame_offset(slot);
+        match address {
+            Addr(slot) => self.frame_offset(slot),
+            Global(base) => self.rip_operand(base),
+            _ => unreachable!(),
+        }
     }
 }
 

@@ -25,6 +25,7 @@ pub(super) fn binding(s: Sys) -> (&'static str, u32) {
         Write => ("win_write", 3),
         Open => ("win_open", 3),
         Seek => ("win_seek", 3),
+        Terminal => ("win_terminal", 2),
         Close => ("win_close", 1),
         Rename => ("win_rename", 2),
         Delete => ("win_delete", 1),

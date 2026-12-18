@@ -58,6 +58,10 @@ impl Encoder {
                     self.raw(&[0x58, 0x59]);
                 }
             }
+            Terminal => {
+                self.raw(&[0x5e, 0x5f]);
+                self.mac_int("tcgetattr");
+            }
             Read | Write | Seek => {
                 self.raw(&[0x5a, 0x5e, 0x5f]);
                 self.mac_call(match s {

@@ -446,5 +446,16 @@
 | dynamic thread-specific key table | 7.28.6 | run | PASS |
 | conflicting alignment declarations | 6.7.6 | reject `conflicting alignment declarations` | PASS |
 | stronger alignment on definition | 6.7.6 | run | PASS |
+| full buffering and flush all | 7.23.5.2, 7.23.5.6 | run | PASS |
+| line buffering flushes through newline | 7.23.3, 7.23.5.6 | run | PASS |
+| read ahead relative seek and pushback | 7.23.7.10, 7.23.9 | run | PASS |
+| setbuf and mode failures | 7.23.5.5, 7.23.5.6 | run | PASS |
+| unbuffered stream and append position | 7.23.5.3, 7.23.9.4 | run | PASS |
+| reopen same file and clear orientation | 7.23.5.4, 7.31.3.5 | run | PASS |
+| buffered UTF-8 split across refills | 7.23.9, 7.31.3 | run | PASS |
+| exit callback growth and registration during exit | 7.24.4.2, 7.24.4.4 | run | PASS |
+| quick exit callback growth and separation | 7.24.4.3, 7.24.4.7 | run | PASS |
+| concurrent formatted writes hold the stream lock | 7.23.2, 7.23.6.1 | run | PASS |
+| input request flushes pending prompts | 7.23.3 | run | PASS |
 
-444 / 444 matched expectations.
+455 / 455 matched expectations.

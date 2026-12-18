@@ -68,6 +68,12 @@ impl Arm<'_> {
                     self.emit(0x9b020400);
                 }
             }
+            Terminal => {
+                self.pop(2);
+                self.pop(0);
+                self.imm(1, 0x5401); // TCGETS
+                self.syscall(29);
+            }
             Read | Write | Seek => {
                 self.args(0, 3);
                 self.syscall(match s {

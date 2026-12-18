@@ -208,6 +208,8 @@ fn main() {
     let variants = [
         ("printf", "__rcc_literal_printf"),
         ("snprintf", "__rcc_real_snprintf"),
+        ("__rcc_output", "__rcc_console_output"),
+        ("__rcc_finish", "__rcc_console_finish"),
     ]
     .map(|(name, alt)| {
         let (_, body) = functions.remove(alt).unwrap();
@@ -278,7 +280,55 @@ fn main() {
         ));
     }
     table.push_str("];");
+    // A standalone literal printf can share one fixed stdout buffer. Rule
+    // it out transitively for any other stream operation or callback that
+    // can interact with this buffer, including paths through the C library.
+    let mut effects = std::collections::BTreeSet::new();
+    let mut work: Vec<_> = [
+        "__rcc_flock",
+        "__rcc_finish",
+        "__rcc_output",
+        "__rcc_attach",
+        "__rcc_input",
+        "fflush",
+        "freopen",
+        "fclose",
+        "setvbuf",
+        "thrd_create",
+        "system",
+        "signal",
+        "abort",
+        "atexit",
+    ]
+    .iter()
+    .map(|key| indices[key])
+    .collect();
+    while let Some(id) = work.pop() {
+        if effects.insert(id) {
+            work.extend_from_slice(&callers[id]);
+        }
+    }
+    let effects = effects.into_iter().collect::<Vec<_>>();
+    table.push_str(&format!("const STREAM_EFFECTS:&[usize]=&{effects:?};\n"));
     for (name, body) in variants {
+        if name.starts_with("__rcc_") {
+            let id = name.trim_start_matches("__rcc_").to_ascii_uppercase();
+            let deps = dependencies(&body, name);
+            table.push_str(&format!(
+                "const CONSOLE_{id}:(&str,&[usize])=({body:?},&{deps:?});\n"
+            ));
+            continue;
+        }
+        if name == "printf" {
+            let simple = body
+                .replace("__rcc_flock(&__out);", "")
+                .replace("__rcc_funlock(&__out);", "");
+            assert_ne!(body, simple);
+            let used = dependencies(&simple, name);
+            table.push_str(&format!(
+                "const CONSOLE_PRINTF:(&str,&[usize])=({simple:?},&{used:?});\n"
+            ));
+        }
         let mut users = std::collections::BTreeSet::new();
         let mut work = callers[indices[name]].clone();
         while let Some(id) = work.pop() {

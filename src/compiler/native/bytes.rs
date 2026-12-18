@@ -3,11 +3,11 @@
 use super::*;
 
 impl Encoder {
-    fn short_branch(&mut self, op: u8) -> usize {
+    pub(super) fn short_branch(&mut self, op: u8) -> usize {
         self.raw(&[op, 0]);
         self.bytes.len() - 1
     }
-    fn forward(&mut self, field: usize) {
+    pub(super) fn forward(&mut self, field: usize) {
         self.bytes[field] = i8::try_from(self.bytes.len() - field - 1).unwrap() as u8;
     }
     fn back(&mut self, op: u8, start: usize) {

@@ -228,6 +228,7 @@ pub enum Sys {
     Open,
     Close,
     Seek,
+    Terminal,
     Delete,
     Rename,
     Clock,

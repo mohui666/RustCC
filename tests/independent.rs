@@ -906,6 +906,66 @@ fn windows_image_and_objects() -> Result {
 }
 
 #[test]
+fn stream_termination_and_literal_formats() -> Result {
+    let source = r#"#include <stdio.h>
+#include <stdlib.h>
+static char buf[80];
+void done(){printf("last:%d",42);}
+int main(){
+    if(setvbuf(stdout,buf,_IOFBF,sizeof buf)||atexit(done))return 1;
+    printf("first:");
+    END
+}"#;
+    let checked = |src: &str, expected: &[u8], status: i32| -> Result {
+        let mut p = analyze(src).map_err(|e| e.render("stream.c", src))?;
+        for level in [0, 2] {
+            if level == 2 {
+                p.optimize_size_and_calls();
+            }
+            let (rc, bytes) = p.run().map_err(|e| e.message)?;
+            assert_eq!((rc, bytes.as_slice()), (status, expected));
+            if let Some(t) = Target::NATIVE {
+                let binary = p.executable(t).map_err(|e| e.message)?;
+                let out = run_native("streams", &binary, &[])?;
+                assert_eq!(out.status.code(), Some(status), "{out:?}");
+                assert_eq!(out.stdout, expected);
+            }
+        }
+        Ok(())
+    };
+    for end in ["return 7;", "exit(7);"] {
+        checked(&source.replace("END", end), b"first:last:42", 7)?;
+    }
+    for end in ["_Exit(6);", "quick_exit(6);"] {
+        checked(&source.replace("END", end), b"", 6)?;
+    }
+    let cases = [
+        (
+            r#"printf("中%%\t%llu\\%c\n",18446744073709551615ULL,65)"#,
+            "中%\t18446744073709551615\\A\n",
+        ),
+        (
+            r#"printf("(%lld) %X\n",(-9223372036854775807LL-1),0xabcU)"#,
+            "(-9223372036854775808) ABC\n",
+        ),
+        (r#"printf("%% %s %% %b", "hi", 15U)"#, "% hi % 1111"),
+        (r#"printf("%c%%%c",0,0)"#, "\0%\0"),
+        (r#"printf("100%%")"#, "100%"),
+    ];
+    for (call, expected) in cases {
+        let src = format!(
+            "#include <stdio.h>\nint main(){{return {call}!={};}}",
+            expected.len()
+        );
+        checked(&src, expected.as_bytes(), 0)?;
+    }
+    let stream = r#"#include <stdio.h>
+int main(){for(int i=0;i<301;i++)if(printf("%s:%i\n","abc",i)<0)return 1;}"#;
+    let expected = (0..301).map(|i| format!("abc:{i}\n")).collect::<String>();
+    checked(stream, expected.as_bytes(), 0)
+}
+
+#[test]
 fn native_paths_arguments_and_environment() -> Result {
     if Target::NATIVE.is_none() {
         return Ok(());
@@ -926,7 +986,11 @@ int main(int argc,char **argv){
     if(rename("原件 名.txt","新名.txt"))return 5;
     f=fopen("新名.txt","rb");
     if(!f||fgetc(f)!='4'||fgetc(f)!='2'||fclose(f))return 6;
-    return remove("新名.txt");
+    if(remove("新名.txt"))return 7;
+    f=fopen("result.txt","wb");
+    FILE *temp=tmpfile();
+    if(!f||!temp||fputs("keep",f)||fputs("discard",temp))return 8;
+    return 0;
 }"#;
     fs::write(root.join("程序 x.c"), source)?;
     let cmd =
@@ -946,9 +1010,14 @@ int main(int argc,char **argv){
         .current_dir(&root)
         .args(["", "a b", "c\\", "q\"uote", "中文🌍"])
         .env("RUSTCC_CHECK", "ok 🌍")
+        .env("TMPDIR", &root)
         .output()?;
     assert!(out.status.success(), "{out:?}");
     assert!(!root.join("新名.txt").exists());
+    assert_eq!(fs::read(root.join("result.txt"))?, b"keep");
+    for file in fs::read_dir(&root)? {
+        assert!(!file?.file_name().to_string_lossy().starts_with("rcc-"));
+    }
     fs::remove_dir_all(root)?;
     Ok(())
 }

@@ -1,9 +1,11 @@
 //! The standard library is C source compiled by this compiler. Include only
 //! functions reachable from identifiers in the current translation units.
+mod printf;
 use super::pp::{Word, tokens};
 use crate::Result;
-pub fn runtime_tokens(source: &str) -> Result<Vec<Word>> {
-    tokens(source, 0)
+use alloc::borrow::Cow;
+pub fn runtime_tokens(source: Cow<'static, str>) -> Result<Vec<Word>> {
+    tokens(&source, 0)
 }
 use alloc::{string::String, vec::Vec};
 
@@ -56,44 +58,6 @@ struct RuntimeFunction {
     deps: &'static [usize],
 }
 include!(concat!(env!("OUT_DIR"), "/runtime.rs"));
-// Only specialize when every reference is a direct call with an ordinary
-// string token. Indirection, concatenation, numeric escapes, field sizes,
-// precision, and object-file imports all retain the complete implementation.
-fn plain_printf(tokens: &[Word]) -> bool {
-    let [open, fmt, after, ..] = tokens else {
-        return false;
-    };
-    if open.s != "(" || !matches!(after.s.as_str(), "," | ")") {
-        return false;
-    }
-    let Some(text) = fmt.s.strip_prefix('"').and_then(|s| s.strip_suffix('"')) else {
-        return false;
-    };
-    let mut chars = text.bytes().peekable();
-    while let Some(b) = chars.next() {
-        match b {
-            b'\\' => {
-                if !matches!(chars.next(), Some(b'n' | b't' | b'r' | b'\\' | b'"')) {
-                    return false;
-                }
-            }
-            b'%' => {
-                let wide = chars.next_if_eq(&b'l').is_some();
-                if wide {
-                    chars.next_if_eq(&b'l');
-                }
-                match chars.next() {
-                    Some(b'i' | b'd' | b'u' | b'b' | b'B' | b'x' | b'X' | b'o') => {}
-                    Some(b'%' | b's' | b'c') if !wide => {}
-                    _ => return false,
-                }
-            }
-            _ => {}
-        }
-    }
-    true
-}
-
 // Match one literal real conversion. Delimiters inside either preceding
 // argument do not separate arguments (e.g. a call computing the size).
 fn real_snprintf(tokens: &[Word], decimal: &mut bool) -> bool {
@@ -139,7 +103,7 @@ fn real_snprintf(tokens: &[Word], decimal: &mut bool) -> bool {
     false
 }
 
-pub fn select(units: &[Vec<Word>]) -> Result<(Vec<Word>, Vec<&'static str>)> {
+pub fn select(units: &[Vec<Word>]) -> Result<(Vec<Word>, Vec<Cow<'static, str>>)> {
     let mut selected = [false; FUNCTIONS.len()];
     let mut work = Vec::new();
     let mut request = |name: &str| {
@@ -152,7 +116,10 @@ pub fn select(units: &[Vec<Word>]) -> Result<(Vec<Word>, Vec<&'static str>)> {
     };
     let (mut complex, mut product, mut quotient) = (false, false, false);
     let mut threads = false;
+    let mut console = true;
     let mut plain = true;
+    let mut identical = true;
+    let mut format = None;
     let mut real = true;
     let mut decimal = true;
     for unit in units {
@@ -161,6 +128,7 @@ pub fn select(units: &[Vec<Word>]) -> Result<(Vec<Word>, Vec<&'static str>)> {
                 "_Complex" | "__rcc_cmplxf" | "__rcc_cmplx" | "__rcc_cmplxl" | "\"complex\"" => {
                     complex = true
                 }
+                "__out" | "__in" | "__err" | "__read" | "__write" | "__close" => console = false,
                 "*" | "*=" => product = true,
                 "/" | "/=" => quotient = true,
                 _ => {}
@@ -171,7 +139,12 @@ pub fn select(units: &[Vec<Word>]) -> Result<(Vec<Word>, Vec<&'static str>)> {
             if super::pp::ident(&w.s) {
                 match w.s.as_str() {
                     "printf" => {
-                        plain &= plain_printf(&unit[i + 1..]);
+                        if let Some(text) = printf::plain(&unit[i + 1..]) {
+                            identical &= format.is_none_or(|old| old == text);
+                            format = Some(text);
+                        } else {
+                            plain = false;
+                        }
                         request("printf");
                     }
                     "snprintf" => {
@@ -200,6 +173,15 @@ pub fn select(units: &[Vec<Word>]) -> Result<(Vec<Word>, Vec<&'static str>)> {
             request("__rcc_cquot");
         }
     }
+    let literal = plain && !PRINTF_USERS.iter().any(|&i| selected[i]);
+    let simple_real = real && !SNPRINTF_USERS.iter().any(|&i| selected[i]);
+    console &= literal
+        && !threads
+        && !work.iter().any(|&id| {
+            FUNCTIONS[id].name != "printf"
+                && !(simple_real && FUNCTIONS[id].name == "snprintf")
+                && STREAM_EFFECTS.binary_search(&id).is_ok()
+        });
     let mut declarations = String::new();
     let mut bodies = Vec::new();
     while let Some(id) = work.pop() {
@@ -211,19 +193,38 @@ pub fn select(units: &[Vec<Word>]) -> Result<(Vec<Word>, Vec<&'static str>)> {
                 .any(|p| f.name.starts_with(p));
         declarations.push_str(f.decl);
         declarations.push_str(";\n");
-        let (body, deps) =
-            if plain && f.name == "printf" && !PRINTF_USERS.iter().any(|&i| selected[i]) {
-                FAST_PRINTF
-            } else if real && f.name == "snprintf" && !SNPRINTF_USERS.iter().any(|&i| selected[i]) {
-                if decimal {
-                    DECIMAL_SNPRINTF
-                } else {
-                    FAST_SNPRINTF
-                }
+        let (body, deps) = if console && f.name == "__rcc_output" {
+            CONSOLE_OUTPUT
+        } else if console && f.name == "__rcc_finish" {
+            CONSOLE_FINISH
+        } else if literal && f.name == "printf" {
+            if console { CONSOLE_PRINTF } else { FAST_PRINTF }
+        } else if simple_real && f.name == "snprintf" {
+            if decimal {
+                DECIMAL_SNPRINTF
             } else {
-                (f.body, f.deps)
-            };
-        bodies.push(body);
+                FAST_SNPRINTF
+            }
+        } else {
+            (f.body, f.deps)
+        };
+        let specialized = if console && identical && f.name == "printf" {
+            format.and_then(|text| printf::specialize(text, body.len()))
+        } else {
+            None
+        };
+        bodies.push(specialized.map_or(Cow::Borrowed(body), Cow::Owned));
+        // Normal termination runs callbacks first, then closes every
+        // open stream. Select this even for indirect calls from libc.
+        if matches!(f.name, "__rcc_output" | "__rcc_attach" | "freopen") {
+            let finish = FUNCTIONS
+                .binary_search_by_key(&"__rcc_finish", |f| f.name)
+                .unwrap();
+            if !selected[finish] {
+                selected[finish] = true;
+                work.push(finish);
+            }
+        }
         for &next in deps {
             if !selected[next] {
                 selected[next] = true;

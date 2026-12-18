@@ -679,6 +679,17 @@ impl Vm<'_> {
                     file.read(&mut self.mem[r])
                 })
             }
+            Sys::Terminal => {
+                use std::io::IsTerminal;
+                self.pop()?;
+                let fd = self.pop()?;
+                // VM output is captured. Only stdin can be interactive.
+                Ok(if fd == 0 && std::io::stdin().is_terminal() {
+                    0
+                } else {
+                    -1
+                })
+            }
             Sys::Seek => {
                 let how = self.pop()?;
                 let by = self.pop()?;

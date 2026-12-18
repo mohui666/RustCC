@@ -64,6 +64,12 @@ impl Rv<'_> {
                 }
                 self.add(SP, SP, 16);
             }
+            Terminal => {
+                self.pop(A2);
+                self.pop(A0);
+                self.imm(A1, 0x5401); // TCGETS
+                self.syscall(29);
+            }
             Read | Write | Seek => {
                 self.args(A0, 3);
                 self.syscall(match s {

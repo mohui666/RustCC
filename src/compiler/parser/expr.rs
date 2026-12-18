@@ -1245,6 +1245,7 @@ impl Compiler {
             "__write" => Some(Sys::Write),
             "__open" => Some(Sys::Open),
             "__close" => Some(Sys::Close),
+            "__rcc_terminal" if self.runtime => Some(Sys::Terminal),
             "__seek" => Some(Sys::Seek),
             "__delete" => Some(Sys::Delete),
             "__rename" => Some(Sys::Rename),
@@ -1268,7 +1269,12 @@ impl Compiler {
                 Sys::Read | Sys::Write | Sys::Open | Sys::Seek => 3,
                 Sys::Context => 5,
                 Sys::Spawn => 4,
-                Sys::Restore | Sys::Rename | Sys::WaitThread | Sys::Sleep | Sys::Unmap => 2,
+                Sys::Restore
+                | Sys::Rename
+                | Sys::Terminal
+                | Sys::WaitThread
+                | Sys::Sleep
+                | Sys::Unmap => 2,
                 Sys::Thread | Sys::Parallel | Sys::ThreadExit | Sys::Yield => 0,
                 Sys::GetFp
                 | Sys::Argc

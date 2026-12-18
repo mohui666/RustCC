@@ -31,7 +31,14 @@ typedef void (*__callback)(void);
 typedef int (*__cmp)(const void *, const void *);
 typedef struct { int quot, rem; } div_t;
 typedef struct { long quot, rem; } ldiv_t;
-typedef struct { int fd, eof, bad, push, temp, orientation, utf8; char *path; } FILE;
+typedef struct __file {
+    int fd,flags,mode,eof,bad,push,orientation,utf8,temp,owned;
+    char *path,*buffer;
+    size_t capacity,pos,end,used;
+    _Atomic unsigned long owner;
+    unsigned depth;
+    struct __file *next;
+} FILE;
 struct tm { int tm_sec,tm_min,tm_hour,tm_mday,tm_mon,tm_year,tm_wday,tm_yday,tm_isdst; };
 struct lconv {
     char *decimal_point,*thousands_sep,*grouping,*int_curr_symbol,*currency_symbol;
@@ -44,13 +51,14 @@ struct lconv {
 thread_local int __rcc_errno;
 int __rcc_utf8;
 _Atomic int __heap_lock;
-FILE __in, __out={1}, __err={2};
+FILE __in, __out={1,1}, __err={2,1,2};
+FILE *__streams;
+_Atomic int __streams_lock;
+char __input_buffer[1024],__output_buffer[1024];
 unsigned __seed=1;
 __handler __signals[32];
-__callback __callbacks[32];
-int __count;
-__callback __quick[32];
-int __nquick;
+struct __actions {__callback slots[32],*more;size_t count,capacity;_Atomic int lock;};
+struct __actions __normal,__quick;
 struct __alloc { size_t n,prev; };
 struct __links { struct __alloc *prev,*next; };
 struct __alloc *__arena,*__top,*__bins[32];
@@ -677,9 +685,46 @@ struct lconv *localeconv(void){
     memset(&__locale.int_frac_digits,127,14);return &__locale;
 }
 /*@*/
-int atexit(__callback callback){if(__count==32)return 1;__callbacks[__count++]=callback;return 0;}
+int __rcc_register(struct __actions *a,__callback fn){
+    size_t n;
+    __callback *p;
+    __rcc_lock(&a->lock);
+    n=a->count;
+    if(n<32)a->slots[n]=fn;
+    else{
+        if(n-32==a->capacity){
+            size_t cap=a->capacity?a->capacity*2:32;
+            if(cap>~0UL/sizeof(*p)||(p=realloc(a->more,cap*sizeof(*p)))==0){
+                a->lock=0;return 1;
+            }
+            a->more=p;a->capacity=cap;
+        }
+        a->more[n-32]=fn;
+    }
+    a->count=n+1;
+    a->lock=0;
+    return 0;
+}
 /*@*/
-void __rcc_finish(void){while(__count)__callbacks[--__count]();}
+void __rcc_run_actions(struct __actions *a){
+    for(;;){
+        size_t n;
+        __callback fn;
+        __rcc_lock(&a->lock);
+        if(!a->count){a->lock=0;return;}
+        n=--a->count;
+        fn=n<32?a->slots[n]:a->more[n-32];
+        a->lock=0;
+        fn();
+    }
+}
+/*@*/
+int atexit(__callback callback){return __rcc_register(&__normal,callback);}
+/*@*/
+void __rcc_finish(void){
+    __rcc_run_actions(&__normal);
+    __rcc_close_files();
+}
 /*@*/
 [[noreturn]] void exit(int status){__rcc_finish();__exit(status);}
 /*@*/
@@ -709,23 +754,171 @@ int raise(int n){
 /*@*/
 [[noreturn]] void longjmp(jmp_buf buf,int val){__restore(buf,val);}
 /*@*/
-void __assert_fail(char *text,char *file,int line){printf("%s:%d: assertion failed: %s\n",file,line,text);abort();}
+void __assert_fail(char *text,char *file,int line){fprintf(&__err,"%s:%d: assertion failed: %s\n",file,line,text);fflush(&__err);abort();}
+/*@*/
+int __rcc_ftry(FILE *f){
+    unsigned long id=__rcc_thread_id(),zero=0;
+    if(f->owner!=id&&!__rcc_atomic_compare(&f->owner,&zero,id))return 0;
+    ++f->depth;return 1;
+}
+/*@*/
+void __rcc_flock(FILE *f){
+    if(f)while(!__rcc_ftry(f))__rcc_yield();
+}
+/*@*/
+void __rcc_funlock(FILE *f){if(f&&!--f->depth)f->owner=0;}
+/*@*/
+void __rcc_prepare(FILE *f){
+    unsigned long scratch[16];
+    if(f->mode==2||f->capacity)return;
+    f->mode=__rcc_terminal(f->fd,scratch)==0;
+    if(f==&__in)f->buffer=__input_buffer;
+    else if(f==&__out)f->buffer=__output_buffer;
+    else if(f==&__err){f->mode=2;return;}
+    else f->buffer=(char *)(f+1);
+    f->capacity=1024;
+}
+/*@*/
+size_t __rcc_send(FILE *f,const char *p,size_t n){
+    size_t sent=0;
+    while(sent<n){
+        long k=__write(f->fd,p+sent,n-sent);
+        if(k==-4)continue;
+        if(k<=0){f->bad=1;__rcc_errno=k<0?-k:5;break;}
+        sent+=k;
+    }
+    return sent;
+}
+/*@*/
+int __rcc_drain(FILE *f){
+    size_t sent;
+    if(!f->used)return 0;
+    sent=__rcc_send(f,f->buffer,f->used);
+    f->used-=sent;
+    if(!f->used)return 0;
+    if(sent)memmove(f->buffer,f->buffer+sent,f->used);
+    return -1;
+}
+/*@*/
+int __rcc_flush_one(FILE *f,int line){
+    int status=0;
+    if(line){
+        if(!__rcc_ftry(f))return 0;
+    }else __rcc_flock(f);
+    if(!line||f->mode==1)status=__rcc_drain(f);
+    __rcc_funlock(f);return status;
+}
+/*@*/
+int __rcc_flush_all(int line){
+    FILE *p;
+    int status=0;
+    if(line){
+        if(__rcc_atomic_exchange(&__streams_lock,1))return 0;
+    }else __rcc_lock(&__streams_lock);
+    if(__rcc_flush_one(&__out,line)<0)status=-1;
+    if(__rcc_flush_one(&__err,line)<0)status=-1;
+    if(__rcc_flush_one(&__in,line)<0)status=-1;
+    for(p=__streams;p;p=p->next)if(__rcc_flush_one(p,line)<0)status=-1;
+    __streams_lock=0;return status;
+}
+/*@*/
+int fflush(FILE *f){return f?__rcc_flush_one(f,0):__rcc_flush_all(0);}
+/*@*/
+int __rcc_pushed(FILE *f){
+    unsigned c;
+    if(!f->push)return 0;
+    c=f->push-1;
+    if(f->orientation<=0||c<128)return 1;
+    return c<2048?2:c<65536?3:4;
+}
+/*@*/
+long __rcc_unread(FILE *f){return f->end-f->pos+__rcc_pushed(f);}
+/*@*/
+size_t __rcc_output(FILE *f,const char *s,size_t len){
+    size_t done=0,flush=0,k;
+    long pending;
+    if(!f->orientation)f->orientation=-1;
+    if(!(f->flags&3)){f->bad=1;__rcc_errno=9;return 0;}
+    if(f->end||f->push){
+        pending=__rcc_unread(f);
+        if(pending&&__seek(f->fd,-pending,1)<0){f->bad=1;return 0;}
+        f->end=f->pos=f->push=0;
+    }
+    __rcc_prepare(f);
+    if(!f->capacity)return __rcc_send(f,s,len);
+    if(f->mode==1){
+        flush=len;
+        while(flush&&s[flush-1]!='\n')--flush;
+    }
+    while(done<len){
+        size_t n=len-done;
+        if(!f->used&&n>=f->capacity){
+            k=n-n%f->capacity;
+            done+=__rcc_send(f,s+done,k);
+            if(done!=(len-n)+k)break;
+            continue;
+        }
+        k=f->capacity-f->used;
+        if(k>n)k=n;
+        if(done<flush&&k>flush-done)k=flush-done;
+        if(k==1)f->buffer[f->used]=s[done];
+        else if(k)memcpy(f->buffer+f->used,s+done,k);
+        f->used+=k;done+=k;
+        if((f->used==f->capacity||done==flush)&&__rcc_drain(f)<0){
+            if(k)done-=k;
+            break;
+        }
+    }
+    return done;
+}
 /*@*/
 size_t fwrite(const void *ptr,size_t width,size_t n,FILE *f){
-    const char *s=ptr;size_t len=width*n,done=0;long r;
-    if(!f->orientation)f->orientation=-1;
+    size_t done;
     if(!width||!n)return 0;
-    while(done<len){r=__write(f->fd,s+done,len-done>4096?4096:len-done);if(r<=0){f->bad=1;break;}done+=r;}
+    __rcc_flock(f);
+    if(n>~0UL/width){f->bad=1;done=0;}
+    else done=__rcc_output(f,ptr,width*n);
+    __rcc_funlock(f);
     return done/width;
 }
 /*@*/
-size_t fread(void *ptr,size_t width,size_t n,FILE *f){
-    char *s=ptr;size_t len=width*n,done=0;long r;
+size_t __rcc_input(FILE *f,char *s,size_t len){
+    size_t done=0,n;
+    long r;
     if(!f->orientation)f->orientation=-1;
-    if(!width||!n)return 0;
+    if((f->flags&3)==1){f->bad=1;__rcc_errno=9;return 0;}
+    if(f->used&&__rcc_drain(f)<0)return 0;
     if(f->push){*s=f->push-1;f->push=0;done++;}
-    while(done<len){r=__read(f->fd,s+done,len-done>4096?4096:len-done);
-        if(r==0){f->eof=1;break;}if(r<0){f->bad=1;break;}done+=r;}
+    __rcc_prepare(f);
+    while(done<len){
+        n=len-done;
+        if(f->pos<f->end){
+            if(n>f->end-f->pos)n=f->end-f->pos;
+            if(n==1)s[done]=f->buffer[f->pos];
+            else memcpy(s+done,f->buffer+f->pos,n);
+            f->pos+=n;done+=n;
+            continue;
+        }
+        if(f->eof)break;
+        if(f->mode)__rcc_flush_all(1);
+        if(n<f->capacity)r=__read(f->fd,f->buffer,f->capacity);
+        else r=__read(f->fd,s+done,n);
+        if(r==-4)continue;
+        if(!r){f->eof=1;break;}
+        if(r<0){f->bad=1;__rcc_errno=-r;break;}
+        if(n<f->capacity){f->pos=0;f->end=r;}
+        else done+=r;
+    }
+    return done;
+}
+/*@*/
+size_t fread(void *ptr,size_t width,size_t n,FILE *f){
+    size_t done;
+    if(!width||!n)return 0;
+    __rcc_flock(f);
+    if(n>~0UL/width){f->bad=1;done=0;}
+    else done=__rcc_input(f,ptr,width*n);
+    __rcc_funlock(f);
     return done/width;
 }
 /*@*/
@@ -741,78 +934,200 @@ int getc(FILE *f){return fgetc(f);}
 /*@*/
 int getchar(void){return fgetc(&__in);}
 /*@*/
-int ungetc(int c,FILE *f){if(f->push||c==-1)return -1;if(!f->orientation)f->orientation=-1;f->push=(unsigned char)c+1;f->eof=0;return (unsigned char)c;}
+int __rcc_unlocked_ungetc(int c,FILE *f){if(f->push||c==-1)return -1;if(!f->orientation)f->orientation=-1;f->push=(unsigned char)c+1;f->eof=0;return (unsigned char)c;}
+/*@*/
+int ungetc(int c,FILE *f){
+    int result;__rcc_flock(f);
+    result=__rcc_unlocked_ungetc(c,f);
+    __rcc_funlock(f);return result;
+}
 /*@*/
 int fputs(const char *s,FILE *f){size_t n=strlen(s);return fwrite(s,1,n,f)==n?0:-1;}
 /*@*/
-int puts(const char *s){if(fputs(s,&__out)<0)return -1;return putchar('\n');}
+int __rcc_unlocked_puts(const char *s){if(fputs(s,&__out)<0)return -1;return putchar('\n');}
 /*@*/
-char *fgets(char *s,int n,FILE *f){
+int puts(const char *s){
+    int result;__rcc_flock(&__out);
+    result=__rcc_unlocked_puts(s);
+    __rcc_funlock(&__out);return result;
+}
+/*@*/
+char *__rcc_unlocked_fgets(char *s,int n,FILE *f){
     int i=0,c;
-    while(i+1<n){c=fgetc(f);if(c==-1){if(i==0)return 0;break;}s[i++]=c;if(c=='\n')break;}
+    while(i+1<n){c=fgetc(f);if(c==-1){if(i==0||f->bad)return 0;break;}s[i++]=c;if(c=='\n')break;}
     s[i]=0;return s;
 }
 /*@*/
+char *fgets(char *s,int n,FILE *f){
+    char *result;__rcc_flock(f);
+    result=__rcc_unlocked_fgets(s,n,f);
+    __rcc_funlock(f);return result;
+}
 /*@*/
-int ferror(FILE *f){return f->bad;}
 /*@*/
-int feof(FILE *f){return f->eof;}
+int ferror(FILE *f){
+    int bad;__rcc_flock(f);bad=f->bad;__rcc_funlock(f);return bad;
+}
 /*@*/
-void clearerr(FILE *f){f->bad=f->eof=0;}
+int feof(FILE *f){
+    int end;__rcc_flock(f);end=f->eof;__rcc_funlock(f);return end;
+}
 /*@*/
-int fflush(FILE *f){return f&&f->bad?-1:0;}
+void clearerr(FILE *f){__rcc_flock(f);f->bad=f->eof=0;__rcc_funlock(f);}
 /*@*/
-int setvbuf(FILE *f,char *buf,int mode,size_t n){if(mode<0||mode>2)return -1;return 0;}
+int setvbuf(FILE *f,char *buf,int mode,size_t n){
+    int own=0;
+    if((unsigned)mode>2)return -1;
+    if(mode==2){buf=0;n=0;}
+    else if(!buf){
+        if(!n)n=1024;
+        buf=malloc(n);if(!buf)return -1;
+        own=1;
+    }else if(!n)return -1;
+    __rcc_flock(f);
+    if(f->owned)free(f->buffer);
+    f->owned=own;f->mode=mode;f->buffer=buf;f->capacity=n;
+    __rcc_funlock(f);return 0;
+}
 /*@*/
 void setbuf(FILE *f,char *buf){setvbuf(f,buf,buf?0:2,1024);}
 /*@*/
+FILE *__rcc_attach(int fd,int flags,char *path,int temp){
+    FILE *f=calloc(1,sizeof(FILE)+1024);
+    if(!f){
+        __close(fd);if(temp)__delete(path);free(path);return 0;
+    }
+    f->fd=fd;f->flags=flags;f->path=path;f->temp=temp;
+    __rcc_lock(&__streams_lock);
+    f->next=__streams;__streams=f;
+    __streams_lock=0;return f;
+}
+/*@*/
+int __rcc_open_file(const char *path,const char *mode,int *flags){
+    int fd;
+    if(!path||!mode||!*mode)return -1;
+    *flags=strchr(mode,'+')?2:(*mode=='r'?0:1);
+    if(*mode=='w')*flags|=64|512;
+    else if(*mode=='a')*flags|=64|1024;
+    else if(*mode!='r')return -1;
+    if(*mode=='w'&&strchr(mode,'x'))*flags|=128;
+    fd=__open(path,*flags,0666);
+    if(fd<0){__rcc_errno=-fd;return -1;}
+    if((*flags&1024)&&(*flags&3)==1)__seek(fd,0,2);
+    else if(*flags&1024)__seek(fd,0,0);
+    return fd;
+}
+/*@*/
 FILE *fopen(const char *path,const char *mode){
-    int flags,fd;FILE *fp;
-    if(!mode||!*mode)return 0;
-    flags=strchr(mode,'+')?2:(*mode=='r'?0:1);
-    if(*mode=='w')flags|=64|512;else if(*mode=='a')flags|=64|1024;else if(*mode!='r')return 0;
-    if(*mode=='w'&&strchr(mode,'x'))flags|=128;
-    fd=__open(path,flags,0666);
-    if(fd<0){__rcc_errno=-fd;return 0;}
-    fp=calloc(1,sizeof(FILE));if(!fp){__close(fd);return 0;}
-    fp->fd=fd;return fp;
+    int flags,fd=__rcc_open_file(path,mode,&flags);
+    char *name;
+    if(fd<0)return 0;
+    name=strdup(path);
+    if(!name){__close(fd);return 0;}
+    return __rcc_attach(fd,flags,name,0);
+}
+/*@*/
+int __rcc_detach(FILE *f){
+    int status=__rcc_drain(f);
+    if(__close(f->fd)<0)status=-1;
+    if(f->temp&&__delete(f->path)<0)status=-1;
+    if(f->owned)free(f->buffer);
+    free(f->path);
+    f->fd=-1;
+    f->buffer=f->path=0;
+    f->pos=f->end=f->capacity=f->used=0;
+    f->owned=f->temp=f->push=f->eof=f->bad=f->mode=f->orientation=f->utf8=0;
+    return status;
+}
+/*@*/
+void __rcc_dispose(FILE *f){
+    FILE **p;
+    if(f!=&__in&&f!=&__out&&f!=&__err){
+        p=&__streams;
+        while(*p&&*p!=f)p=&(*p)->next;
+        if(*p)*p=f->next;
+        free(f);
+    }
 }
 /*@*/
 int fclose(FILE *f){
-    int status=__close(f->fd);
-    if(f->temp){__delete(f->path);free(f->path);}
-    if(f!=&__in&&f!=&__out&&f!=&__err)free(f);
-    return status<0?-1:0;
+    int status;
+    __rcc_lock(&__streams_lock);
+    __rcc_flock(f);
+    status=__rcc_detach(f);
+    __rcc_funlock(f);
+    __rcc_dispose(f);
+    __streams_lock=0;
+    return status;
+}
+/*@*/
+void __rcc_close_files(void){
+    FILE *p;
+    __rcc_lock(&__streams_lock);
+    while(__streams){
+        p=__streams;
+        __rcc_flock(p);__rcc_detach(p);__rcc_funlock(p);
+        __rcc_dispose(p);
+    }
+    __streams_lock=0;
+    fflush(&__out);fflush(&__err);fflush(&__in);
 }
 /*@*/
 FILE *freopen(const char *name,const char *mode,FILE *f){
-    FILE *p;
-    __close(f->fd);
-    if(f->temp){__delete(f->path);free(f->path);f->temp=0;f->path=0;}
-    p=fopen(name,mode);if(!p)return 0;*f=*p;free(p);return f;
-}
-/*@*/
-int __rcc_pushed(FILE *f){
-    unsigned c;
-    if(!f->push)return 0;
-    c=f->push-1;
-    if(f->orientation<=0||c<128)return 1;
-    return c<2048?2:c<65536?3:4;
+    char *path;
+    int temp,flags,fd;
+    __rcc_lock(&__streams_lock);
+    __rcc_flock(f);
+    temp=!name&&f->temp;
+    path=name?strdup(name):f->path;
+    if(!name){f->path=0;f->temp=0;}
+    __rcc_detach(f);
+    fd=__rcc_open_file(path,mode,&flags);
+    if(fd<0){
+        if(temp)__delete(path);
+        free(path);__rcc_funlock(f);__rcc_dispose(f);__streams_lock=0;
+        return 0;
+    }
+    f->fd=fd;f->flags=flags;f->temp=temp;f->path=path;
+    __rcc_funlock(f);__streams_lock=0;
+    return f;
 }
 /*@*/
 int fseek(FILE *f,long pos,int origin){
-    long result;
-    if(origin==1)pos-=__rcc_pushed(f);
-    result=__seek(f->fd,pos,origin);if(result<0)return -1;f->eof=f->push=0;return 0;
+    long pending,result=-1;
+    __rcc_flock(f);
+    if(__rcc_drain(f)==0){
+        pending=origin==1?__rcc_unread(f):0;
+        if(pos>=(-9223372036854775807L-1)+pending)result=__seek(f->fd,pos-pending,origin);
+        if(result>=0){f->eof=f->push=0;f->pos=f->end=0;}
+        else __rcc_errno=-result;
+    }
+    __rcc_funlock(f);
+    return result<0?-1:0;
 }
 /*@*/
-long ftell(FILE *f){long pos=__seek(f->fd,0,1);return pos<0?-1:pos-__rcc_pushed(f);}
+long ftell(FILE *f){
+    long pos;
+    __rcc_flock(f);
+    pos=__seek(f->fd,0,f->used&&(f->flags&1024)?2:1);
+    if(pos<0){__rcc_errno=-pos;pos=-1;}
+    else if(f->used>9223372036854775807L-pos){__rcc_errno=75;pos=-1;}
+    else pos=pos+(long)f->used-__rcc_unread(f);
+    __rcc_funlock(f);
+    return pos;
+}
 /*@*/
 int fgetpos(FILE *f,fpos_t *p){*p=ftell(f);return *p<0?-1:0;}
 /*@*/
 int fsetpos(FILE *f,const fpos_t *p){return fseek(f,*p,0);}
 /*@*/
-void rewind(FILE *f){fseek(f,0,0);clearerr(f);}
+void __rcc_unlocked_rewind(FILE *f){fseek(f,0,0);clearerr(f);}
+/*@*/
+void rewind(FILE *f){
+    __rcc_flock(f);
+    __rcc_unlocked_rewind(f);
+    __rcc_funlock(f);
+}
 /*@*/
 int remove(const char *p){return __delete(p)<0?-1:0;}
 /*@*/
@@ -841,15 +1156,24 @@ char *tmpnam(char *out){
 }
 /*@*/
 FILE *tmpfile(void){
-    FILE *f;char *name=malloc(1024);int fd;
+    char *name=malloc(1024);int fd;
     if(!name)return 0;
     do{tmpnam(name);fd=__open(name,2|64|128,0600);}while(fd==-17);
     if(fd<0){free(name);return 0;}
-    f=calloc(1,sizeof(FILE));if(!f){__close(fd);__delete(name);free(name);return 0;}
-    f->temp=1;f->path=name;f->fd=fd;return f;
+    return __rcc_attach(fd,2,name,1);
 }
 /*@*/
-void perror(const char *s){if(s&&*s){fputs(s,&__err);fputs(": ",&__err);}fputs(strerror(__rcc_errno),&__err);fputc('\n',&__err);}
+void __rcc_unlocked_perror(const char *s){
+    int code=__rcc_errno;
+    if(s&&*s){fputs(s,&__err);fputs(": ",&__err);}
+    fputs(strerror(code),&__err);fputc('\n',&__err);
+}
+/*@*/
+void perror(const char *s){
+    __rcc_flock(&__err);
+    __rcc_unlocked_perror(s);
+    __rcc_funlock(&__err);
+}
 /*@*/
 int __rcc_round_up(int negative,int guard,int sticky,int odd){
     int mode=fegetround();
@@ -1008,7 +1332,7 @@ int __rcc_decimal_text(char *dst,double v,int fmt,int precision,int alt,int neg)
 /*@*/
 int __rcc_write_span(FILE *f,char *dest,size_t cap,int n,const char *s,int len){
     if(n<0||len<0||len>2147483647-n)return -1;
-    if(f){if(fwrite(s,1,len,f)!=len)return -1;}
+    if(f){if(__rcc_output(f,s,len)!=len)return -1;}
     else if(n<cap)memcpy(dest+n,s,len<cap-n?len:cap-n);
     return n+len;
 }
@@ -1020,13 +1344,13 @@ int __rcc_pad(FILE *f,char *dest,size_t cap,int n,int c,int count){
     memset(buf,c,sizeof buf);
     while(count){
         k=count>128?128:count;
-        if(fwrite(buf,1,k,f)!=k)return -1;
+        if(__rcc_output(f,buf,k)!=k)return -1;
         n+=k;count-=k;
     }
     return n;
 }
 /*@*/
-int __format(FILE *stream,char *dest,const char *fmt,va_list ap,size_t cap){
+int __rcc_unlocked_format(FILE *stream,char *dest,const char *fmt,va_list ap,size_t cap){
     int n=0,i,width,prec,base,len,left,zero,sign,space,alt,wide,negative,extra,zeros;
     int tail,split;
     char buf[1450],prefix[4],c,*s,*digits;
@@ -1143,12 +1467,47 @@ int __format(FILE *stream,char *dest,const char *fmt,va_list ap,size_t cap){
     return n;
 }
 /*@*/
+int __format(FILE *stream,char *dest,const char *fmt,va_list ap,size_t cap){
+    int result;__rcc_flock(stream);
+    result=__rcc_unlocked_format(stream,dest,fmt,ap,cap);
+    __rcc_funlock(stream);return result;
+}
+/*@*/
+int __rcc_console_flush(void){
+    size_t n=__out.used;
+    __out.used=0;
+    return __rcc_send(&__out,__output_buffer,n)==n?0:-1;
+}
+/*@*/
+void __rcc_console_finish(void){__rcc_console_flush();}
+/*@*/
+size_t __rcc_console_output(FILE *f,const char *s,size_t len){
+    unsigned long scratch[16];
+    size_t at=0,used=f->used;
+    if(!f->capacity){
+        f->mode=__rcc_terminal(1,scratch)==0;
+        f->capacity=1024;
+    }
+    while(at<len){
+        char c=s[at];
+        __output_buffer[used++]=c;
+        if(used==1024||(c=='\n'&&f->mode)){
+            if(__rcc_send(f,__output_buffer,used)!=used){f->used=0;return at;}
+            used=0;
+        }
+        at++;
+    }
+    f->used=used;
+    return len;
+}
+/*@*/
 int __rcc_literal_printf(const char *fmt,...){
     va_list args=__rcc_va();
     char buf[72],*s,c,*digits;
     int wide,base,k,n=0;
     unsigned long u;
     long v;
+    __rcc_flock(&__out);
     while(*fmt){
         if(*fmt!='%'){
             s=(char *)fmt;while(*fmt&&*fmt!='%')fmt++;
@@ -1177,9 +1536,10 @@ int __rcc_literal_printf(const char *fmt,...){
                 args-=8;
             }
         }
-        if(fwrite(s,1,k,&__out)!=k)return -1;
+        if(__rcc_output(&__out,s,k)!=k){n=-1;break;}
         n+=k;
     }
+    __rcc_funlock(&__out);
     return n;
 }
 /*@*/
@@ -1249,7 +1609,7 @@ int __rcc_scan_set(const char *s,const char *end,const wchar_t *wide,int ch){
     return 0;
 }
 /*@*/
-int __scan(FILE *file,const char *str,const char *fmt,va_list ap,const wchar_t *wstr,const wchar_t *wfmt){
+int __rcc_unlocked_scan(FILE *file,const char *str,const char *fmt,va_list ap,const wchar_t *wstr,const wchar_t *wfmt){
     int ch,n=0,count=0,suppress,wide,width,i,base,c,negate=0,ok;
     const char *start=fmt,*set=0;
     const wchar_t *wset=0;
@@ -1341,6 +1701,12 @@ int __scan(FILE *file,const char *str,const char *fmt,va_list ap,const wchar_t *
     }
     if(file&&ch>=0){if(wfmt)ungetwc(ch,file);else ungetc(ch,file);}
     return !count&&ch<0&&*fmt?-1:count;
+}
+/*@*/
+int __scan(FILE *file,const char *str,const char *fmt,va_list ap,const wchar_t *wstr,const wchar_t *wfmt){
+    int result;__rcc_flock(file);
+    result=__rcc_unlocked_scan(file,str,fmt,ap,wstr,wfmt);
+    __rcc_funlock(file);return result;
 }
 /*@*/
 int scanf(const char *fmt,...){return __scan(&__in,0,fmt,__rcc_va(),0,0);}
@@ -1688,9 +2054,9 @@ int timespec_get(struct timespec *t,int base){
     return base==1&&t&&__rcc_now(t)==0?base:0;
 }
 /*@*/
-int at_quick_exit(__callback f){if(__nquick==32)return 1;__quick[__nquick++]=f;return 0;}
+int at_quick_exit(__callback f){return __rcc_register(&__quick,f);}
 /*@*/
-[[noreturn]] void quick_exit(int status){while(__nquick)__quick[--__nquick]();__exit(status);}
+[[noreturn]] void quick_exit(int status){__rcc_run_actions(&__quick);__exit(status);}
 /*@*/
 char *strndup(const char *s,size_t n){
     char *p;size_t i=0;while(i<n&&s[i])i++;
@@ -2281,63 +2647,98 @@ double rootn(double x,long n){
 double compoundn(double x,long n){if(x< -1)return __rcc_nan;if(fabs(x)<1e-8)return exp(n*log1p(x));return pown(1+x,n);}
 
 /*@*/
-int fwide(FILE *f,int mode){
+int __rcc_unlocked_fwide(FILE *f,int mode){
     if(!f->orientation&&mode){f->orientation=mode>0?1:-1;f->utf8=__rcc_utf8;}
     return f->orientation;
 }
 /*@*/
-wint_t fgetwc(FILE *f){
+int fwide(FILE *f,int mode){
+    int result;__rcc_flock(f);
+    result=__rcc_unlocked_fwide(f,mode);
+    __rcc_funlock(f);return result;
+}
+/*@*/
+wint_t __rcc_unlocked_fgetwc(FILE *f){
     int c;char b;mbstate_t st=0;size_t k;wchar_t w;
-    if(fwide(f,1)<0)return ~0U;
+    if(__rcc_unlocked_fwide(f,1)<0)return ~0U;
     if(f->push){c=f->push-1;f->push=0;return c;}
     do{
-        c=fgetc(f);
-        if(c<0){
+        if(!__rcc_input(f,&b,1)){
             if(st){__rcc_errno=84;f->bad=1;}
             return ~0U;
         }
-        b=c;k=__rcc_decode(&w,&b,1,&st,f->utf8);
+        k=__rcc_decode(&w,&b,1,&st,f->utf8);
     }while(k==(size_t)-2);
     if(k==(size_t)-1){f->bad=1;return ~0U;}
     return w;
+}
+/*@*/
+wint_t fgetwc(FILE *f){
+    wint_t result;__rcc_flock(f);
+    result=__rcc_unlocked_fgetwc(f);
+    __rcc_funlock(f);return result;
 }
 /*@*/
 wint_t getwc(FILE *f){return fgetwc(f);}
 /*@*/
 wint_t getwchar(void){return fgetwc(&__in);}
 /*@*/
-wint_t fputwc(wchar_t c,FILE *f){
+wint_t __rcc_unlocked_fputwc(wchar_t c,FILE *f){
     char b[4];size_t k;
-    if(fwide(f,1)<0)return ~0U;
+    if(__rcc_unlocked_fwide(f,1)<0)return ~0U;
     k=__rcc_encode(b,c,f->utf8);
     if(k==(size_t)-1){f->bad=1;return ~0U;}
-    return fwrite(b,1,k,f)==k?(wint_t)c:~0U;
+    return __rcc_output(f,b,k)==k?(wint_t)c:~0U;
+}
+/*@*/
+wint_t fputwc(wchar_t c,FILE *f){
+    wint_t result;__rcc_flock(f);
+    result=__rcc_unlocked_fputwc(c,f);
+    __rcc_funlock(f);return result;
 }
 /*@*/
 wint_t putwc(wchar_t c,FILE *f){return fputwc(c,f);}
 /*@*/
 wint_t putwchar(wchar_t c){return fputwc(c,&__out);}
 /*@*/
-wint_t ungetwc(wint_t c,FILE *f){
-    if(c==~0U||fwide(f,1)<0||f->push||c>(f->utf8?0x10ffffU:127U)||c-0xd800U<0x800U)return ~0U;
+wint_t __rcc_unlocked_ungetwc(wint_t c,FILE *f){
+    if(c==~0U||__rcc_unlocked_fwide(f,1)<0||f->push||c>(f->utf8?0x10ffffU:127U)||c-0xd800U<0x800U)return ~0U;
     f->push=c+1;f->eof=0;return c;
 }
 /*@*/
-wchar_t *fgetws(wchar_t *s,int n,FILE *f){
+wint_t ungetwc(wint_t c,FILE *f){
+    wint_t result;__rcc_flock(f);
+    result=__rcc_unlocked_ungetwc(c,f);
+    __rcc_funlock(f);return result;
+}
+/*@*/
+wchar_t *__rcc_unlocked_fgetws(wchar_t *s,int n,FILE *f){
     int i=0;wint_t c;
-    if(n<=0||fwide(f,1)<0)return 0;
+    if(n<=0||__rcc_unlocked_fwide(f,1)<0)return 0;
     while(i+1<n){
-        c=fgetwc(f);
+        c=__rcc_unlocked_fgetwc(f);
         if(c==~0U){if(f->bad||!i)return 0;break;}
         s[i++]=c;if(c=='\n')break;
     }
     s[i]=0;return s;
 }
 /*@*/
-int fputws(const wchar_t *s,FILE *f){
+wchar_t *fgetws(wchar_t *s,int n,FILE *f){
+    wchar_t *result;__rcc_flock(f);
+    result=__rcc_unlocked_fgetws(s,n,f);
+    __rcc_funlock(f);return result;
+}
+/*@*/
+int __rcc_unlocked_fputws(const wchar_t *s,FILE *f){
     if(fwide(f,1)<0)return -1;
-    while(*s)if(fputwc(*s++,f)==~0U)return -1;
+    while(*s)if(__rcc_unlocked_fputwc(*s++,f)==~0U)return -1;
     return 0;
+}
+/*@*/
+int fputws(const wchar_t *s,FILE *f){
+    int result;__rcc_flock(f);
+    result=__rcc_unlocked_fputws(s,f);
+    __rcc_funlock(f);return result;
 }
 /*@*/
 char *__rcc_numeric_prefix(const wchar_t *s){
@@ -2377,7 +2778,7 @@ int __rcc_wemit(FILE *f,wchar_t *dst,size_t cap,size_t i,wchar_t c){
     dst[i]=c;return 1;
 }
 /*@*/
-int __rcc_wformat(FILE *f,wchar_t *dst,size_t cap,const wchar_t *fmt,va_list ap){
+int __rcc_unlocked_wformat(FILE *f,wchar_t *dst,size_t cap,const wchar_t *fmt,va_list ap){
     size_t n=0,i,used;
     int len,width,prec,left,modifier,idx,multibyte;
     mbstate_t state=0;
@@ -2463,6 +2864,12 @@ int __rcc_wformat(FILE *f,wchar_t *dst,size_t cap,const wchar_t *fmt,va_list ap)
     if(!f)dst[n]=0;return n;
 }
 /*@*/
+int __rcc_wformat(FILE *f,wchar_t *dst,size_t cap,const wchar_t *fmt,va_list ap){
+    int result;__rcc_flock(f);
+    result=__rcc_unlocked_wformat(f,dst,cap,fmt,ap);
+    __rcc_funlock(f);return result;
+}
+/*@*/
 int fwprintf(FILE *f,const wchar_t *fmt,...){return __rcc_wformat(f,0,0,fmt,__rcc_va());}
 /*@*/
 int wprintf(const wchar_t *fmt,...){return __rcc_wformat(&__out,0,0,fmt,__rcc_va());}
@@ -2475,13 +2882,19 @@ int vwprintf(const wchar_t *fmt,va_list ap){return __rcc_wformat(&__out,0,0,fmt,
 /*@*/
 int vswprintf(wchar_t *dst,size_t cap,const wchar_t *fmt,va_list ap){return __rcc_wformat(0,dst,cap,fmt,ap);}
 /*@*/
-int __rcc_wscan(FILE *f,const wchar_t *s,const wchar_t *fmt,va_list ap){
+int __rcc_unlocked_wscan(FILE *f,const wchar_t *s,const wchar_t *fmt,va_list ap){
     int n;char *format;size_t i;
     if(f&&fwide(f,1)<0)return -1;
     format=malloc(wcslen(fmt)+1);if(!format)return -1;
     for(i=0;fmt[i];i++)format[i]=(unsigned)fmt[i]<128?fmt[i]:iswspace(fmt[i])?32:127;
     format[i]=0;
     n=__scan(f,0,format,ap,s,fmt);free(format);return n;
+}
+/*@*/
+int __rcc_wscan(FILE *f,const wchar_t *s,const wchar_t *fmt,va_list ap){
+    int result;__rcc_flock(f);
+    result=__rcc_unlocked_wscan(f,s,fmt,ap);
+    __rcc_funlock(f);return result;
 }
 /*@*/
 int fwscanf(FILE *f,const wchar_t *fmt,...){return __rcc_wscan(f,0,fmt,__rcc_va());}

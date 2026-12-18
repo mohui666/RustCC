@@ -67,6 +67,10 @@ impl Arm<'_> {
                     self.emit(0x9b020400);
                 }
             }
+            Terminal => {
+                self.args(0, 2);
+                self.import("tcgetattr");
+            }
             Read | Write | Seek => {
                 self.args(0, 3);
                 self.import(match s {

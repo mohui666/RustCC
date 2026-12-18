@@ -272,7 +272,11 @@ impl Encoder {
         self.functions.push((at, id));
     }
     fn global(&mut self, n: usize) {
-        self.raw(&[0x48, 0x8d, 0x05]);
+        self.raw(&[0x48, 0x8d]);
+        self.rip_operand(n);
+    }
+    fn rip_operand(&mut self, n: usize) {
+        self.raw(&[0x05]); // register zero, RIP-relative, disp32 last
         let at = self.hole();
         self.globals.push((at, n));
     }
@@ -349,7 +353,7 @@ impl Encoder {
             if let Some((pos, slot, k)) = destination
                 && pos == pc
             {
-                self.store_to_frame(slot, k, top_in_rax);
+                self.store_to(slot, k, top_in_rax);
                 pc += 2;
                 destination = None;
                 top_in_rax = false;
@@ -396,16 +400,24 @@ impl Encoder {
                     top_in_rax = true;
                     continue;
                 }
-                if let Addr(slot) = op
-                    && destination.is_none()
+                if let Global(base) = op
+                    && let Some(&Load(k)) = f.ops.get(pc + 1)
                 {
+                    self.load_opcode(k);
+                    self.rip_operand(base);
+                    self.raw(&[0x50]);
+                    top_in_rax = true;
+                    pc += 2;
+                    continue;
+                }
+                if matches!(op, Addr(_) | Global(_)) && destination.is_none() {
                     if self.constant_store(&f.ops[pc..]) {
                         pc += 4;
                         top_in_rax = false;
                         continue;
                     }
                     if let Some((offset, k)) = Self::local_destination(&f.ops[pc + 1..]) {
-                        destination = Some((pc + 1 + offset, slot, k));
+                        destination = Some((pc + 1 + offset, op, k));
                         pc += 1;
                         top_in_rax = false;
                         continue;
@@ -991,6 +1003,10 @@ impl Encoder {
                 self.syscall(201, 13);
             }
             Shell => self.shell(),
+            Terminal => {
+                self.raw(&[0x5a, 0x5f, 0xbe, 1, 0x54, 0, 0]); // ioctl(fd, TCGETS, scratch)
+                self.syscall(16, 54);
+            }
             Read | Write | Open | Seek => {
                 self.raw(&[0x5a, 0x5e, 0x5f]);
                 match s {

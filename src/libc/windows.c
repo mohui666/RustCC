@@ -8,6 +8,7 @@ int VirtualFree(void *,U,DWORD);
 void ExitProcess(int);
 void ExitThread(int);
 long GetStdHandle(int);
+int GetConsoleMode(long,unsigned *);
 int ReadFile(long,void *,unsigned,unsigned *,void *);
 int WriteFile(long,const void *,unsigned,unsigned *,void *);
 long CreateFileW(const W *,unsigned,unsigned,void *,unsigned,unsigned,void *);
@@ -113,6 +114,9 @@ struct Startup *win_args(void){
 }
 long win_handle(int fd){
     return (unsigned)fd<=2?GetStdHandle(-10-fd):fd;
+}
+long win_terminal(int fd,void *scratch){
+    return GetConsoleMode(win_handle(fd),scratch)?0:-1;
 }
 long win_read(int fd,void *p,U n){
     unsigned count=0;

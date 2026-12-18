@@ -137,7 +137,13 @@ fn language_matrix() -> Result {
                         let Some((n, row)) = next else { break };
                         results.push(check(n, row, &dir)?);
                     }
-                    fs::remove_dir(dir)?;
+                    // A failing file case may leave output behind. Preserve
+                    // the actual failure instead of masking it with ENOTEMPTY.
+                    if results.iter().any(|c| c.issue.is_some()) {
+                        fs::remove_dir_all(dir)?;
+                    } else {
+                        fs::remove_dir(dir)?;
+                    }
                     Ok(results)
                 })
             })
