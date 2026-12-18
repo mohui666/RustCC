@@ -37,6 +37,7 @@ mod wide;
 #[derive(Clone, Copy, Debug)]
 enum Loc {
     Alias,
+    Inferring,
     Constant(i64),
     Frozen(Op, usize),
     Local(usize),
@@ -47,6 +48,7 @@ enum Loc {
 }
 #[derive(Clone, Copy, Debug)]
 struct Symbol {
+    register: bool,
     readonly: bool,
     ty: T,
     loc: Loc,
@@ -59,6 +61,7 @@ struct Frozen {
 }
 #[derive(Clone, Copy, Debug)]
 struct Expr {
+    register: bool,
     must_use: u32,
     call_at: u32,
     readonly: bool,
@@ -69,6 +72,7 @@ struct Expr {
 }
 fn val(ty: T) -> Expr {
     Expr {
+        register: false,
         must_use: 0,
         call_at: 0,
         ty,
@@ -80,6 +84,7 @@ fn val(ty: T) -> Expr {
 }
 fn place(ty: T) -> Expr {
     Expr {
+        register: false,
         must_use: 0,
         call_at: 0,
         ty,

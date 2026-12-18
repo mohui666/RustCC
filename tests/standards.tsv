@@ -502,3 +502,34 @@ scan consumes only the matching prefix	7.23.6.2, 7.23.10	run	#include <stdio.h>\
 scan special real and radix limits	7.23.6.2	run	#include <stdio.h>\n#include <math.h>\nint main(){double a,b,c,d;int n;char t;return sscanf("-InfINity NaN(user_1) +.25E+1 0x.FeP3x","%lf %le %lG %la%n%c",&a,&b,&c,&d,&n,&t)!=5||!isinf(a)||a>0||!isnan(b)||c!=2.5||d!=7.9375||n!=37||t!='x'||sscanf("0x.p1","%lf",&a)!=0;}
 long wide input and scanset	7.31.2.2	run	#include <wchar.h>\nint main(){wchar_t s[4130],w[8];int n;double d;unsigned x;wmemset(s,L'0',4096);wcscpy(s+4096,L"7.75甲乙! Ff");return swscanf(s,L"%lf%n%l[甲乙]!%X",&d,&n,w,&x)!=3||d!=7.75||n!=4100||wcscmp(w,L"甲乙")||x!=255;}
 wide printing long specifications	7.31.2.1	run	#include <wchar.h>\nint main(){wchar_t fmt[256],buf[520];int n;fmt[0]=L'%';wmemset(fmt+1,L'+',200);wcscpy(fmt+201,L"0513d%n");if(swprintf(buf,520,fmt,42,&n)!=513||n!=513||buf[0]!=L'+'||wcscmp(buf+510,L"042"))return 1;return swprintf(buf,4,L"%*ls",2147483647,L"a")>=0||swprintf(buf,4,L"%2147483648d",42)>=0;}
+storage class combinations	6.7.2, 6.7.10	run	static auto (v)=4.0; int f(register int a){register constexpr int k=2;auto int b=a+1;register auto u=b+k;return u;}int main(){return f(1)!=v;}
+auto has one initializer evaluation	6.7.10	run	int calls;int find(){return ++calls;}int main(){auto ((value))=find()?17:find();static auto used=6;auto a=&used;auto f=find;return value!=17||calls!=1||*a!=6||f()!=2;}
+auto inferred atomic scalar and array conversion	6.7.10	run	#include <stdatomic.h>\nint main(){int xs[]={11,42};auto p=xs;_Atomic auto x=p[0];return atomic_fetch_add(&x,p[1])!=11||x!=53;}
+register qualifier stops at indirection	6.7.2, 6.5.4.2	run	struct X{int a;};int main(){struct X s={7};register struct X *p=&s;register int a[4];return &p->a!=&s.a||sizeof a!=4*sizeof(int);}
+compile time index of inferred array	6.7.11	run	enum{N=8};int main(){int n=0;int a[]={[2*N+1]=++n,[N]=++n};return sizeof(a)/sizeof(*a)!=18||a[5]||a[N]+a[17]!=3||n!=2;}
+inferred array respects aggregate braces	6.7.11	run	int main(){int m[][2]={1,2,{3},4,5};int n[][2]={{1,2},3,4};return sizeof m!=6*sizeof(int)||m[1][0]!=3||m[1][1]!=0||m[2][1]!=5||sizeof n!=4*sizeof(int)||n[1][0]!=3;}
+constant strings with braces	6.7.2, 6.7.11	run	constexpr char text[]={"rust" "cc",};constexpr unsigned char u[]={u8"hi"};static_assert(sizeof text==7&&sizeof u==3);int main(){return text[4]!='c'||text[6]||u[1]!='i';}
+array compound literal bounds and storage	6.5.3.6	run	#include <stdint.h>\nint main(){int n=0;int *p=(alignas(128) int[]){[1+2]=7,[1]=4};int k=sizeof(int[]){1,++n,3};return (uintptr_t)p%128||p[3]!=7||p[1]!=4||p[2]||k!=3*sizeof(int)||n||sizeof(char[]){"abc"}!=4;}
+nested completed array addresses	6.5.3.6, 6.7.11	run	int *p=(int[]){[3]=12};int main(){int n=1,a[]={sizeof(*a),(int[]){6,++n}[1],(int[]){[1]=9}[1]};return a[0]!=sizeof(int)||a[1]!=2||a[2]!=9||n!=2||p[3]!=12;}
+thread local literal and inferred object	6.5.3.6, 6.7.10	run	#include <threads.h>\nthread_local auto value=4;int *get(){return &(thread_local static int){3};}int worker(void *p){if(get()==p||++*get()!=4||++value!=5)return 1;return *get()==4?0:2;}int main(){*get()=20;value=18;thrd_t t;int r;return thrd_create(&t,worker,get())||thrd_join(t,&r)||r||*get()!=20||value!=18;}
+conflicting linkage specifiers	6.7.2	reject	static extern int x;int main(){}	conflicting storage-class
+repeated storage class	6.7.2	reject	typedef typedef int T;int main(){}	conflicting storage-class
+automatic storage outside block	6.7.2	reject	auto int x;int main(){}	file scope
+register object outside block	6.7.2	reject	register int x;int main(){}	file scope
+duplicate auto specifier	6.7.2	reject	int f(){auto auto x=1;return x;}int main(){}	duplicate auto
+register parameter address	6.7.2	reject	void f(register int a){(void)&a;}int main(){}	register object
+register field address	6.7.2	reject	struct X{int x;};int f(){register struct X a={1};return *(&a.x);}int main(){}	register object
+register array decay	6.7.2	reject	int f(){register int xs[3];return xs[0];}int main(){}	register object
+register function	6.7.2	reject	int f(){register int g();return g();}int main(){}	invalid storage class
+static block function declaration	6.7.2	reject	int f(){static int g();return g();}int main(){}	invalid storage class
+auto with explicit storage and type	6.7.2	reject	int f(){static auto int a;return a;}int main(){}	requires type inference
+extern initializer at block scope	6.7.2	reject	int f(){extern int x=3;return x;}int main(){}	cannot have an initializer
+typedef cannot combine with sign	6.7.3.1	reject	typedef int Int;Int unsigned x;int main(){}	conflicting type specifiers
+typeof cannot combine with long	6.7.3.1	reject	long typeof(int) x;int main(){}	conflicting type specifiers
+duplicate bool type	6.7.3.1	reject	bool _Bool x;int main(){}	conflicting type specifiers
+inferred variable hides outer name	6.7.10	reject	int x;int main(){auto x=x+3;return x;}	inferred name
+inferred variable must stand alone	6.7.10	reject	int main(){auto a=4,b=5;return a+b;}	exactly one declarator
+alignment on register even zero	6.7.6	reject	int main(){register alignas(0) int x=1;return x;}	invalid alignment
+alignment on bit field even zero	6.7.6	reject	struct S{alignas(0) int x:2;};int main(){}	bit-field
+constexpr string exact representation	6.7.2	reject	constexpr unsigned char s[]={"\xff"};int main(){}	exactly representable
+empty array literal needs a bound	6.5.3.6	reject	int main(){return sizeof(int[]){};}	invalid inferred array size

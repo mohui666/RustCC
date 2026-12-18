@@ -79,6 +79,7 @@ pub struct Field {
 }
 #[derive(Debug, Clone)]
 pub struct Param {
+    pub register: bool,
     pub deprecated: u32,
     pub readonly: bool,
     pub name: String,
@@ -292,24 +293,6 @@ impl Types {
             }
             _ => 1,
         }
-    }
-    pub fn leaves(&self, t: T) -> usize {
-        let mut pending = Vec::new();
-        let mut count = 0usize;
-        let mut next = Some((t, 1usize));
-        while let Some((mut ty, mut n)) = next {
-            while let Type::Array(elem, width) = self[ty] {
-                n = n.saturating_mul(width);
-                ty = elem;
-            }
-            if let Type::Record { ref fields, .. } = self[ty] {
-                pending.extend(fields.iter().take(self.arity(ty)).map(|f| (f.ty, n)));
-            } else {
-                count = count.saturating_add(n);
-            }
-            next = pending.pop();
-        }
-        count
     }
     pub fn element(&self, t: T) -> Option<T> {
         match self[t] {

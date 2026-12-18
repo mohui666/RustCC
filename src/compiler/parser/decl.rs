@@ -1,7 +1,9 @@
 use super::*;
 #[derive(PartialEq, Eq, Clone, Copy)]
 enum Storage {
-    Auto,
+    Default,
+    Automatic,
+    Register,
     External,
     Internal,
     Alias,
@@ -11,6 +13,19 @@ enum Storage {
 }
 const INFER: T = usize::MAX;
 const ATOMIC_INFER: T = usize::MAX - 1;
+pub(super) struct Cast {
+    pub ty: T,
+    pub persistent: bool,
+    pub thread: bool,
+    pub register: bool,
+    pub frozen: bool,
+    pub alignment: Option<usize>,
+}
+pub(super) fn tls_header(alignment: usize) -> usize {
+    // The three-word TLS header immediately precedes the main
+    // object. Reserve one immutable initial image after it.
+    24usize.next_multiple_of(alignment.max(8))
+}
 enum Derived {
     Pointer(bool, bool),
     Dynamic(Vec<Op>),
@@ -70,16 +85,16 @@ impl Compiler {
                 })
             )
     }
-    fn spec(&mut self) -> Result<(T, Storage, usize, bool)> {
+    fn spec(&mut self) -> Result<(T, Storage, Option<usize>, bool)> {
         let mut attrs = Attrs::default();
         let out = self.spec_with(&mut attrs)?;
         attrs.check(0, self)?;
         Ok(out)
     }
-    fn spec_with(&mut self, attrs: &mut Attrs) -> Result<(T, Storage, usize, bool)> {
+    fn spec_with(&mut self, attrs: &mut Attrs) -> Result<(T, Storage, Option<usize>, bool)> {
         self.nested(|c| c.spec_inner(attrs))
     }
-    fn spec_inner(&mut self, attrs: &mut Attrs) -> Result<(T, Storage, usize, bool)> {
+    fn spec_inner(&mut self, attrs: &mut Attrs) -> Result<(T, Storage, Option<usize>, bool)> {
         let mut frozen = false;
         let mut atomic = false;
         let mut thread = false;
@@ -87,9 +102,10 @@ impl Compiler {
         let mut incompatible = false;
         let mut width = None;
         let mut auto = false;
-        let mut requested = 0;
+        let mut requested = None;
+        let mut standalone = false;
         let mut readonly = false;
-        let mut storage = Storage::Auto;
+        let mut storage = Storage::Default;
         let mut unsigned = false;
         let mut short = false;
         let mut long = false;
@@ -100,15 +116,35 @@ impl Compiler {
             if base.is_some()
                 && matches!(
                     self.s(),
-                    "int" | "char" | "float" | "double" | "void" | "enum" | "struct" | "union"
+                    "int"
+                        | "char"
+                        | "float"
+                        | "double"
+                        | "void"
+                        | "enum"
+                        | "struct"
+                        | "union"
+                        | "typeof"
+                        | "typeof_unqual"
+                        | "bool"
+                        | "_Bool"
+                        | "__rcc_nullptr_t"
                 )
             {
                 return Err(self.err("conflicting type specifiers"));
             }
             match self.s() {
-                "typedef" => storage = Storage::Alias,
-                "static" => storage = Storage::Internal,
-                "extern" => storage = Storage::External,
+                "typedef" | "static" | "extern" | "register" => {
+                    if storage != Storage::Default {
+                        return Err(self.err("conflicting storage-class specifiers"));
+                    }
+                    storage = match self.s() {
+                        "typedef" => Storage::Alias,
+                        "static" => Storage::Internal,
+                        "extern" => Storage::External,
+                        _ => Storage::Register,
+                    };
+                }
                 "const" => readonly = true,
                 "_Atomic" if self.next() == "(" => {
                     if base.is_some() || sign || short || long {
@@ -130,6 +166,7 @@ impl Compiler {
                         return Err(self.err("atomic specifier requires an unqualified type"));
                     }
                     self.need(")")?;
+                    standalone = true;
                     base = Some(self.atomic_type(inner)?);
                     incompatible = true;
                     continue;
@@ -139,7 +176,7 @@ impl Compiler {
                     incompatible = true;
                 }
 
-                "volatile" | "register" | "restrict" => incompatible = true,
+                "volatile" | "restrict" => incompatible = true,
                 "thread_local" | "_Thread_local" => {
                     incompatible = true;
                     if thread {
@@ -147,6 +184,7 @@ impl Compiler {
                     }
                     thread = true;
                 }
+                "auto" if auto => return Err(self.err("duplicate auto specifier")),
                 "auto" => auto = true,
                 "constexpr" => {
                     if frozen {
@@ -178,6 +216,7 @@ impl Compiler {
                 "__rcc_nullptr_t" => base = Some(NULLPTR),
                 "inline" => attrs.mark(INLINE),
                 "typeof" | "typeof_unqual" => {
+                    standalone = true;
                     let keep = self.s() == "typeof";
                     self.i += 1;
                     self.need("(")?;
@@ -218,7 +257,7 @@ impl Compiler {
                             "unsupported alignment (expected a power of two no larger than 4096)",
                         ));
                     }
-                    requested = requested.max(alignment);
+                    requested = Some(requested.unwrap_or(0).max(alignment));
                     continue;
                 }
                 "_Noreturn" => attrs.mark(SPEC_NORETURN),
@@ -254,12 +293,14 @@ impl Compiler {
                         ty,
                         loc: Loc::Alias,
                         readonly: q,
+                        ..
                     }) = self.lookup(self.s())
                     {
                         if !self.marks.notes.is_empty() {
                             let name = self.s().to_owned();
                             self.use_name(self.at(), &name);
                         }
+                        standalone = true;
                         base = Some(ty);
                         readonly |= q;
                     } else {
@@ -269,6 +310,11 @@ impl Compiler {
                 _ => break,
             }
             self.i += 1;
+        }
+        // A typedef name, typeof or atomic specifier names the whole type,
+        // even if it happens to denote int, double or char.
+        if standalone && (sign || short || long || is_complex) {
+            return Err(self.err("conflicting type specifiers"));
         }
         if let Some(t) = base
             && t != INT
@@ -328,9 +374,23 @@ impl Compiler {
         if frozen && (incompatible || matches!(storage, Storage::Alias | Storage::External)) {
             return Err(self.err("invalid constexpr declaration"));
         }
+        if auto {
+            if storage == Storage::Alias {
+                return Err(self.err("auto cannot appear with typedef"));
+            }
+            if !matches!(ty, INFER | ATOMIC_INFER) {
+                if storage != Storage::Default || thread || frozen {
+                    return Err(self.err("combined auto requires type inference"));
+                }
+                storage = Storage::Automatic;
+            }
+        }
+        if requested.is_some() && matches!(storage, Storage::Alias | Storage::Register) {
+            return Err(self.err("invalid alignment for declaration"));
+        }
         if thread {
             storage = match storage {
-                Storage::Auto if !auto => Storage::Thread,
+                Storage::Default => Storage::Thread,
                 Storage::Internal => Storage::ThreadStatic,
                 Storage::External => Storage::ThreadExtern,
                 _ => return Err(self.err("invalid thread_local storage")),
@@ -403,8 +463,8 @@ impl Compiler {
                     let (t, storage, align, frozen) = self.spec()?;
                     if frozen
                         || !(BOOL..=ULLONG).contains(&t)
-                        || storage != Storage::Auto
-                        || align != 0
+                        || storage != Storage::Default
+                        || align.is_some()
                     {
                         return Err(self.err("invalid enum underlying type"));
                     }
@@ -504,11 +564,12 @@ impl Compiler {
                 continue;
             }
             let spec_start = self.i;
-            let (base, storage, requested, frozen) = self.spec()?;
+            let (base, storage, alignment_spec, frozen) = self.spec()?;
+            let requested = alignment_spec.unwrap_or(0);
             let specified_record = self.ts[spec_start..self.i]
                 .iter()
                 .any(|w| matches!(w.s.as_str(), "struct" | "union"));
-            if frozen || storage != Storage::Auto {
+            if frozen || storage != Storage::Default {
                 return Err(self.err("invalid member storage class"));
             }
             loop {
@@ -552,7 +613,7 @@ impl Compiler {
                         || w < 0
                         || w as usize > width
                         || w == 0 && !name.is_empty()
-                        || requested != 0
+                        || alignment_spec.is_some()
                     {
                         return Err(self.err("invalid bit-field"));
                     }
@@ -780,10 +841,13 @@ impl Compiler {
                                 va = true;
                                 break;
                             }
-                            let (name, ty, attrs) = {
+                            let (name, ty, attrs, register) = {
                                 let prefix = self.attributes()?;
                                 let (b, storage, align, frozen) = self.spec()?;
-                                if frozen || storage != Storage::Auto || align != 0 {
+                                if frozen
+                                    || !matches!(storage, Storage::Default | Storage::Register)
+                                    || align.is_some()
+                                {
                                     return Err(self.err("invalid parameter specifier"));
                                 }
                                 let previous = core::mem::replace(&mut self.in_parameter, true);
@@ -791,7 +855,7 @@ impl Compiler {
                                 self.in_parameter = previous;
                                 let attrs = prefix.merge(attrs);
                                 attrs.check(NAMED, self)?;
-                                (name, ty, attrs)
+                                (name, ty, attrs, storage == Storage::Register)
                             };
                             let ty = match self.types[ty] {
                                 Type::Array(elem, _) => self
@@ -808,6 +872,7 @@ impl Compiler {
                                 self.bind(
                                     name.clone(),
                                     Symbol {
+                                        register,
                                         ty,
                                         readonly: self.readonly,
                                         loc: Loc::Local((params.len() + 1) * 8),
@@ -815,6 +880,7 @@ impl Compiler {
                                 )?;
                             }
                             params.push(Param {
+                                register,
                                 deprecated: attrs.deprecated,
                                 name,
                                 ty,
@@ -908,18 +974,35 @@ impl Compiler {
         self.readonly = readonly;
         Ok((name, ty, attrs))
     }
-    pub(super) fn cast_type(&mut self) -> Result<(T, bool, bool)> {
-        let (base, storage, align, frozen) = self.spec()?;
+    pub(super) fn cast_type(&mut self) -> Result<Cast> {
+        let (base, storage, alignment, frozen) = self.spec()?;
         let (name, ty, attrs) = self.declarator(base)?;
         attrs.check(0, self)?;
-        if !name.is_empty() || matches!(storage, Storage::External | Storage::Alias) || align != 0 {
+        let register = storage == Storage::Register;
+        let thread = matches!(storage, Storage::Thread | Storage::ThreadStatic);
+        if !name.is_empty()
+            || matches!(
+                storage,
+                Storage::External | Storage::Alias | Storage::Automatic | Storage::ThreadExtern
+            )
+            || register && self.scopes.is_empty()
+            || storage == Storage::Thread && !self.scopes.is_empty()
+            || alignment.is_some_and(|n| n != 0 && n < self.types.align(ty))
+        {
             return Err(self.err("invalid compound literal type"));
         }
-        Ok((ty, storage == Storage::Internal, frozen))
+        Ok(Cast {
+            ty,
+            persistent: storage == Storage::Internal || thread,
+            thread,
+            register,
+            frozen,
+            alignment,
+        })
     }
     pub(super) fn type_name(&mut self) -> Result<T> {
         let (base, storage, align, frozen) = self.spec()?;
-        if frozen || storage != Storage::Auto || align != 0 {
+        if frozen || storage != Storage::Default || align.is_some() {
             return Err(self.err("invalid type name"));
         }
         let (name, ty, attrs) = self.declarator(base)?;
@@ -951,6 +1034,7 @@ impl Compiler {
                     self.statics.names.insert(
                         name.into(),
                         Symbol {
+                            register: false,
                             ty,
                             loc: s.loc,
                             readonly: false,
@@ -974,6 +1058,7 @@ impl Compiler {
         scope.names.insert(
             name.into(),
             Symbol {
+                register: false,
                 readonly: false,
                 ty,
                 loc: Loc::Function(id),
@@ -1018,6 +1103,7 @@ impl Compiler {
             self.bind(
                 arg.name.to_owned(),
                 Symbol {
+                    register: arg.register,
                     ty: arg.ty,
                     loc,
                     readonly: arg.readonly,
@@ -1073,90 +1159,88 @@ impl Compiler {
         self.scopes.pop();
         Ok(())
     }
-    fn deduced(
-        &mut self,
-        file: bool,
-        base: T,
-        storage: Storage,
-        align: usize,
-        frozen: bool,
-        prefix: Attrs,
-    ) -> Result<()> {
-        if matches!(storage, Storage::Alias | Storage::External) {
-            return Err(self.err("invalid storage for inferred or constexpr object"));
-        }
-        let (name, declared, a) = if matches!(base, INFER | ATOMIC_INFER) {
-            (self.id()?, INFER, self.attributes()?)
-        } else {
-            self.declarator(base)?
-        };
-        let attrs = prefix.merge(a);
-        attrs.check(NAMED, self)?;
-        self.mark_name(&name, attrs.deprecated);
-        self.need("=")?;
-        let readonly = frozen || self.readonly;
-        let persistent = file || storage == Storage::Internal;
-        if persistent {
-            core::mem::swap(&mut self.f, &mut self.init);
-        }
+    fn deduced(&mut self, base: T, p: &super::init::Pending) -> Result<T> {
         let mark = self.f.ops.len();
-        let braces = frozen && declared != INFER && self.eat("{");
         let rhs = self.expr(1)?;
         let actual = self.load(rhs)?;
-        if braces {
-            self.eat(",");
-            self.need("}")?;
-        }
         let ty = if base == ATOMIC_INFER {
             self.atomic_type(actual)?
-        } else if declared == INFER {
+        } else {
             actual
-        } else {
-            declared
         };
-        if ty == VOID || align != 0 && align < self.types.align(ty) {
-            return Err(self.err("invalid inferred type or alignment"));
+        if ty == VOID {
+            return Err(self.err("invalid inferred type"));
         }
-        self.convert(actual, ty)?;
-        let size = self.types.size(ty);
-        let (addr, loc) = if persistent {
-            let p = self.data(size, align.max(self.types.align(ty)))?;
-            (Global(p), Loc::Global(p))
-        } else {
-            let p = self.aligned_slot(size, align.max(self.types.align(ty)))?;
-            (Addr(p), Loc::Local(p))
-        };
-        let loc = if frozen {
-            let index = self.constants.len();
+        if let Some(index) = p.object {
             if complex(ty) {
-                self.constants.push(BTreeMap::new());
                 self.const_complex(mark, actual, ty, index, 0)?;
-                self.f.ops.insert(mark, addr);
             } else if self.types.record(ty) {
                 let src = rhs
                     .frozen
                     .ok_or_else(|| self.err("not a constant expression"))?;
-                self.constants.push(self.constant_members(src, 0, ty));
-                self.f.ops.insert(mark, addr);
+                self.constants[index] = self.constant_members(src, 0, ty);
             } else {
                 let n = self.const_scalar(mark, actual, ty, None)?;
-                self.constants.push(BTreeMap::from([((0, 0), n)]));
-                self.f
-                    .ops
-                    .extend([addr, if wide(ty) { Global(n as usize) } else { Kst(n) }]);
+                self.constants[index].insert((0, 0), n);
+                self.emit(if wide(ty) { Global(n as usize) } else { Kst(n) });
             }
-            Loc::Frozen(addr, index)
-        } else {
-            self.f.ops.insert(mark, addr);
-            loc
-        };
+        }
         self.store(place(ty))?;
         self.emit(Pop);
+        Ok(ty)
+    }
+    fn infer_declarator(&mut self) -> Result<(String, T, Attrs)> {
+        let mut groups = 0;
+        while self.eat("(") {
+            groups += 1;
+        }
+        let name = self.id()?;
+        let attrs = self.attributes()?;
+        for _ in 0..groups {
+            self.need(")")?;
+        }
+        Ok((name, INFER, attrs))
+    }
+    fn pending_initializer(
+        &mut self,
+        name: &str,
+        base: T,
+        ty: T,
+        persistent: bool,
+        frozen: bool,
+    ) -> Result<(T, super::init::Pending)> {
+        let array = ty != INFER;
         if persistent {
             core::mem::swap(&mut self.f, &mut self.init);
         }
-        self.bind(name, Symbol { ty, loc, readonly })?;
-        self.need(";")
+        let pending = self.pending(array, frozen);
+        // An inferred identifier hides any outer definition during the
+        // initializer. An explicitly typed array is already in scope.
+        let sym = Symbol {
+            ty: if array { ty } else { VOID },
+            loc: if array {
+                Loc::Local(pending.slot())
+            } else {
+                Loc::Inferring
+            },
+            readonly: self.readonly || frozen,
+            register: false,
+        };
+        let old = self.scope().names.insert(name.to_owned(), sym);
+        let result = if array {
+            self.infer_array(ty, &pending)?
+        } else {
+            self.deduced(base, &pending)?
+        };
+        if let Some(prev) = old {
+            self.scope().names.insert(name.to_owned(), prev);
+        } else {
+            self.scope().names.remove(name);
+        }
+        if persistent {
+            core::mem::swap(&mut self.f, &mut self.init);
+        }
+        Ok((result, pending))
     }
     // A runtime declaration in a different translation unit carries linkage
     // but becomes visible in C only at its declaration or header inclusion.
@@ -1238,7 +1322,11 @@ impl Compiler {
             }
             return Ok(());
         }
-        let (base, mut storage, requested, frozen) = self.spec_with(&mut prefix)?;
+        let (base, mut storage, alignment_spec, frozen) = self.spec_with(&mut prefix)?;
+        let requested = alignment_spec.unwrap_or(0);
+        if file && matches!(storage, Storage::Automatic | Storage::Register) {
+            return Err(self.err("invalid storage class at file scope"));
+        }
         let thread = matches!(
             storage,
             Storage::Thread | Storage::ThreadStatic | Storage::ThreadExtern
@@ -1247,19 +1335,23 @@ impl Compiler {
             Storage::Thread if !file => {
                 return Err(self.err("block thread_local requires static or extern"));
             }
-            Storage::Thread => Storage::Auto,
+            Storage::Thread => Storage::Default,
             Storage::ThreadStatic => Storage::Internal,
             Storage::ThreadExtern => Storage::External,
             other => other,
         };
-        if matches!(base, INFER | ATOMIC_INFER) {
-            return self.deduced(file, base, storage, requested, frozen, prefix);
+        let inferred = matches!(base, INFER | ATOMIC_INFER);
+        if inferred && !file && storage == Storage::External {
+            return Err(self.err("block extern declaration cannot have an initializer"));
         }
         if frozen && file {
             storage = Storage::Internal;
         }
         if self.eat(";") {
             prefix.check(0, self)?;
+            if inferred {
+                return Err(self.err("auto requires an initialized object"));
+            }
             if frozen {
                 return Err(self.err("constexpr requires an initializer"));
             }
@@ -1268,8 +1360,25 @@ impl Compiler {
         let qualifier = self.readonly;
         loop {
             self.readonly = qualifier;
-            let (name, mut ty, a) = self.declarator(base)?;
+            let (name, mut ty, a) = if inferred {
+                self.infer_declarator()?
+            } else {
+                self.declarator(base)?
+            };
             let attrs = prefix.merge(a);
+            let mut pending = None;
+            if inferred {
+                self.need("=")?;
+                let (actual, init) = self.pending_initializer(
+                    &name,
+                    base,
+                    ty,
+                    file || storage == Storage::Internal,
+                    frozen,
+                )?;
+                ty = actual;
+                pending = Some(init);
+            }
             let func = self.types.function(ty) && storage != Storage::Alias;
             attrs.check(if func { FUNCTION } else { NAMED }, self)?;
             self.mark_name(&name, attrs.deprecated);
@@ -1280,14 +1389,18 @@ impl Compiler {
             if frozen
                 && (self.types.function(ty)
                     || matches!(self.types[ty], Type::Vla(..))
-                    || self.s() != "=")
+                    || !inferred && self.s() != "=")
             {
                 return Err(self.err("constexpr requires an initialized object"));
             }
-            if requested != 0
-                && (requested < self.types.align(ty)
-                    || storage == Storage::Alias
-                    || self.types.function(ty))
+            if func
+                && (matches!(storage, Storage::Automatic | Storage::Register)
+                    || !file && storage == Storage::Internal)
+            {
+                return Err(self.err("invalid storage class for function"));
+            }
+            if alignment_spec.is_some()
+                && (self.types.function(ty) || requested != 0 && requested < self.types.align(ty))
             {
                 return Err(self.err("invalid alignment for declaration"));
             }
@@ -1320,6 +1433,7 @@ impl Compiler {
                     self.bind(
                         name,
                         Symbol {
+                            register: false,
                             readonly,
                             ty,
                             loc: Loc::Alias,
@@ -1338,63 +1452,24 @@ impl Compiler {
                     return self.function(id, ty);
                 }
             } else {
-                let mut initialized = self.eat("=");
-                if let Type::Array(elem, 0) = self.types[ty] {
-                    let count = if initialized && self.string_type().is_some() {
-                        let start = self.i;
-                        let n = self.literal()?.len() / self.types.size(elem).max(1);
-                        self.i = start;
-                        n
-                    } else if initialized && self.s() == "{" {
-                        let mut count = 0usize;
-                        let mut next = 0usize;
-                        let mut first = true;
-                        let mut level = 0;
-                        for (pos, w) in self.ts.iter().enumerate().skip(self.i + 1) {
-                            if level == 0 && w.s == "}" {
-                                break;
-                            }
-                            if level == 0 && w.s == "," {
-                                first = true;
-                                continue;
-                            }
-                            if first {
-                                if w.s == "[" {
-                                    let Some(index) = self
-                                        .ts
-                                        .get(pos + 1)
-                                        .and_then(|n| pp::number(&n.s))
-                                        .filter(|v| *v < MAX_OFFSET as u64)
-                                    else {
-                                        return Err(self
-                                            .err("inferred array requires a literal designator"));
-                                    };
-                                    next = index as usize;
-                                }
-                                next += 1;
-                                count = count.max(next);
-                                first = false;
-                            }
-                            if matches!(w.s.as_str(), "{" | "(") {
-                                level += 1;
-                            } else if matches!(w.s.as_str(), "}" | ")") {
-                                level -= 1;
-                            }
-                        }
-                        if self
-                            .ts
-                            .get(self.i + 1)
-                            .is_some_and(|w| w.s != "{" && w.s != "[" && !w.s.starts_with('"'))
-                        {
-                            count = count.div_ceil(self.types.leaves(elem).max(1));
-                        }
-                        count
-                    } else if storage == Storage::External {
-                        0
-                    } else {
+                let mut initialized = inferred || self.eat("=");
+                if initialized && storage == Storage::External && !file {
+                    return Err(self.err("block extern declaration cannot have an initializer"));
+                }
+                if let Type::Array(_, 0) = self.types[ty] {
+                    if initialized {
+                        let (actual, init) = self.pending_initializer(
+                            &name,
+                            base,
+                            ty,
+                            file || storage == Storage::Internal,
+                            frozen,
+                        )?;
+                        ty = actual;
+                        pending = Some(init);
+                    } else if storage != Storage::External {
                         return Err(self.err("incomplete array"));
-                    };
-                    ty = self.types.add(Type::Array(elem, count));
+                    }
                 }
                 let n = self.types.size(ty);
                 let external = storage == Storage::External || file && storage != Storage::Internal;
@@ -1411,13 +1486,7 @@ impl Compiler {
                     requested
                 }
                 .max(self.types.align(ty));
-                // The three-word TLS header immediately precedes the main
-                // object. Reserve one immutable initial image after it.
-                let header = if thread {
-                    24usize.next_multiple_of(alignment.max(8))
-                } else {
-                    0
-                };
+                let header = if thread { tls_header(alignment) } else { 0 };
                 let storage_bytes = if thread {
                     n.max(1).saturating_mul(2).saturating_add(header)
                 } else {
@@ -1494,6 +1563,7 @@ impl Compiler {
                                 }
                             }
                             let sym = Symbol {
+                                register: false,
                                 readonly,
                                 ty,
                                 loc: location(new),
@@ -1505,6 +1575,7 @@ impl Compiler {
                         }
                     } else {
                         let sym = Symbol {
+                            register: false,
                             readonly,
                             ty,
                             loc: location(self.data(storage_bytes.max(1), alignment)?),
@@ -1529,12 +1600,24 @@ impl Compiler {
                     self.tls.insert(pos, (n, alignment));
                 }
                 if !file || storage == Storage::Internal {
-                    self.bind(name.clone(), Symbol { ty, loc, readonly })?;
-                } else if let Some(old) = self
-                    .statics
-                    .names
-                    .insert(name.clone(), Symbol { ty, loc, readonly })
-                    && !matches!(old.loc, Loc::Global(_) | Loc::Thread(_))
+                    self.bind(
+                        name.clone(),
+                        Symbol {
+                            ty,
+                            loc,
+                            readonly,
+                            register: storage == Storage::Register,
+                        },
+                    )?;
+                } else if let Some(old) = self.statics.names.insert(
+                    name.clone(),
+                    Symbol {
+                        ty,
+                        loc,
+                        readonly,
+                        register: storage == Storage::Register,
+                    },
+                ) && !matches!(old.loc, Loc::Global(_) | Loc::Thread(_))
                 {
                     return Err(self.err("conflicting object declaration"));
                 }
@@ -1547,14 +1630,21 @@ impl Compiler {
                         Loc::Global(n) | Loc::Thread(n) => Global(n),
                         _ => return Err(self.err("invalid object")),
                     };
-                    if self.s() == "{" {
-                        self.f.ops.extend([addr, Clear(n)]);
-                    }
-                    if frozen {
-                        let object = self.initialize_const(ty, addr)?;
-                        self.scope().names.get_mut(&name).unwrap().loc = Loc::Frozen(addr, object);
+                    let object = if let Some(p) = pending {
+                        p.resolve(self, addr, n)
                     } else {
-                        self.initialize(ty, addr, 0, None, false)?;
+                        if self.s() == "{" {
+                            self.f.ops.extend([addr, Clear(n)]);
+                        }
+                        if frozen {
+                            Some(self.initialize_const(ty, addr)?)
+                        } else {
+                            self.initialize(ty, addr, 0, None, false)?;
+                            None
+                        }
+                    };
+                    if let Some(id) = object {
+                        self.scope().names.get_mut(&name).unwrap().loc = Loc::Frozen(addr, id);
                     }
                     if persistent {
                         core::mem::swap(&mut self.f, &mut self.init);
@@ -1563,6 +1653,9 @@ impl Compiler {
             }
             if !self.eat(",") {
                 break;
+            }
+            if inferred {
+                return Err(self.err("auto inference requires exactly one declarator"));
             }
         }
         self.need(";")

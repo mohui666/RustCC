@@ -84,6 +84,9 @@ impl Compiler {
             return self.wide_load(e);
         }
         match self.types[e.ty] {
+            Type::Vla(..) | Type::Array(..) if e.register => {
+                return Err(self.err("cannot take address of register object"));
+            }
             Type::Vla(t, _) | Type::Array(t, _) => return Ok(self.types.pointer(t, e.readonly)),
             Type::Function { .. } => return Ok(self.types.ptr(e.ty)),
             Type::Record { .. } => return Ok(e.ty),
@@ -580,7 +583,24 @@ impl Compiler {
         if self.eat("sizeof") {
             let start = self.f.ops.len();
             let pos = self.i;
-            let type_operand = self.eat("(") && self.is_type();
+            let type_operand = self.eat("(") && self.is_type() && {
+                // sizeof (T){...} applies to a postfix expression.
+                let mut depth = 1;
+                let mut literal = false;
+                for (i, w) in self.ts.iter().enumerate().skip(self.i) {
+                    if w.s == "(" {
+                        depth += 1;
+                    }
+                    if w.s == ")" {
+                        depth -= 1;
+                        if depth == 0 {
+                            literal = self.ts.get(i + 1).is_some_and(|n| n.s == "{");
+                            break;
+                        }
+                    }
+                }
+                !literal
+            };
             let ty = if type_operand {
                 let t = self.type_name()?;
                 self.need(")")?;
@@ -611,44 +631,15 @@ impl Compiler {
         if self.s() == "(" {
             self.i += 1;
             if self.is_type() {
-                let (t, static_object, frozen) = self.cast_type()?;
-                let readonly = frozen || self.readonly;
+                let cast = self.cast_type()?;
+                let t = cast.ty;
+                let readonly = cast.frozen || self.readonly;
                 self.need(")")?;
                 if self.s() == "{" {
-                    let size = self.types.size(t);
-                    let start = self.f.ops.len();
-                    let addr = if self.scopes.is_empty() || static_object {
-                        Global(self.data(size, self.types.align(t))?)
-                    } else {
-                        Addr(self.aligned_slot(size, self.types.align(t))?)
-                    };
-                    let hoist = static_object && !self.scopes.is_empty();
-                    if hoist {
-                        core::mem::swap(&mut self.f, &mut self.init);
-                    }
-                    self.f.ops.extend([addr, Clear(size)]);
-                    let constant = if frozen {
-                        let object = self.initialize_const(t, addr)?;
-                        Some(Frozen {
-                            object,
-                            offset: 0,
-                            start,
-                        })
-                    } else {
-                        self.initialize(t, addr, 0, None, false)?;
-                        None
-                    };
-                    if hoist {
-                        core::mem::swap(&mut self.f, &mut self.init);
-                    }
-                    self.emit(addr);
-                    return self.postfix(Expr {
-                        readonly,
-                        frozen: constant,
-                        ..place(t)
-                    });
+                    let e = self.compound_literal(cast, readonly)?;
+                    return self.postfix(e);
                 }
-                if static_object || frozen {
+                if cast.persistent || cast.register || cast.frozen || cast.alignment.is_some() {
                     return Err(self.err("storage class requires compound literal"));
                 }
                 let rhs = self.expr(13)?;
@@ -706,10 +697,71 @@ impl Compiler {
         let e = self.atom()?;
         self.postfix(e)
     }
+    fn compound_literal(&mut self, cast: super::decl::Cast, readonly: bool) -> Result<Expr> {
+        let mut t = cast.ty;
+        let start = self.f.ops.len();
+        let hoist = cast.persistent && !self.f.name.is_empty();
+        if hoist {
+            core::mem::swap(&mut self.f, &mut self.init);
+        }
+        let pending = if matches!(self.types[t], Type::Array(_, 0)) {
+            let p = self.pending(true, cast.frozen);
+            t = self.infer_array(t, &p)?;
+            Some(p)
+        } else {
+            None
+        };
+        let size = self.types.size(t);
+        if size == 0 || matches!(self.types[t], Type::Vla(..)) {
+            return Err(self.err("compound literal requires a complete object type"));
+        }
+        let align = cast.alignment.unwrap_or(0).max(self.types.align(t));
+        let addr = if cast.thread {
+            let header = super::decl::tls_header(align);
+            let base = self.data(size.saturating_mul(2).saturating_add(header), align)? + header;
+            self.tls.insert(base, (size, align));
+            Global(base)
+        } else if self.scopes.is_empty() || cast.persistent {
+            Global(self.data(size, align)?)
+        } else {
+            Addr(self.aligned_slot(size, align)?)
+        };
+        let object = if let Some(p) = pending {
+            p.resolve(self, addr, size)
+        } else {
+            self.f.ops.extend([addr, Clear(size)]);
+            if cast.frozen {
+                Some(self.initialize_const(t, addr)?)
+            } else {
+                self.initialize(t, addr, 0, None, false)?;
+                None
+            }
+        };
+        if hoist {
+            core::mem::swap(&mut self.f, &mut self.init);
+        }
+        self.emit(addr);
+        if cast.thread {
+            self.emit(ThreadLocal);
+        }
+        Ok(Expr {
+            readonly,
+            register: cast.register,
+            frozen: object.map(|object| Frozen {
+                object,
+                offset: 0,
+                start,
+            }),
+            ..place(t)
+        })
+    }
     fn unary(&mut self, op: &str, e: Expr) -> Result<Expr> {
         match op {
             "++" | "--" => self.update(e, op == "++", false),
             "&" => {
+                if e.register {
+                    return Err(self.err("cannot take address of register object"));
+                }
                 if !e.place || e.bits.is_some() {
                     return Err(self.err("cannot take address"));
                 }
@@ -783,6 +835,7 @@ impl Compiler {
                 e = self.invoke(e, None)?;
             } else if self.s() == "." || self.s() == "->" {
                 let record = if self.eat("->") {
+                    e.register = false;
                     e.frozen = None;
                     let ty = self.load(e)?;
                     e.readonly = matches!(self.types[ty], Type::Ptr(_, true));
@@ -802,6 +855,7 @@ impl Compiler {
                 self.deprecated(at, &name, f.deprecated);
                 let offset = f.offset;
                 e = Expr {
+                    register: e.register,
                     must_use: 0,
                     call_at: 0,
                     ty: f.ty,
@@ -1421,6 +1475,7 @@ impl Compiler {
             return Err(error(at, format!("undeclared variable '{name}'")));
         };
         match sym.loc {
+            Loc::Inferring => return Err(self.err("inferred name used in its own initializer")),
             Loc::Alias => return Err(self.err("type used as expression")),
             Loc::Dynamic(slot, alignment) => {
                 self.emit(Local(slot, K::UL));
@@ -1445,6 +1500,7 @@ impl Compiler {
             Loc::Frozen(addr, n) => {
                 self.emit(addr);
                 return Ok(Expr {
+                    register: sym.register,
                     frozen: Some(Frozen {
                         object: n,
                         offset: 0,
@@ -1461,6 +1517,7 @@ impl Compiler {
             Loc::Function(n) => self.emit(Func(n)),
         }
         Ok(Expr {
+            register: sym.register,
             readonly: sym.readonly,
             ..place(sym.ty)
         })

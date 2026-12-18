@@ -581,6 +581,21 @@ fn atomic_record_linkage() -> Result {
 }
 
 #[test]
+fn inferred_object_linkage() -> Result {
+    cross_unit_test(
+        "inferred-linkage",
+        "auto shared = 42L; static auto local = 7;
+         thread_local auto counter = 4;
+         int array[] = {[sizeof(int)+1]=3,8};
+         int value(){return shared+local+counter+array[6];}",
+        "extern long shared; extern thread_local int counter;
+         extern int array[]; int value(); static auto local=1;
+         int main(){if(value()!=61||shared!=42||counter!=4||array[5]!=3)return 1;
+                    shared+=local; counter++; array[6]=9; return value()!=64;}",
+    )
+}
+
+#[test]
 fn thread_local_linkage() -> Result {
     cross_unit_test(
         "thread-local",

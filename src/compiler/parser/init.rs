@@ -1,5 +1,63 @@
 use super::*;
+// Inferred objects and arrays of unknown size get their location only
+// after their initializer has determined the type. Keep the generated
+// operations in place so side effects, labels and constant expressions
+// are processed exactly once. Temporary addresses cannot overlap slots.
+pub(super) struct Pending {
+    pub start: usize,
+    pub object: Option<usize>,
+    array: bool,
+}
+impl Pending {
+    pub fn slot(&self) -> usize {
+        usize::MAX - self.start
+    }
+    pub fn resolve(self, c: &mut Compiler, address: Op, size: usize) -> Option<usize> {
+        let slot = self.slot();
+        if self.array {
+            c.f.ops[self.start + 1] = Clear(size);
+        }
+        for op in &mut c.f.ops[self.start..] {
+            if matches!(*op,Addr(n) if n==slot) {
+                *op = address;
+            }
+        }
+        self.object
+    }
+}
 impl Compiler {
+    pub(super) fn pending(&mut self, array: bool, frozen: bool) -> Pending {
+        let object = frozen.then(|| {
+            self.constants.push(BTreeMap::new());
+            self.constants.len() - 1
+        });
+        let p = Pending {
+            start: self.f.ops.len(),
+            object,
+            array,
+        };
+        self.emit(Addr(p.slot()));
+        if array {
+            self.emit(Clear(0));
+        }
+        p
+    }
+    pub(super) fn infer_array(&mut self, ty: T, p: &Pending) -> Result<T> {
+        let Type::Array(elem, 0) = self.types[ty] else {
+            unreachable!()
+        };
+        if self.s() != "{" && self.string_type().is_none() {
+            return Err(self.err("incomplete array requires a braced list or string"));
+        }
+        let outer = core::mem::replace(&mut self.constant_init, p.object);
+        let count =
+            self.nested(|c| c.initialize_inner(ty, Addr(p.slot()), 0, None, false, true))?;
+        self.constant_init = outer;
+        if count == 0 || count > MAX_OFFSET / self.types.size(elem).max(1) {
+            return Err(self.err("invalid inferred array size"));
+        }
+        Ok(self.types.add(Type::Array(elem, count)))
+    }
     pub(super) fn initialize_const(&mut self, ty: T, base: Op) -> Result<usize> {
         let id = self.constants.len();
         self.constants.push(BTreeMap::new());
@@ -74,7 +132,7 @@ impl Compiler {
         self.convert(src, ty)?;
         self.fold(mark)
     }
-    fn designated(&mut self, mut ty: T, base: Op, mut off: usize) -> Result<usize> {
+    fn designated(&mut self, mut ty: T, base: Op, mut off: usize, infer: bool) -> Result<usize> {
         let mut next = None;
         let mut bits = None;
         while matches!(self.s(), "[" | ".") {
@@ -84,7 +142,12 @@ impl Compiler {
                 };
                 let index = self.constant()?;
                 self.need("]")?;
-                if index < 0 || index as usize >= n {
+                let bound = if infer && next.is_none() {
+                    MAX_OFFSET / self.types.size(elem).max(1)
+                } else {
+                    n
+                };
+                if index < 0 || index as usize >= bound {
                     return Err(self.err("initializer index out of range"));
                 }
                 off += index as usize * self.types.size(elem);
@@ -116,7 +179,8 @@ impl Compiler {
         bits: Option<Bits>,
         nested: bool,
     ) -> Result<()> {
-        self.nested(|c| c.initialize_inner(ty, base, off, bits, nested))
+        self.nested(|c| c.initialize_inner(ty, base, off, bits, nested, false))
+            .map(|_| ())
     }
     fn initialize_inner(
         &mut self,
@@ -125,22 +189,51 @@ impl Compiler {
         off: usize,
         bits: Option<Bits>,
         nested: bool,
-    ) -> Result<()> {
+        infer: bool,
+    ) -> Result<usize> {
+        let mut length = 0;
         // An initializer runs before publication of an atomic object.
         let ty = self.types.unqualified(ty);
-        if let Type::Array(elem, count) = self.types[ty]
-            && self.string_type().is_some()
+        let start = self.i;
+        let wrapped = self.eat("{");
+        let string = if let Type::Array(elem, count) = self.types[ty]
+            && let Some(kind) = self.string_type()
+            && (matches!(elem, CHAR | SCHAR | UCHAR) || elem == kind)
         {
+            Some((elem, count))
+        } else {
+            self.i = start;
+            None
+        };
+        if let Some((elem, count)) = string {
             let (kind, bytes) = self.string_data()?;
+            if wrapped {
+                self.eat(",");
+                self.need("}")?;
+            }
             let width = self.types.size(kind);
             if elem != kind && !(matches!(elem, CHAR | SCHAR | UCHAR) && width == 1) {
                 return Err(self.err("incompatible string initializer"));
             }
-            let n = count * width;
+            length = if infer { bytes.len() / width } else { count };
+            let n = length * width;
             if bytes.len() > n + width {
                 return Err(self.err("string too long"));
             }
             let len = bytes.len().min(n);
+            if let Some(id) = self.constant_init {
+                for (i, unit) in bytes[..len].chunks_exact(width).enumerate() {
+                    let mut raw = [0u8; 8];
+                    raw[..width].copy_from_slice(unit);
+                    let value = self.types.kind(kind).normalize(i64::from_le_bytes(raw));
+                    if self.types.kind(kind).cast(value, self.types.kind(elem)) != value {
+                        return Err(self.err("constexpr initializer is not exactly representable"));
+                    }
+                    if value != 0 {
+                        self.constants[id].insert((off + i * width, 0), value);
+                    }
+                }
+            }
             let src = self.module.data(&bytes);
             self.f.ops.extend([
                 base,
@@ -171,11 +264,16 @@ impl Compiler {
                     }
                 }
                 if braces && matches!(self.s(), "[" | ".") {
-                    i = self.designated(ty, base, off)?;
+                    i = self.designated(ty, base, off, infer)?;
+                    length = length.max(i);
                     continue;
                 }
                 let (sub, delta, bit) = match &self.types[ty] {
-                    Type::Array(elem, n) if i < *n => (*elem, i * self.types.size(*elem), None),
+                    Type::Array(elem, n)
+                        if i < *n || infer && i < MAX_OFFSET / self.types.size(*elem).max(1) =>
+                    {
+                        (*elem, i * self.types.size(*elem), None)
+                    }
                     Type::Record { fields, union, .. }
                         if i < fields.len() && (!*union || i == 0) =>
                     {
@@ -194,6 +292,7 @@ impl Compiler {
                 };
                 self.initialize(sub, base, off + delta, bit, true)?;
                 i += 1;
+                length = length.max(i);
             }
             if braces {
                 self.need("}")?;
@@ -226,6 +325,7 @@ impl Compiler {
                 self.convert(actual, ty)?;
             }
             self.store(Expr {
+                register: false,
                 must_use: 0,
                 call_at: 0,
                 ty,
@@ -237,6 +337,6 @@ impl Compiler {
             self.emit(Pop);
         }
 
-        Ok(())
+        Ok(length)
     }
 }

@@ -145,6 +145,7 @@ impl Compiler {
                 self.bind(
                     name.clone(),
                     Symbol {
+                        register: false,
                         ty,
                         loc: Loc::Constant(n as i64),
                         readonly: false,

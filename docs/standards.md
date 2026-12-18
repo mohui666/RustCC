@@ -505,5 +505,36 @@
 | scan special real and radix limits | 7.23.6.2 | run | PASS |
 | long wide input and scanset | 7.31.2.2 | run | PASS |
 | wide printing long specifications | 7.31.2.1 | run | PASS |
+| storage class combinations | 6.7.2, 6.7.10 | run | PASS |
+| auto has one initializer evaluation | 6.7.10 | run | PASS |
+| auto inferred atomic scalar and array conversion | 6.7.10 | run | PASS |
+| register qualifier stops at indirection | 6.7.2, 6.5.4.2 | run | PASS |
+| compile time index of inferred array | 6.7.11 | run | PASS |
+| inferred array respects aggregate braces | 6.7.11 | run | PASS |
+| constant strings with braces | 6.7.2, 6.7.11 | run | PASS |
+| array compound literal bounds and storage | 6.5.3.6 | run | PASS |
+| nested completed array addresses | 6.5.3.6, 6.7.11 | run | PASS |
+| thread local literal and inferred object | 6.5.3.6, 6.7.10 | run | PASS |
+| conflicting linkage specifiers | 6.7.2 | reject `conflicting storage-class` | PASS |
+| repeated storage class | 6.7.2 | reject `conflicting storage-class` | PASS |
+| automatic storage outside block | 6.7.2 | reject `file scope` | PASS |
+| register object outside block | 6.7.2 | reject `file scope` | PASS |
+| duplicate auto specifier | 6.7.2 | reject `duplicate auto` | PASS |
+| register parameter address | 6.7.2 | reject `register object` | PASS |
+| register field address | 6.7.2 | reject `register object` | PASS |
+| register array decay | 6.7.2 | reject `register object` | PASS |
+| register function | 6.7.2 | reject `invalid storage class` | PASS |
+| static block function declaration | 6.7.2 | reject `invalid storage class` | PASS |
+| auto with explicit storage and type | 6.7.2 | reject `requires type inference` | PASS |
+| extern initializer at block scope | 6.7.2 | reject `cannot have an initializer` | PASS |
+| typedef cannot combine with sign | 6.7.3.1 | reject `conflicting type specifiers` | PASS |
+| typeof cannot combine with long | 6.7.3.1 | reject `conflicting type specifiers` | PASS |
+| duplicate bool type | 6.7.3.1 | reject `conflicting type specifiers` | PASS |
+| inferred variable hides outer name | 6.7.10 | reject `inferred name` | PASS |
+| inferred variable must stand alone | 6.7.10 | reject `exactly one declarator` | PASS |
+| alignment on register even zero | 6.7.6 | reject `invalid alignment` | PASS |
+| alignment on bit field even zero | 6.7.6 | reject `bit-field` | PASS |
+| constexpr string exact representation | 6.7.2 | reject `exactly representable` | PASS |
+| empty array literal needs a bound | 6.5.3.6 | reject `invalid inferred array size` | PASS |
 
-503 / 503 matched expectations.
+534 / 534 matched expectations.
