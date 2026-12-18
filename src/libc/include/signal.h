@@ -1,3 +1,4 @@
+__rcc_import "signal";
 #define SIGABRT 6
 #define SIGFPE 8
 #define SIGILL 4

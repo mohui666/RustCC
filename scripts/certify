@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# Reproduce RustCC's project checks. A PASS is scoped to this snapshot and suite.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export LC_ALL=C
+export PATH="$HOME/.cargo/bin:$PATH"
+unset RCC RCC_CORPUS RUSTCC_TEST_BIN
+linux=local
+if [[ $(uname -sm) != "Linux x86_64" ]]; then linux=missing; fi
+case ${1:-} in
+    --linux) shift; [[ $# -ge 1 ]] || exit 2; linux=ssh ;;
+    --local) shift; if [[ $linux == missing ]]; then linux=skip; fi ;;
+    '') ;;
+    *) echo "usage: scripts/certify [--local | --linux [ssh options] host]" >&2; exit 2 ;;
+esac
+if [[ $linux == missing ]]; then
+    echo 'Full checks need Linux x86_64. Use --linux [ssh options] host or --local for a partial report.' >&2
+    exit 2
+fi
+mkdir -p target/certification
+report=$(mktemp -d "$PWD/target/certification/$(date -u +%Y%m%dT%H%M%SZ).XXXXXX")
+echo "$report"
+record() { printf '%s\t%s\n' "$1" "$2" >>"$report/status.tsv"; }
+step() {
+    local name=$1
+    shift
+    if "$@" 2>&1 | tee "$report/$name.log"; then
+        record "$name" PASS
+    else
+        record "$name" FAIL
+        exit 1
+    fi
+}
+snapshot() {
+    git ls-files -z -co --exclude-standard | while IFS= read -r -d '' file; do
+        if [[ -f $file ]]; then printf '%s\0' "$file"; fi
+    done | xargs -0 shasum -a 256 | sort
+}
+record schema rustcc-1
+record commit "$(git rev-parse HEAD)"
+record host "$(uname -smr)"
+record rust "$(rustc -V)"
+record linux "$linux"
+record started "$(date -u +%FT%TZ)"
+record state RUNNING
+trap 'if (( $? != 0 )); then record result FAIL; fi' EXIT
+snapshot >"$report/source.sha256"
+step layout ./scripts/check-layout
+step readme ./scripts/check-readme
+step format cargo fmt --all --check
+step helpers rustfmt --check --edition 2024 scripts/install.rs scripts/guest_matrix.rs scripts/measure.rs
+step lint cargo clippy --offline --locked --all-targets -- -D warnings
+step guest-lint cargo clippy --offline --locked --profile guest --target x86_64-unknown-none --bin rcc -- -D warnings
+step compiler env RUSTCC_MATRIX_REPORT="$report/standards.md" cargo test --locked --offline
+step matrix diff -u docs/standards.md "$report/standards.md"
+step corpus ./scripts/c-testsuite
+step lua ./scripts/lua-test
+step guest ./scripts/guest-test --lua
+count=$(awk -F'\t' '!/^#/{n++} END{print n+0}' tests/standards.tsv)
+grep -Fq "RustLinux $count checks: matrix passed" "$report/guest.log"
+if [[ $linux == ssh ]]; then step linux-native ./scripts/linux-test "$@"; fi
+target/release/rcc --list-features >"$report/features.txt"
+record standard "$(head -1 "$report/features.txt")"
+record checks "$count"
+shasum -a 256 target/release/rcc target/x86_64-unknown-none/guest/rcc >"$report/binaries.sha256"
+snapshot >"$report/end.sha256"
+step unchanged cmp "$report/source.sha256" "$report/end.sha256"
+record finished "$(date -u +%FT%TZ)"
+if [[ $linux == skip ]]; then record result PARTIAL; else record result PASS; fi
+cat "$report/status.tsv"

@@ -1,3 +1,4 @@
+__rcc_import "stdio";
 #define NULL ((void*)0)
 #define EOF (-1)
 #define BUFSIZ 1024
@@ -14,3 +15,4 @@
 #define stdin (&__in)
 #define stdout (&__out)
 #define stderr (&__err)
+#define __STDC_VERSION_STDIO_H__ 202311L

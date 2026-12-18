@@ -1,0 +1,288 @@
+use super::ir::K;
+use alloc::{string::String, vec, vec::Vec};
+pub type T = usize;
+pub const VOID: T = 0;
+pub const BOOL: T = 1;
+pub const CHAR: T = 2;
+pub const SCHAR: T = 3;
+pub const UCHAR: T = 4;
+pub const SHORT: T = 5;
+pub const USHORT: T = 6;
+pub const INT: T = 7;
+pub const UINT: T = 8;
+pub const LONG: T = 9;
+pub const ULONG: T = 10;
+pub const LLONG: T = 11;
+pub const ULLONG: T = 12;
+pub const FLOAT: T = 13;
+pub const DOUBLE: T = 14;
+pub const LDOUBLE: T = 15;
+pub const NULLPTR: T = 16;
+// Reserve a stable pair of scalar IDs per precision. The storage kind is
+// distinct from the arithmetic width for non-power-of-two integers.
+const BIT_BASE: T = NULLPTR + 1;
+pub fn bit_type(width: usize, unsigned: bool) -> T {
+    BIT_BASE + 2 * (width - 1) + usize::from(unsigned)
+}
+pub fn precision(t: T) -> Option<usize> {
+    (BIT_BASE..BIT_BASE + 128)
+        .contains(&t)
+        .then(|| 1 + (t - BIT_BASE) / 2)
+}
+pub fn integral(t: T) -> bool {
+    (BOOL..=ULLONG).contains(&t) || precision(t).is_some()
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Bits {
+    pub shift: u8,
+    pub width: u8,
+}
+#[derive(Debug, Clone)]
+pub struct Field {
+    pub readonly: bool,
+    pub name: String,
+    pub ty: T,
+    pub offset: usize,
+    pub bits: Option<Bits>,
+}
+#[derive(Debug, Clone)]
+pub struct Param {
+    pub readonly: bool,
+    pub name: String,
+    pub ty: T,
+}
+#[derive(Debug, Clone)]
+pub enum Type {
+    Void,
+    Scalar(K),
+    Ptr(T, bool),
+    Vla(T, usize),
+    Array(T, usize),
+    Record {
+        tag: String,
+        fields: Vec<Field>,
+        size: usize,
+        align: usize,
+        union: bool,
+    },
+    Function {
+        ret: T,
+        params: Vec<Param>,
+        varargs: bool,
+    },
+}
+// Each pointee can have one cached pointer type per qualification.
+pub struct Types {
+    pub entries: Vec<Type>,
+    pointers: Vec<[T; 2]>,
+}
+impl Default for Types {
+    fn default() -> Self {
+        use Type::*;
+        let mut entries = vec![
+            Void,
+            Scalar(K::U8),
+            Scalar(K::I8),
+            Scalar(K::I8),
+            Scalar(K::U8),
+            Scalar(K::I16),
+            Scalar(K::U16),
+            Scalar(K::I),
+            Scalar(K::U),
+            Scalar(K::L),
+            Scalar(K::UL),
+            Scalar(K::L),
+            Scalar(K::UL),
+            Scalar(K::F),
+            Scalar(K::D),
+            Scalar(K::D),
+            Scalar(K::UL),
+        ];
+        for width in 1..=64 {
+            let (a, b) = match width {
+                1..=8 => (K::I8, K::U8),
+                9..=16 => (K::I16, K::U16),
+                17..=32 => (K::I, K::U),
+                _ => (K::L, K::UL),
+            };
+            entries.extend([Scalar(a), Scalar(b)]);
+        }
+        Self {
+            entries,
+            pointers: Vec::new(),
+        }
+    }
+}
+impl core::ops::Index<T> for Types {
+    type Output = Type;
+    fn index(&self, i: T) -> &Type {
+        &self.entries[i]
+    }
+}
+impl Types {
+    pub fn add(&mut self, t: Type) -> T {
+        let n = self.entries.len();
+        self.entries.push(t);
+        n
+    }
+    pub fn ptr(&mut self, t: T) -> T {
+        self.pointer(t, false)
+    }
+    pub fn pointer(&mut self, t: T, readonly: bool) -> T {
+        let index = usize::from(readonly);
+        if self.pointers.len() <= t {
+            self.pointers.resize(t + 1, [0; 2]);
+        }
+        let existing = self.pointers[t][index];
+        if existing != 0 {
+            return existing;
+        }
+        let id = self.add(Type::Ptr(t, readonly));
+        self.pointers[t][index] = id;
+        id
+    }
+    pub fn kind(&self, t: T) -> K {
+        match self[t] {
+            Type::Scalar(k) => k,
+            _ => K::UL,
+        }
+    }
+    pub fn size(&self, t: T) -> usize {
+        match self[t] {
+            Type::Array(elem, n) => self.size(elem).saturating_mul(n),
+            Type::Record { size, .. } => size,
+            Type::Void | Type::Function { .. } => 0,
+            _ => self.kind(t).size(),
+        }
+    }
+    pub fn align(&self, t: T) -> usize {
+        match self[t] {
+            Type::Array(elem, _) => self.align(elem),
+            Type::Record { align, .. } => align,
+            _ => self.size(t).max(1),
+        }
+    }
+    pub fn arity(&self, t: T) -> usize {
+        match &self[t] {
+            Type::Array(_, n) => *n,
+            Type::Record { fields, union, .. } => {
+                if *union {
+                    1
+                } else {
+                    fields.len()
+                }
+            }
+            _ => 1,
+        }
+    }
+    pub fn leaves(&self, t: T) -> usize {
+        match &self[t] {
+            Type::Array(elem, n) => n.saturating_mul(self.leaves(*elem)),
+            Type::Record { fields, .. } => fields
+                .iter()
+                .take(self.arity(t))
+                .fold(0usize, |a, f| a.saturating_add(self.leaves(f.ty))),
+            _ => 1,
+        }
+    }
+    pub fn element(&self, t: T) -> Option<T> {
+        match self[t] {
+            Type::Ptr(x, _) | Type::Vla(x, _) | Type::Array(x, _) => Some(x),
+            _ => None,
+        }
+    }
+    pub fn function(&self, t: T) -> bool {
+        matches!(self[t], Type::Function { .. })
+    }
+    // Anonymous structures and unions occupy one initializer position.
+    // Selection by name descends through them and accumulates byte offsets.
+    pub fn member(&self, t: T, name: &str) -> Option<(usize, Field)> {
+        let Type::Record { fields, .. } = &self[t] else {
+            return None;
+        };
+        for (i, f) in fields.iter().enumerate() {
+            if f.name == name {
+                return Some((i, f.clone()));
+            }
+            if f.name.is_empty()
+                && let Some((_, mut child)) = self.member(f.ty, name)
+            {
+                child.offset += f.offset;
+                return Some((i, child));
+            }
+        }
+        None
+    }
+    pub fn record(&self, t: T) -> bool {
+        matches!(self[t], Type::Record { .. })
+    }
+    pub fn compatible(&self, a: T, b: T) -> bool {
+        if a == b {
+            return true;
+        }
+        match (&self[a], &self[b]) {
+            (Type::Ptr(x, q), Type::Ptr(y, r)) => q == r && self.compatible(*x, *y),
+            (Type::Array(x, n), Type::Array(y, m)) => {
+                (*n == 0 || *m == 0 || n == m) && self.compatible(*x, *y)
+            }
+            (
+                Type::Function {
+                    ret: r,
+                    params: x,
+                    varargs: v,
+                },
+                Type::Function {
+                    ret: s,
+                    params: y,
+                    varargs: w,
+                },
+            ) => {
+                self.compatible(*r, *s)
+                    && (v == w
+                        && x.len() == y.len()
+                        && x.iter().zip(y).all(|(a, b)| self.compatible(a.ty, b.ty)))
+            }
+            (
+                Type::Record {
+                    tag: x,
+                    union: u,
+                    size: n,
+                    ..
+                },
+                Type::Record {
+                    tag: y,
+                    union: v,
+                    size: m,
+                    ..
+                },
+            ) => !x.is_empty() && x == y && u == v && (*n == 0 || *m == 0 || n == m),
+            _ => false,
+        }
+    }
+}
+pub fn promote(t: T) -> T {
+    if (BOOL..INT).contains(&t) { INT } else { t }
+}
+pub fn common(a: T, b: T) -> T {
+    if precision(a).is_some() || precision(b).is_some() {
+        let a = promote(a);
+        let b = promote(b);
+        let rank = |t| match t {
+            FLOAT | DOUBLE | LDOUBLE => 200 + t,
+            INT | UINT => 65,
+            LONG | ULONG | LLONG | ULLONG => 129,
+            _ => 2 * precision(t).unwrap_or(0),
+        };
+        return match rank(a).cmp(&rank(b)) {
+            core::cmp::Ordering::Less => b,
+            core::cmp::Ordering::Greater => a,
+            _ => a.max(b),
+        };
+    }
+    if matches!((a, b), (ULONG, LLONG) | (LLONG, ULONG)) {
+        ULLONG
+    } else {
+        promote(a).max(promote(b))
+    }
+}

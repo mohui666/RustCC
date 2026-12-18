@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# End-to-end process latency, child peak RSS, and executable size on Linux.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export LC_ALL=C
+[[ $(uname -sm) == 'Linux x86_64' ]] || { echo 'requires Linux x86_64' >&2; exit 1; }
+mkdir -p target
+dir=$(mktemp -d target/perf.XXXXXX)
+trap 'rm -rf "$dir"' EXIT
+if [[ -z ${RCC:-} ]]; then
+    cargo build --locked --offline --release
+    RCC=target/release/rcc
+fi
+if [[ -z ${MEASURE:-} ]]; then
+    MEASURE=$dir/measure
+    rustc --edition 2024 -O scripts/measure.rs -o "$MEASURE"
+fi
+compilers=("$RCC" "${GCC:-gcc}" "${CLANG:-clang}")
+for cc in "${compilers[@]}"; do "$cc" --version | sed -n '1p' >&2; done
+median() { sort -nk"$2" "$dir/$1" | awk -v col="$2" 'NR==3{print $col}'; }
+echo 'case,compiler,build_us,build_RSS_KiB,run_us,run_RSS_KiB,ELF_bytes'
+for workload in hash sieve mix branch matrix recursion; do
+    case "$workload" in
+        hash) expected=2630463361 ;;
+        sieve) expected=392490 ;;
+        mix) expected=455775947 ;;
+        branch) expected=143942656 ;;
+        matrix) expected=1474135680 ;;
+        recursion) expected=832040 ;;
+    esac
+    printf '%s\n' "$expected" >"$dir/expected"
+    for ((i=0; i<5; i++)); do
+        for ((j=0; j<3; j++)); do
+            index=$(((i+j)%3))
+            cc=${compilers[index]}
+            opts=(-O2)
+            if ((index)); then opts+=(-s); fi
+            prog="$dir/$index"
+            rm -f "$prog"
+            "$MEASURE" "$dir/result" "$cc" "${opts[@]}" "tests/performance/$workload.c" -o "$prog" >>"$dir/$workload.build.$index"
+            "$MEASURE" "$dir/result" "$prog" >>"$dir/$workload.run.$index"
+            cmp "$dir/result" "$dir/expected" || { echo "wrong $workload output from $cc" >&2; exit 1; }
+        done
+    done
+    for index in 0 1 2; do
+        echo "$workload,${compilers[index]},$(median "$workload.build.$index" 1),$(median "$workload.build.$index" 2),$(median "$workload.run.$index" 1),$(median "$workload.run.$index" 2),$(stat -c %s "$dir/$index")"
+    done
+done

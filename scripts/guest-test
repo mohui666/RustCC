@@ -12,6 +12,7 @@ proc command {line result} {
     if {$result ne ""} {waitfor $result}
     waitfor {rl:/home $ }
 }
+set env(RCC_MATRIX) 1
 set lua [expr {[lsearch -exact $argv "--lua"] >= 0}]
 if {$lua} {
     spawn ./scripts/guest target/lua-rl /home/lua tests/workload.lua /home/test.lua
@@ -21,11 +22,11 @@ if {$lua} {
 waitfor {rl:/ $ }
 command {cd /home} {}
 command {./cross} {Primes below 1000: count=168 sum=76127}
-command {./c89} {C89 runtime OK}
+command {./runtime} {ISO runtime OK}
 command {./symbols} {140 functions linked}
 if {$lua} {command {./lua test.lua} {Lua 5.1 workload OK}}
-command {rcc c89.c -o full} {}
-command {./full} {C89 runtime OK}
+command {rcc runtime.c -o full} {}
+command {./full} {ISO runtime OK}
 command {rcc symbols.c -o all} {}
 command {./all} {140 functions linked}
 foreach {name expected} {
@@ -38,22 +39,22 @@ foreach {name expected} {
     command "rcc $name.c -o $name" {}
     command "./$name" $expected
 }
-foreach {std expected} {
-    c89 {C89 OK}
-    c99 {199901 OK}
-    c11 {201112 OK}
-    c17 {201710 OK}
-    c23 {202311 OK}
-} {
-    command "rcc -std=$std -pedantic-errors editions.c -o ed$std" {}
-    command "./ed$std" $expected
-    command "rm ed$std" {}
-}
-command {rcc -pedantic-errors extension.c -o rejected} {error: long long is not C89}
-command {rcc extension.c -o extension} {warning: long long is an extension to C89}
-command {./extension} {extension OK}
+command {rcc -O2 res.c -o res} {}
+command {./res} {Resource OK}
+command {rcc current.c -o current} {}
+command {./current} {202311 OK}
+command {rcc -std=c17 current.c -o rejected} {only -std=c23 is supported}
 command {rcc error.c -o bad} {error.c:2:12: error: undeclared variable 'missing'}
 command {rcc sieve.c -o sieve.c} {use a new filename}
+send "./check\r"
+expect {
+    -exact "matrix passed" {}
+    -exact "matrix failed" {exit 1}
+    -exact {rl:/home $ } {exit 1}
+    timeout {exit 1}
+    eof {exit 1}
+}
+waitfor {rl:/home $ }
 send "shutdown\r"
 waitfor "power off"
 expect eof

@@ -21,19 +21,29 @@ rustc --edition=2024 scripts/install.rs --extern shared=target/libshared.rlib -o
 root=$(mktemp "$PWD/target/guest/disk.XXXXXX")
 trap 'rm -f "$root"' EXIT
 cp "$os/target/012/root.img" "$root"
-cargo build --release --locked --offline --target x86_64-unknown-none
+cargo build --profile guest --locked --offline --target x86_64-unknown-none
 cargo build --release --locked --offline
 PATH=/nonexistent target/release/rcc --target rustlinux examples/sieve.c -o target/cross
-for sample in c89 symbols; do
-    PATH=/nonexistent target/release/rcc --target rustlinux -c "tests/reference/tests/$sample.c" -o "target/$sample.o"
+for sample in runtime symbols; do
+    PATH=/nonexistent target/release/rcc --target rustlinux -c "tests/$sample.c" -o "target/$sample.o"
     PATH=/nonexistent target/release/rcc --target rustlinux "target/$sample.o" -o "target/$sample"
 done
-target/install "$root" target/c89 /home/c89 target/symbols /home/symbols \
-    target/x86_64-unknown-none/release/rcc /bin/rcc \
+extra=()
+if [[ ${RCC_MATRIX:-0} == 1 ]]; then
+    build="$PWD/target/guest/checks"
+    mkdir -p "$build"
+    opts=(--edition=2024 --target x86_64-unknown-none -C panic=abort -C opt-level=s -C relocation-model=static -L "$build")
+    rustc "${opts[@]}" --crate-name shared --crate-type rlib "$os/crates/shared/src/lib.rs" -o "$build/libshared.rlib"
+    rustc "${opts[@]}" --crate-name user --crate-type rlib --extern shared="$build/libshared.rlib" "$os/crates/user/src/lib.rs" -o "$build/libuser.rlib"
+    rustc "${opts[@]}" --extern user="$build/libuser.rlib" -C link-arg=-Tsrc/guest.ld -C link-arg=-zmax-page-size=4096 -C strip=symbols scripts/guest_matrix.rs -o "$build/check"
+    printf '\000\377\200\052' >"$build/bytes.bin"
+    extra+=("$build/check" /home/check tests/resource.c /home/res.c tests/resource.h /home/resource.h "$build/bytes.bin" /home/bytes.bin)
+fi
+target/install "$root" target/runtime /home/runtime target/symbols /home/symbols \
+    target/x86_64-unknown-none/guest/rcc /bin/rcc \
     examples/hello.c /home/hello.c examples/sieve.c /home/sieve.c \
     examples/sort.c /home/sort.c target/cross /home/cross \
-    tests/reference/tests/c89.c /home/c89.c tests/reference/tests/symbols.c /home/symbols.c \
-    tests/editions.c /home/editions.c \
-    tests/extension.c /home/extension.c \
+    tests/runtime.c /home/runtime.c tests/symbols.c /home/symbols.c \
+    tests/current.c /home/current.c ${extra[@]+"${extra[@]}"} \
     tests/values.c /home/values.c tests/ops.c /home/ops.c tests/error.c /home/error.c "$@"
 "$os/scripts/qemu.sh" -drive file="$root",if=ide,index=1,format=raw,snapshot=on -snapshot

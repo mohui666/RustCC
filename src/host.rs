@@ -40,26 +40,18 @@ pub fn entry() -> Result<u8> {
     let mut target = Target::Linux;
     let mut mode = None;
     let mut level = 1;
-    let mut language = rustcc::LanguageOptions::default();
     while let Some(arg) = args.next() {
-        if language.parse(&arg).map_err(|e| e.message)? {
+        if rustcc::standard_option(&arg).map_err(|e| e.message)? {
             continue;
         }
         match arg.as_str() {
             "--list-features" => {
-                let mut out = io::stdout().lock();
-                write!(out, "Feature")?;
-                for std in rustcc::Standard::ALL {
-                    write!(out, "\t{}", std.name())?;
-                }
-                writeln!(out)?;
-                for &f in rustcc::Feature::ALL {
-                    write!(out, "{}", f.description())?;
-                    for std in rustcc::Standard::ALL {
-                        write!(out, "\t{}", if std.supports(f) { "yes" } else { "-" })?;
-                    }
-                    writeln!(out)?;
-                }
+                println!("ISO {} ({})", rustcc::STANDARD, rustcc::VERSION);
+                println!("clause\texpectation\tcase");
+                print!(
+                    "{}",
+                    include_str!(concat!(env!("OUT_DIR"), "/features.tsv"))
+                );
                 return Ok(0);
             }
             "--version" => {
@@ -68,7 +60,7 @@ pub fn entry() -> Result<u8> {
             }
             "--help" | "-h" => {
                 println!(
-                    "rcc [--target linux|rustlinux] [-std=c89|c99|c11|c17|c23] (also gnu89..gnu23) [-pedantic-errors] [-O0|-O1|-O2] [-E|-c|-S] [-I dir] [-Dname=value] [-Uname] source.c ... [-o a.out]\nrcc [--run|--emit-ir|-fsyntax-only|-E] source.c ... [-- program arguments]\n--run interprets IR on the host. Both executable targets are x86-64 ELF.\n--list-features shows version rules. C99 and later modes are partial."
+                    "rcc [--target linux|rustlinux] [-std=c23] [-pedantic-errors] [-O0|-O1|-O2] [-E|-c|-S] [-I dir] [-Dname=value] [-Uname] source.c ... [-o a.out]\nrcc [--run|--emit-ir|-fsyntax-only|-E] source.c ... [-- program arguments]\n--run interprets IR on the host. Both executable targets are x86-64 ELF.\n--list-features lists ISO test cases and expectations."
                 );
                 return Ok(0);
             }
@@ -141,7 +133,7 @@ pub fn entry() -> Result<u8> {
             continue;
         }
         let source = fs::read_to_string(input).map_err(|e| format!("{input}: {e}"))?;
-        let mut pp = rustcc::Preprocessor::new(language.dialect()).map_err(|e| e.message)?;
+        let mut pp = rustcc::Preprocessor::new().map_err(|e| e.message)?;
         pp.includes.clone_from(&includes);
 
         pp.process(&defines, "<command>", 0)

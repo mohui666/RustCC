@@ -1,6 +1,6 @@
-#define va_start(ap,last) ((ap)=__rcc_va())
-#define va_arg(ap,type) (*(type *)(((ap)-=8)+8))
+__rcc_import "stdarg";
+#define va_start(ap,...) ((ap)=__rcc_va())
+#define __STDC_VERSION_STDARG_H__ 202311L
 #define va_end(ap) ((void)0)
-#if __STDC_VERSION__ >= 199901L
+#define va_arg(ap,type) __rcc_va_arg(((ap)-=8)+8,type)
 #define va_copy(dest,src) ((dest)=(src))
-#endif

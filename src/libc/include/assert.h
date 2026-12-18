@@ -1,9 +1,7 @@
 #undef assert
+#define __STDC_VERSION_ASSERT_H__ 202311L
 #ifdef NDEBUG
-#define assert(x) ((void)0)
+#define assert(...) ((void)0)
 #else
-#define assert(x) ((x) ? (void)0 : __assert_fail(#x, __FILE__, __LINE__))
-#endif
-#if __STDC_VERSION__ >= 201112L && __STDC_VERSION__ < 202311L
-#define static_assert _Static_assert
+#define assert(...) ((__VA_ARGS__) ? (void)0 : __assert_fail(#__VA_ARGS__, __FILE__, __LINE__))
 #endif

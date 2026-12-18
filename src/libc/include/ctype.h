@@ -1,1 +1,1 @@
-/* Function declarations are supplied by the compiler. */
+__rcc_import "ctype";

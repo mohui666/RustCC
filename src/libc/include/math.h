@@ -1,5 +1,31 @@
+__rcc_import "math";
 #define HUGE_VAL (1.0/0.0)
-#if __STDC_VERSION__ >= 199901L
 #define INFINITY ((float)HUGE_VAL)
 #define NAN ((float)(0.0/0.0))
-#endif
+#define __STDC_VERSION_MATH_H__ 202311L
+#define HUGE_VALF ((float)HUGE_VAL)
+#define HUGE_VALL ((long double)HUGE_VAL)
+#define FP_NAN 0
+#define FP_INFINITE 1
+#define FP_ZERO 2
+#define FP_SUBNORMAL 3
+#define FP_NORMAL 4
+#define FP_ILOGB0 (-2147483647-1)
+#define FP_ILOGBNAN 2147483647
+#define MATH_ERRNO 1
+#define MATH_ERREXCEPT 2
+#define math_errhandling MATH_ERRNO
+#define fpclassify(x) __rcc_classify((x),_Generic((x),float:1,default:0))
+#define isnan(x) (fpclassify(x)==FP_NAN)
+#define isinf(x) (fpclassify(x)==FP_INFINITE)
+#define isfinite(x) (fpclassify(x)>=FP_ZERO)
+#define isnormal(x) (fpclassify(x)==FP_NORMAL)
+#define issubnormal(x) (fpclassify(x)==FP_SUBNORMAL)
+#define iszero(x) (fpclassify(x)==FP_ZERO)
+#define signbit(x) __rcc_signbit(x)
+#define isgreater(x,y) ((x)>(y))
+#define isgreaterequal(x,y) ((x)>=(y))
+#define isless(x,y) ((x)<(y))
+#define islessequal(x,y) ((x)<=(y))
+#define islessgreater(x,y) __rcc_lessgreater((x),(y))
+#define isunordered(x,y) __rcc_unordered((x),(y))

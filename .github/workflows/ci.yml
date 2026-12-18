@@ -5,38 +5,35 @@ permissions:
 jobs:
   compiler:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v6
-      - name: Check repository layout
-        run: ./scripts/check-layout
-      - name: Check README
-        run: ./scripts/check-readme
-      - name: Build and execute Linux ELF without external C tools
-        env:
-          RUSTCC_MATRIX_REPORT: ${{ github.workspace }}/target/standards.md
+      - name: Prepare RustLinux and comparison tools
         run: |
           rustup show
-          cargo fmt --all --check
-          cargo clippy --offline --locked --all-targets -- -D warnings
-          cargo test --offline --locked
-          cargo clippy --offline --locked --release --target x86_64-unknown-none --bin rcc -- -D warnings
-      - name: Publish edition matrix
+          sudo apt-get update -qq
+          sudo apt-get install -y clang llvm lld qemu-system-x86 expect time
+      - name: Check Linux and RustLinux
+        run: ./scripts/certify
+      - name: Compare verified executables on Linux
+        run: ./scripts/benchmark | tee target/benchmark.csv
+        shell: bash
+      - name: Publish checks and benchmark
         if: always()
         run: |
-          if test -f target/standards.md; then
-            cat target/standards.md >> "$GITHUB_STEP_SUMMARY"
-            diff -u docs/standards.md target/standards.md
-          else
-            echo "Missing language matrix" >&2
-            exit 1
+          for file in target/certification/*/standards.md; do
+            if test -f "$file"; then cat "$file" >> "$GITHUB_STEP_SUMMARY"; fi
+          done
+          if test -f target/benchmark.csv; then
+            echo '~~~csv' >> "$GITHUB_STEP_SUMMARY"
+            cat target/benchmark.csv >> "$GITHUB_STEP_SUMMARY"
+            echo '~~~' >> "$GITHUB_STEP_SUMMARY"
           fi
-      - name: Run every upstream c89-tagged program and report extension warnings
-        run: ./scripts/c-testsuite
-      - name: Compile and run stock Lua 5.1.5 with RustCC
-        run: ./scripts/lua-test
-      - name: Build the RustLinux kernel and run the guest compiler
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y clang llvm lld qemu-system-x86 expect
-          ./scripts/guest-test --lua
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rustcc-checks
+          path: |
+            target/certification/
+            target/benchmark.csv
+          if-no-files-found: warn

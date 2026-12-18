@@ -19,8 +19,12 @@ unsafe_op_in_unsafe_fn = "deny"
 undocumented_unsafe_blocks = "deny"
 
 [profile.release]
-opt-level = "s"
+opt-level = 3
 panic = "abort"
 lto = true
 codegen-units = 1
 strip = true
+
+[profile.guest]
+inherits = "release"
+opt-level = "z"

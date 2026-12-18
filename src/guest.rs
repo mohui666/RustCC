@@ -6,9 +6,10 @@ use core::{
     sync::atomic::{AtomicPtr, AtomicUsize, Ordering},
 };
 extern crate alloc;
+use alloc::{ffi::CString, vec::Vec};
 use rustcc::{Preprocessor, Target, build_units};
 
-const CAP: usize = 1536 * 1024;
+const CAP: usize = 1408 * 1024;
 static mut ARENA: [u8; CAP] = [0; CAP];
 // RustLinux runs this executable in a single-threaded address space.
 static FREE: [AtomicPtr<u8>; 21] = [const { AtomicPtr::new(ptr::null_mut()) }; 21];
@@ -103,21 +104,64 @@ fn fail(msg: &str) -> ! {
 }
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
-    fail("rcc: internal error or arena exhausted")
+    write(2, b"rcc: internal error or arena exhausted\n");
+    exit(101)
 }
 
+fn read_file(path: &str, limit: usize) -> Option<Vec<u8>> {
+    let path = CString::new(path).ok()?;
+    let fd = syscall(5, path.as_ptr() as usize, 0, 0);
+    if fd < 0 {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    let mut buf = [0; 1024];
+    while bytes.len() < limit {
+        let n = syscall(
+            3,
+            fd as usize,
+            buf.as_mut_ptr() as usize,
+            buf.len().min(limit - bytes.len()),
+        );
+        if n < 0 {
+            fail("rcc: read error");
+        }
+        if n == 0 {
+            break;
+        }
+        bytes.extend_from_slice(&buf[..n as usize]);
+    }
+    syscall(6, fd as usize, 0, 0);
+    Some(bytes)
+}
 #[unsafe(no_mangle)]
 extern "C" fn _start(argc: usize, argv: *const *const u8) -> ! {
-    let usage = "usage: rcc [-std=c89|c99|c11|c17|c23] [-pedantic-errors] file.c -o executable";
+    let usage =
+        "usage: rcc [-std=c23] [-pedantic-errors] [-O0|-O1|-O2] [-Idir] file.c -o executable";
     if argc < 4 {
         fail(usage);
     }
     // SAFETY: the loader supplies argc valid NUL-terminated strings above
     // the initial stack. The checked argument count covers all indices.
     let arg = |i: usize| unsafe { CStr::from_ptr((*argv.add(i)).cast()) };
-    let mut language = rustcc::LanguageOptions::default();
+    let mut includes = Vec::new();
+    let mut level = 1;
     for i in 1..argc - 3 {
-        match language.parse(arg(i).to_str().unwrap_or("")) {
+        let option = arg(i).to_str().unwrap_or("");
+        if let Some(dir) = option.strip_prefix("-I").filter(|s| !s.is_empty()) {
+            includes.push(dir.into());
+            continue;
+        }
+        if let Some(opt) = option.strip_prefix("-O") {
+            level = match opt {
+                "0" => 0,
+                "1" => 1,
+                "2" => 2,
+                _ => fail(usage),
+            };
+            continue;
+        }
+        match rustcc::standard_option(option) {
             Ok(true) => {}
             Ok(false) => fail(usage),
             Err(e) => fail(&e.message),
@@ -128,38 +172,17 @@ extern "C" fn _start(argc: usize, argv: *const *const u8) -> ! {
     }
     let src = arg(argc - 3);
     let dest = arg(argc - 1);
-    let fd = syscall(5, src.as_ptr() as usize, 0, 0);
-    if fd < 0 {
-        fail("rcc: cannot open input");
-    }
-    let mut input = [0u8; 8193];
-    let mut pos = 0;
-    loop {
-        let n = syscall(
-            3,
-            fd as usize,
-            input[pos..].as_mut_ptr() as usize,
-            (input.len() - pos).min(4096),
-        );
-        if n < 0 {
-            fail("rcc: read error");
-        }
-        if n == 0 {
-            break;
-        }
-        pos += n as usize;
-        if pos == input.len() {
-            fail("rcc: input exceeds 8 KiB");
-        }
-    }
-    syscall(6, fd as usize, 0, 0);
-    let Ok(source) = core::str::from_utf8(&input[..pos]) else {
-        fail("rcc: invalid UTF-8");
-    };
-    let mut pp = match Preprocessor::new(language.dialect()) {
+    let path = src
+        .to_str()
+        .unwrap_or_else(|_| fail("rcc: invalid input path"));
+    let input = read_file(path, usize::MAX).unwrap_or_else(|| fail("rcc: cannot open input"));
+    let source = core::str::from_utf8(&input).unwrap_or_else(|_| fail("rcc: invalid UTF-8"));
+    let mut pp = match Preprocessor::new() {
         Ok(pp) => pp,
         Err(e) => fail(&e.message),
     };
+    pp.reader = Some(read_file);
+    pp.includes = includes;
     pp.timestamp = Some(syscall(13, 0, 0, 0).max(0) as u64);
 
     let result = pp
@@ -172,7 +195,11 @@ extern "C" fn _start(argc: usize, argv: *const *const u8) -> ! {
                     exit(2);
                 }
             }
-            program.optimize();
+            match level {
+                1 => program.optimize(),
+                2 => program.optimize_size_and_calls(),
+                _ => {}
+            }
             program.executable(Target::RustLinux)
         });
     let bytes = match result {

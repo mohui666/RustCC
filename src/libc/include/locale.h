@@ -1,3 +1,4 @@
+__rcc_import "locale";
 #define LC_ALL 0
 #define LC_COLLATE 1
 #define LC_CTYPE 2

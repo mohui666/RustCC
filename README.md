@@ -8,7 +8,7 @@
   <a href="LICENSE">MIT</a>
 </p>
 
-**RustCC 是用 Rust 编写的独立 C 编译器。** 从读入源码到写出静态 ELF，`rcc` 在一个进程里完成预处理、类型检查、优化、机器码生成和链接。随附的 C 标准库也由它自己编译。
+**RustCC 是用 Rust 编写、面向最新正式 ISO C 标准的独立编译器。** 从读入源码到写出静态 ELF，`rcc` 在一个进程里完成预处理、类型检查、优化、机器码生成和链接。随附的 C 标准库也由它自己编译。
 
 ## 运行一段 C
 
@@ -32,7 +32,7 @@ Hello from RustCC! fib(20) = 6765
 | 预处理结果 | `target/release/rcc -E examples/hello.c` |
 | 优化后的 IR | `target/release/rcc --emit-ir examples/hello.c` |
 | Linux 静态 ELF | `target/release/rcc --target linux examples/hello.c -o target/hello` |
-| 语言特性对照 | `target/release/rcc --list-features` |
+| 标准用例与预期 | `target/release/rcc --list-features` |
 
 ## 在 RustLinux 里编译
 
@@ -47,14 +47,14 @@ shutdown
 
 ## 读源码
 
-- **解析与检查**　[语言规则](src/standard.rs)决定哪些特性可用。[编译入口](src/lib.rs)把源码交给预处理器和解析器。
-- **执行与链接**　[编译核心](src)将同一份中间表示交给解释器或原生后端。目标文件使用 RustCC 自己的调用约定。
+- **解析与检查**　[语言规则](src/standard.rs)指定主线唯一的标准。[编译入口](src/lib.rs)把源码交给预处理器和解析器。
+- **执行与链接**　[编译核心](src/compiler)将同一份中间表示交给解释器或原生后端。目标文件使用 RustCC 自己的调用约定。
 - **标准库**　[头文件](src/libc/include)和[运行库](src/libc/runtime.c)随编译器分发，链接时按需选取函数。
 
 ## 验证与贡献
 
-`cargo test --locked --offline` 检查诊断、运行结果、分离编译和跨标准行为。Linux 持续集成还会执行生成的 ELF，编译上游 Lua 源码，并在 QEMU 里运行客体测试。
+主线随 ISO 正式标准升级。旧标准中仍然有效的程序继续按现行规则编译。当前目标、历史标签和已知限制见[编译指南](docs/guide.md)。
 
-各语言模式都在完善中。[标准矩阵](docs/standards.md)逐项展示已验证的接受与拒绝行为，已知限制见[编译指南](docs/guide.md#仍有限制)。新增规则请参考[如何扩展标准支持](docs/contributing.md)。
+`cargo test --locked --offline` 检查语言规则、诊断和分离编译。[标准矩阵](docs/standards.md)记录每个用例的预期和结果。`./scripts/certify` 汇总 Linux 与 RustLinux 的验证结果。[性能脚本](scripts/benchmark)比较编译时间、执行时间、内存峰值和可执行文件大小。
 
-[历史驱动与基准](tests/reference/)　·　[报告问题](https://github.com/mohui666/RustCC/issues)　·　[许可证](LICENSE)
+[贡献指南](docs/contributing.md)　·　[报告问题](https://github.com/mohui666/RustCC/issues)　·　[许可证](LICENSE)

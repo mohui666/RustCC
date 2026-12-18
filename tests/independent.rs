@@ -4,16 +4,8 @@ use std::{fs, process::Command};
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 const CASES: [(&str, &str, i32); 7] = [
     (include_str!("values.c"), "values OK\nsecond\nfirst\n", 0),
-    (
-        include_str!("reference/tests/c89.c"),
-        "shell-ok\nC89 runtime OK\n",
-        0,
-    ),
-    (
-        include_str!("reference/tests/symbols.c"),
-        "140 functions linked\n",
-        0,
-    ),
+    (include_str!("runtime.c"), "shell-ok\nISO runtime OK\n", 0),
+    (include_str!("symbols.c"), "140 functions linked\n", 0),
     (
         include_str!("../examples/hello.c"),
         "Hello from RustCC! fib(20) = 6765\n",
@@ -73,10 +65,6 @@ fn compare_vm_and_machine_code() -> Result {
 fn reject_invalid_sources() {
     for src in [
         "int main(void){break;}",
-        "int main(){long long x;return 0;}",
-        "int main(){int n=3; int a[n];return 0;}",
-        "int main(){for(int i=0;i<2;i++){}return 0;}",
-        "int main(){//comment\nreturn 0;}",
         "int main(){int x,x;return x;}",
         "int main(){ int *p; p=5;return 0;}",
         "int f(int n){return n;}int main(){return f();}",
@@ -86,7 +74,6 @@ fn reject_invalid_sources() {
         "int main(){printf(\"%d\");}",
         "#include <missing.h>\nint main(){return 0;}",
         "int main(){return 0;} /*",
-        "int main(){int n=1;n++;int j;return 0;}",
         "int main(){return 1.5 & 3;}",
         "int main(){return '中';}",
         "int main(){ return 0;",
@@ -104,7 +91,9 @@ fn driver_needs_no_external_tools() -> Result {
     let out = dir.join("out");
     fs::write(&input, CASES[4].0)?;
     let rcc = || {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_rcc"));
+        let mut cmd = Command::new(
+            std::env::var_os("RUSTCC_TEST_BIN").unwrap_or_else(|| env!("CARGO_BIN_EXE_rcc").into()),
+        );
         cmd.env_clear().env("PATH", "/no-tools").arg(&input);
         cmd
     };
@@ -130,13 +119,15 @@ fn separate_compilation_and_linking() -> Result {
     let dir = std::env::temp_dir().join(format!("rustcc-link-{}", std::process::id()));
     fs::create_dir(&dir)?;
     let rcc = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_rcc"))
-            .args(args)
-            .current_dir(&dir)
-            .env_clear()
-            .env("PATH", "/no-tools")
-            .env("SOURCE_DATE_EPOCH", "0")
-            .output()
+        Command::new(
+            std::env::var_os("RUSTCC_TEST_BIN").unwrap_or_else(|| env!("CARGO_BIN_EXE_rcc").into()),
+        )
+        .args(args)
+        .current_dir(&dir)
+        .env_clear()
+        .env("PATH", "/no-tools")
+        .env("SOURCE_DATE_EPOCH", "0")
+        .output()
     };
     fs::write(
         dir.join("common.h"),
@@ -144,8 +135,8 @@ fn separate_compilation_and_linking() -> Result {
     )?;
     fs::write(
         dir.join("main.c"),
-        r#"??=include <common.h>
-??=define NUM 4??/
+        r#"#include <common.h>
+#define NUM 4\
 2
 #include <stdio.h>
 #include <stdlib.h>
@@ -157,7 +148,7 @@ int main(int argc,char **argv) {
     )?;
     fs::write(
         dir.join("lib.c"),
-        "int value=5;static int local=3;int sum(a,b) int a; int b; {return a+b+local;}\n",
+        "int value=5;static int local=3;int sum(int a,int b) {return a+b+local;}\n",
     )?;
     let expected = b"Jan  1 1970 00:00:00 60 2 hello\n";
     let vm = rcc(&[
@@ -217,70 +208,61 @@ int main(int argc,char **argv) {
 }
 
 #[test]
-fn extension_warnings_and_strict_diagnostics() -> Result {
-    let dir = std::env::temp_dir().join(format!("rustcc-diagnostics-{}", std::process::id()));
+fn large_static_storage_stays_virtual() -> Result {
+    let dir = std::env::temp_dir().join(format!("rustcc-bss-{}", std::process::id()));
     fs::create_dir(&dir)?;
-    let rcc = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_rcc"))
-            .args(args)
-            .arg("case.c")
+    let compiler =
+        std::env::var_os("RUSTCC_TEST_BIN").unwrap_or_else(|| env!("CARGO_BIN_EXE_rcc").into());
+    let run = |args: &[&str]| {
+        Command::new(&compiler)
             .current_dir(&dir)
+            .args(args)
             .env_clear()
             .env("PATH", "/no-tools")
             .output()
     };
-    for (src, expected) in [
-        (
-            "int strlen(char *); int main(void){return strlen(\"test\")-4;}",
-            "library return type",
-        ),
-        (
-            "#define SUM(x,...) ((x)+(__VA_ARGS__))\nint main(void){return SUM(1,2)-3;}",
-            "variadic macro",
-        ),
-        (
-            "int main(void){int a=3; a++; int b=a; return b-4;}",
-            "declaration after",
-        ),
-        ("int main(void){long long x=7;return x-7;}", "long long"),
-        (
-            "int main(void){int n=3; int a[n]; a[2]=5; return a[2]+sizeof a-17;}",
-            "variable length",
-        ),
-        (
-            "int main(void){return _Generic(42, int: 0, default: 1);}",
-            "_Generic",
-        ),
-        (
-            "int main(void){return ({ int x=3; x-3; });}",
-            "statement expression",
-        ),
-        ("int main(void){ // extension\nreturn 0;}", "// comment"),
+    fs::write(dir.join("a.c"), "unsigned char buffer[16777216];int n=42;")?;
+    fs::write(
+        dir.join("b.c"),
+        r#"extern unsigned char buffer[];extern int n;static int v[8192];
+        int main(){ if (buffer[16777215] || v[8191]) return 1;
+        buffer[16777215]=n;v[8191]=buffer[16777215];return v[8191]-42;}"#,
+    )?;
+    for args in [
+        &["-c", "a.c"][..],
+        &["-c", "b.c"],
+        &["a.o", "b.o", "-o", "linked"],
+        &["a.c", "b.c", "-o", "direct"],
     ] {
-        fs::write(dir.join("case.c"), src)?;
-        for args in [
-            &["--run"][..],
-            &["-std=c89", "-c"],
-            &["-S"],
-            &["-fsyntax-only"],
-        ] {
-            let output = rcc(args)?;
-            let diagnostic = String::from_utf8_lossy(&output.stderr);
-            assert!(output.status.success(), "{src}: {diagnostic}");
-            assert!(
-                diagnostic.contains("warning:") && diagnostic.contains(expected),
-                "{src}: {diagnostic}"
-            );
-        }
-        let strict = rcc(&["-pedantic-errors", "-std=c89", "-fsyntax-only"])?;
+        let out = run(args)?;
         assert!(
-            !strict.status.success(),
-            "accepted {src} without a diagnostic"
+            out.status.success(),
+            "{args:?} {}",
+            String::from_utf8_lossy(&out.stderr)
         );
-        assert!(String::from_utf8_lossy(&strict.stderr).contains("error:"));
     }
-    fs::write(dir.join("a.out"), b"old")?;
-    for src in [
+    for file in ["a.o", "b.o", "linked", "direct"] {
+        assert!(
+            fs::metadata(dir.join(file))?.len() < 65536,
+            "file padded with zeros: {file}"
+        );
+    }
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    for file in ["linked", "direct"] {
+        assert!(Command::new(dir.join(file)).status()?.success());
+    }
+    fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+#[test]
+fn diagnostics_preserve_outputs() -> Result {
+    let dir = std::env::temp_dir().join(format!("rustcc-diagnostics-{}", std::process::id()));
+    fs::create_dir(&dir)?;
+    let compiler =
+        std::env::var_os("RUSTCC_TEST_BIN").unwrap_or_else(|| env!("CARGO_BIN_EXE_rcc").into());
+    fs::write(dir.join("previous"), b"old")?;
+    for source in [
         "int strlen(int);int main(void){return 0;}",
         "int f(int);long f(int);int main(void){return 0;}",
         "int f(char *);int f(int);int main(void){return 0;}",
@@ -290,11 +272,21 @@ fn extension_warnings_and_strict_diagnostics() -> Result {
         "int main(void){long long long x;return 0;}",
         "int main(void){unsigned float x;return 0;}",
     ] {
-        fs::write(dir.join("case.c"), src)?;
-        for mode in ["-std=c89", "-std=gnu89"] {
-            let out = rcc(&[mode])?;
-            assert!(!out.status.success(), "accepted {src} in {mode}");
-            assert_eq!(fs::read(dir.join("a.out"))?, b"old");
+        fs::write(dir.join("case.c"), source)?;
+        for flags in [&[][..], &["-c"], &["-S"], &["-pedantic-errors", "-std=c23"]] {
+            let out = Command::new(&compiler)
+                .current_dir(&dir)
+                .args(flags)
+                .args(["case.c", "-o", "previous"])
+                .env_clear()
+                .env("PATH", "/no-tools")
+                .output()?;
+            let diagnostic = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                !out.status.success() && diagnostic.contains("error:"),
+                "{source} {flags:?} {diagnostic}"
+            );
+            assert_eq!(fs::read(dir.join("previous"))?, b"old");
         }
     }
     fs::remove_dir_all(dir)?;

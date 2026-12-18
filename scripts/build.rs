@@ -1,4 +1,181 @@
 fn main() {
+    // Generate the 70 addressable functions from the same operation table
+    // used by the type-generic macros. Keep on-demand runtime selection.
+    let mut runtime = String::from(include_str!("../src/libc/runtime.c"));
+    for line in include_str!("../src/libc/include/stdbit.h").lines() {
+        let Some(def) = line.strip_prefix("#define stdc_") else {
+            continue;
+        };
+        let (name, code) = def.split_once("(x) __rcc_bitop((x),").unwrap();
+        let op = code.trim_end_matches(')').parse::<u8>().unwrap();
+        for (suffix, ty, width) in [
+            ("uc", "unsigned char", 8),
+            ("us", "unsigned short", 16),
+            ("ui", "unsigned int", 32),
+            ("ul", "unsigned long", 64),
+            ("ull", "unsigned long long", 64),
+        ] {
+            let ret = match op {
+                10 => "_Bool",
+                12 | 13 => ty,
+                _ => "unsigned int",
+            };
+            runtime.push_str(&format!(
+                "/*@*/\n{ret} stdc_{name}_{suffix}({ty} x){{return __rcc_bits(x,{width},{op});}}\n"
+            ));
+        }
+    }
+    let dest = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+    let mut cases = String::new();
+    for line in include_str!("../tests/standards.tsv")
+        .lines()
+        .filter(|s| !s.starts_with('#'))
+    {
+        let mut fields = line.split('\t');
+        let (name, clause, expected) = (
+            fields.next().unwrap(),
+            fields.next().unwrap(),
+            fields.next().unwrap(),
+        );
+        cases.push_str(&format!("{clause}\t{expected}\t{name}\n"));
+    }
+    std::fs::write(dest.join("features.tsv"), cases).unwrap();
+    let mut generic = String::from(
+        "#ifndef __RCC_TGMATH\n#define __RCC_TGMATH\n#include <math.h>\n#define __STDC_VERSION_TGMATH_H__ 202311L\n",
+    );
+    for (args, names) in [
+        (
+            "x",
+            "acos asin atan cos sin tan acosh asinh atanh cosh sinh tanh exp exp2 exp10 expm1 exp2m1 exp10m1 log log10 log2 log1p logp1 log2p1 log10p1 logb ilogb llogb cbrt fabs sqrt rsqrt ceil floor nearbyint rint lrint llrint round roundeven lround llround trunc sinpi cospi tanpi asinpi acospi atanpi",
+        ),
+        (
+            "x,y",
+            "atan2 atan2pi hypot pow powr fmod remainder copysign fdim fmax fmin fmaximum fminimum fmaximum_num fminimum_num fmaximum_mag fminimum_mag fmaximum_mag_num fminimum_mag_num nextafter",
+        ),
+        ("x,i", "ldexp scalbn"),
+        ("x,n", "scalbln pown rootn compoundn"),
+        ("x,p", "frexp"),
+    ] {
+        for name in names.split_whitespace() {
+            let control = if args == "x,y" {
+                "_Generic((x),float:0.0f,long double:0.0L,default:0.0)+_Generic((y),float:0.0f,long double:0.0L,default:0.0)"
+            } else {
+                "x"
+            };
+            generic.push_str(&format!("#define {name}({args}) _Generic(({control}),float:{name}f,long double:{name}l,default:{name})({args})\n"));
+            for (suffix, ty) in [("f", "float"), ("l", "long double")] {
+                if suffix == "f" && matches!(name, "fabs" | "sqrt" | "nextafter") {
+                    continue;
+                }
+                let ret = match name {
+                    "ilogb" => "int",
+                    "llogb" | "lrint" | "lround" => "long",
+                    "llrint" | "llround" => "long long",
+                    _ => ty,
+                };
+                let params = args
+                    .split(',')
+                    .map(|a| {
+                        format!(
+                            "{} {a}",
+                            match a {
+                                "i" => "int",
+                                "n" => "long",
+                                "p" => "int *",
+                                _ => ty,
+                            }
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join(",");
+                runtime.push_str(&format!(
+                    "/*@*/\n{ret} {name}{suffix}({params}){{return {name}({args});}}\n"
+                ));
+            }
+        }
+    }
+    generic.push_str("#endif\n");
+    std::fs::write(dest.join("tgmath.h"), generic).unwrap();
+    // Resolve lexical runtime dependencies once, outside the compilation
+    // hot path. Neither target needs a filesystem or a C compiler for libc.
+    let mut chunks = runtime.split("/*@*/");
+    let globals = chunks.next().unwrap();
+    let mut functions = std::collections::BTreeMap::new();
+    for body in chunks {
+        if body.trim().is_empty() {
+            continue;
+        }
+        let (decl, _) = body.split_once('{').unwrap();
+        let name = decl
+            .split_once('(')
+            .unwrap()
+            .0
+            .split_whitespace()
+            .last()
+            .unwrap()
+            .trim_start_matches('*');
+        assert!(
+            functions.insert(name, (decl, body)).is_none(),
+            "duplicate runtime symbol {name}"
+        );
+    }
+    let mut exports =
+        String::from("pub fn exports(header: &str) -> Option<&'static str> {Some(match header {\n");
+    let mut declared = std::collections::BTreeSet::new();
+    for row in include_str!("../src/libc/exports.tsv")
+        .lines()
+        .filter(|s| !s.starts_with('#'))
+    {
+        let (header, names) = row.split_once('\t').unwrap();
+        let mut names: Vec<_> = names.split_whitespace().filter(|&s| s != "-").collect();
+        match header {
+            "math" => {
+                let base = names.clone();
+                names.extend(functions.keys().copied().filter(|n| {
+                    n.strip_suffix(['f', 'l'])
+                        .is_some_and(|v| base.contains(&v))
+                }));
+            }
+            "stdbit" => names.extend(
+                functions
+                    .keys()
+                    .copied()
+                    .filter(|name| name.starts_with("stdc_")),
+            ),
+            _ => {}
+        }
+        declared.extend(names.iter().copied());
+        exports.push_str(&format!("{header:?}=>{:?},\n", names.join(" ")));
+    }
+    exports.push_str("_=>return None,})}\n");
+    for &name in functions.keys() {
+        assert!(
+            name.starts_with("__") || declared.contains(name),
+            "no header for {name}"
+        );
+    }
+    let indices: std::collections::BTreeMap<_, _> = functions
+        .keys()
+        .copied()
+        .enumerate()
+        .map(|(i, n)| (n, i))
+        .collect();
+    let mut table =
+        format!("const GLOBALS:&str={globals:?};\nconst FUNCTIONS:&[RuntimeFunction]=&[\n");
+    for (name, (decl, body)) in functions {
+        let deps: std::collections::BTreeSet<_> = body
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .filter(|s| *s != name)
+            .filter_map(|s| indices.get(s))
+            .collect();
+        let deps: Vec<_> = deps.into_iter().collect();
+        table.push_str(&format!(
+            "RuntimeFunction{{name:{name:?},decl:{decl:?},body:{body:?},deps:&{deps:?}}},\n"
+        ));
+    }
+    table.push_str("];");
+    table.push_str(&exports);
+    std::fs::write(dest.join("runtime.rs"), table).unwrap();
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("none") {
         let dir = env!("CARGO_MANIFEST_DIR");
         println!("cargo:rerun-if-changed=src/guest.ld");

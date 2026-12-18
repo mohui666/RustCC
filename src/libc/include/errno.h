@@ -1,3 +1,5 @@
+#define errno __rcc_errno
 #define EDOM 33
 #define ERANGE 34
 #define EINVAL 22
+#define EILSEQ 84

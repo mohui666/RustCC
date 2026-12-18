@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Execute the Rust test harnesses, compiler and generated ELF on a Linux host.
+# Pass ssh options and the host as separate arguments, e.g. -F config myvm.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+[[ $# -ge 1 ]] || { echo 'usage: scripts/linux-test [ssh options] host' >&2; exit 2; }
+export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld
+triple=x86_64-unknown-linux-musl
+out=target/$triple/release
+stage=$(mktemp -d "${TMPDIR:-/tmp}/rustcc-test.XXXXXX")
+host=("$@")
+remote=''
+cleanup() {
+    rm -rf "$stage"
+    if [[ $remote =~ ^/tmp/rustcc-test\.[a-zA-Z0-9]+$ ]]; then
+        ssh "${host[@]}" "rm -rf '$remote'"
+    fi
+}
+trap cleanup EXIT
+cargo test --no-run --tests --locked --offline --target "$triple" --release
+mkdir -p "$stage/target" "$stage/scripts" "$stage/tests"
+for name in standards independent; do
+    testbin=$(find "$out/deps" -type f -name "$name-*" ! -name '*.d' -perm -100)
+    [[ -x $testbin ]] || { echo "expected one $name harness in $out/deps" >&2; exit 1; }
+    cp "$testbin" "$stage/$name"
+done
+cp "$out/rcc" "$stage/"
+cp scripts/{c-testsuite,lua-test} "$stage/scripts/"
+cp tests/workload.lua "$stage/tests/"
+pin=$(sed -n 's/^pin=//p' scripts/c-testsuite)
+git -C target/c-testsuite archive "$pin" tests/single-exec >"$stage/suite.tar"
+cp target/lua.tar.gz "$stage/target/"
+remote=$(ssh "${host[@]}" 'test "$(uname -sm)" = "Linux x86_64" && mktemp -d /tmp/rustcc-test.XXXXXX')
+[[ $remote =~ ^/tmp/rustcc-test\.[a-zA-Z0-9]+$ ]] || exit 1
+options=()
+if [[ $(uname -s) == Darwin ]]; then options=(--no-xattrs); fi
+COPYFILE_DISABLE=1 tar ${options[@]+"${options[@]}"} -C "$stage" -cf - . | ssh "${host[@]}" "cd '$remote' && tar xf -"
+ssh "${host[@]}" "cd '$remote' && bash -se" <<'LINUX'
+set -euo pipefail
+export RUSTCC_TEST_BIN=$PWD/rcc RCC=$PWD/rcc RCC_CORPUS=$PWD/suite.tar
+uname -smr
+sha256sum rcc
+./standards
+./independent
+./scripts/c-testsuite
+./scripts/lua-test
+LINUX

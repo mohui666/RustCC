@@ -1,35 +1,34 @@
 #!/usr/bin/env bash
-# The upstream c89 tag includes non-C89 extensions. Never skip a tagged case.
+# Run the full upstream single-execution corpus under the current ISO standard.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export LC_ALL=C
 pin=5c7275656d751de0e68b2d340a95b5681858ed07
-cargo build --release --locked --offline
-bin=$PWD/target/release/rcc
-cache=target/c-testsuite
-if [[ ! -e $cache/.git ]]; then git init -q "$cache"; fi
-if ! git -C "$cache" cat-file -e "$pin^{commit}" 2>/dev/null; then
-    git -C "$cache" fetch -q --depth=1 https://github.com/c-testsuite/c-testsuite.git "$pin"
+mkdir -p target
+if [[ -z ${RCC:-} ]]; then
+    cargo build --release --locked --offline
+    RCC=target/release/rcc
 fi
+case $RCC in /*) bin=$RCC;; *) bin=$PWD/$RCC;; esac
+if [[ ! -x $bin ]]; then echo "no compiler at $bin" >&2; exit 1; fi
 tmp=$(mktemp -d "$PWD/target/suite.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
-git -C "$cache" archive "$pin" tests/single-exec | tar xf - -C "$tmp"
+if [[ -n ${RCC_CORPUS:-} ]]; then
+    tar xf "$RCC_CORPUS" -C "$tmp"
+else
+    cache=target/c-testsuite
+    if [[ ! -e $cache/.git ]]; then git init -q "$cache"; fi
+    if ! git -C "$cache" cat-file -e "$pin^{commit}" 2>/dev/null; then
+        git -C "$cache" fetch -q --depth=1 https://github.com/c-testsuite/c-testsuite.git "$pin"
+    fi
+    git -C "$cache" archive "$pin" tests/single-exec | tar xf - -C "$tmp"
+fi
 cd "$tmp"
 native=0
 if [[ $(uname -sm) == "Linux x86_64" ]]; then native=1; fi
 rcc() { env -i PATH=/no-tools "$bin" "$@" </dev/null; }
 run() {
     rcc "${flags[@]}" --run "$file" >vm.out 2>diagnostic && cmp -s vm.out "$file.expected" || return 1
-    # Check that compatibility diagnostics and strict rejection agree. The
-    # output comparison above remains mandatory for every tagged program.
-    if [[ "${flags[*]}" == "-std=c89" ]]; then
-        if rcc -std=c89 -pedantic-errors -fsyntax-only "$file" 2>strict.log; then
-            if grep -q 'warning:' diagnostic; then echo "unexpected warning for $file"; return 1; fi
-        elif ! grep -q 'warning:' diagnostic || ! grep -q 'error:' strict.log; then
-            echo "missing extension diagnostic for $file"
-            return 1
-        fi
-    fi
     if (( native )); then
         rcc "${flags[@]}" "$file" -o executable 2>diagnostic && timeout 30 ./executable </dev/null >native.out &&
             cmp -s native.out "$file.expected" || return 1
@@ -38,13 +37,34 @@ run() {
 total=0
 accepted=0
 failed=0
+rejected=0
 with_warnings=0
-if [[ $# -eq 0 ]]; then set -- -std=c89; fi
+if [[ $# -eq 0 ]]; then set -- -O2; fi
 flags=("$@")
 for file in tests/single-exec/*.c; do
-    grep -qx c89 "$file.tags" || continue
+
     total=$((total+1))
-    if run; then
+    # The pinned corpus includes extensions and invalid declarations. Check
+    # each intended rejection for its own diagnostic, never skip the input.
+    reason=''
+    case ${file##*/} in
+        00025.c) reason='conflicting declaration of strlen' ;;
+        00095.c) reason='incompatible pointer types' ;; # function pointer assigned to void *
+        00144.c) reason='incompatible pointer types' ;; # discards pointed-to const
+        00209.c) reason='too many arguments' ;; # () specifies no parameters
+        00210.c) reason="near '('" ;; # GNU __attribute__
+        00213.c) reason="near '{'" ;; # GNU statement expression
+        00214.c) reason="undeclared variable '__builtin_expect'" ;;
+        00216.c) reason='invalid field size' ;; # zero-size struct extension
+    esac
+    if [[ -n $reason ]]; then
+        if ! rcc "${flags[@]}" -fsyntax-only "$file" 2>diagnostic && grep -Fq "$reason" diagnostic; then
+            rejected=$((rejected+1))
+            echo "REJECT $file $reason"
+        else
+            echo "unexpected result for $file"; head -1 diagnostic; failed=$((failed+1))
+        fi
+    elif run; then
         accepted=$((accepted+1))
         if grep -q 'warning:' diagnostic; then
             with_warnings=$((with_warnings+1))
@@ -56,5 +76,5 @@ for file in tests/single-exec/*.c; do
         failed=$((failed+1))
     fi
 done
-echo "${flags[*]}  $accepted/$total passed  with_warnings=$with_warnings  VM=1 Linux_ELF=$native"
-[[ $failed == 0 && $total == 174 ]]
+echo "${flags[*]}  total=$total ran=$accepted rejected=$rejected failed=$failed  with_warnings=$with_warnings  VM=1 Linux_ELF=$native"
+[[ $failed == 0 && $total == 220 && $rejected == 8 ]]

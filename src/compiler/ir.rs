@@ -1,0 +1,562 @@
+//! Typed operations use an 8-byte evaluation stack. Float values are
+//! promoted to binary64 between memory accesses. Aggregates use addresses.
+use alloc::{string::String, vec, vec::Vec};
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum K {
+    I8,
+    U8,
+    I16,
+    U16,
+    I,
+    U,
+    L,
+    UL,
+    F,
+    D,
+}
+impl K {
+    pub fn size(self) -> usize {
+        use K::*;
+        match self {
+            I8 | U8 => 1,
+            I16 | U16 => 2,
+            I | U | F => 4,
+            _ => 8,
+        }
+    }
+    pub fn unsigned(self) -> bool {
+        matches!(self, Self::U8 | Self::U16 | Self::U | Self::UL)
+    }
+    pub fn real(self) -> bool {
+        matches!(self, Self::F | Self::D)
+    }
+    pub fn normalize(self, x: i64) -> i64 {
+        use K::*;
+        match self {
+            I8 => x as i8 as i64,
+            U8 => x as u8 as i64,
+            I16 => x as i16 as i64,
+            U16 => x as u16 as i64,
+            I => x as i32 as i64,
+            U => x as u32 as i64,
+            F => ((f64::from_bits(x as u64) as f32) as f64).to_bits() as i64,
+            _ => x,
+        }
+    }
+    pub fn cast(self, x: i64, to: K) -> i64 {
+        if to.real() && !self.real() {
+            to.normalize(
+                (if self.unsigned() {
+                    (x as u64) as f64
+                } else {
+                    x as f64
+                })
+                .to_bits() as i64,
+            )
+        } else if self.real() && !to.real() {
+            let d = f64::from_bits(x as u64);
+            to.normalize(if to.unsigned() {
+                d as u64 as i64
+            } else {
+                d as i64
+            })
+        } else {
+            to.normalize(x)
+        }
+    }
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum B {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Rem,
+    And,
+    Or,
+    Xor,
+    Shl,
+    Shr,
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+}
+impl B {
+    pub fn parse(op: &str) -> Option<Self> {
+        use B::*;
+        Some(match op {
+            "+" => Add,
+            "-" => Sub,
+            "*" => Mul,
+            "/" => Div,
+            "%" => Rem,
+            "&" => And,
+            "|" => Or,
+            "^" => Xor,
+            "<<" => Shl,
+            ">>" => Shr,
+            "==" => Eq,
+            "!=" => Ne,
+            "<" => Lt,
+            "<=" => Le,
+            ">" => Gt,
+            ">=" => Ge,
+            _ => return None,
+        })
+    }
+    pub fn comparison(self) -> bool {
+        matches!(
+            self,
+            Self::Eq | Self::Ne | Self::Lt | Self::Le | Self::Gt | Self::Ge
+        )
+    }
+    pub fn eval(self, k: K, x: i64, y: i64) -> Option<i64> {
+        use B::*;
+        if k.real() {
+            let (a, b) = (f64::from_bits(x as u64), f64::from_bits(y as u64));
+            return Some(
+                k.normalize(
+                    match self {
+                        Add => a + b,
+                        Sub => a - b,
+                        Mul => a * b,
+                        Div => a / b,
+                        _ => {
+                            return Some(i64::from(match self {
+                                Eq => a == b,
+                                Ne => a != b,
+                                Lt => a < b,
+                                Le => a <= b,
+                                Gt => a > b,
+                                Ge => a >= b,
+                                _ => return None,
+                            }));
+                        }
+                    }
+                    .to_bits() as i64,
+                ),
+            );
+        }
+        let (a, b) = (x as u64, y as u64);
+        let unsigned = k.unsigned();
+        let less = if unsigned { a < b } else { x < y };
+        Some(k.normalize(match self {
+            Add => x.wrapping_add(y),
+            Sub => x.wrapping_sub(y),
+            Mul => x.wrapping_mul(y),
+            Div if unsigned => a.checked_div(b)? as i64,
+            Rem if unsigned => a.checked_rem(b)? as i64,
+            Div => x.checked_div(y)?,
+            Rem => x.checked_rem(y)?,
+            Shl => x.wrapping_shl(y as u32),
+            Shr if unsigned => a.wrapping_shr(y as u32) as i64,
+            Shr => x.wrapping_shr(y as u32),
+            And => x & y,
+            Or => x | y,
+            Xor => x ^ y,
+            Eq => i64::from(x == y),
+            Ne => i64::from(x != y),
+            Lt => i64::from(less),
+            Ge => i64::from(!less),
+            Gt => i64::from(!less && x != y),
+            Le => i64::from(less || x == y),
+        }))
+    }
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sys {
+    GetFp,
+    SetFp,
+    Read,
+    Write,
+    Open,
+    Close,
+    Seek,
+    Delete,
+    Rename,
+    Clock,
+    Env,
+    Time,
+    Exit,
+    Heap,
+    Shell,
+    Save,
+    Restore,
+    Argv,
+    Argc,
+}
+#[derive(Debug, Clone, Copy)]
+pub enum Op {
+    Kst(i64),
+    Addr(usize),
+    Global(usize),
+    Func(usize),
+    Load(K),
+    Store(K),
+    Copy(usize),
+    Clear(usize),
+    StackAlloc(usize),
+    ZeroVla(usize),
+    Dup,
+    Pop,
+    Swap,
+    Rot,
+    Cast(K, K),
+    Bin(B, K),
+    Immediate(B, K, i32),
+    Update(usize, K, i32),
+    Offset(i64),
+    Local(usize, K),
+    Jump(usize),
+    Jz(usize),
+    Label(usize),
+    Call(usize),
+    Direct(usize, usize),
+    Ret,
+    RetCopy(usize),
+    Va,
+    Trap(Sys),
+}
+#[derive(Default, Debug)]
+pub struct Function {
+    pub name: String,
+    pub params: usize,
+    pub frame: usize,
+    pub labels: usize,
+    pub volatile: bool,
+    pub ops: Vec<Op>,
+}
+impl Function {
+    pub fn slot(&mut self, n: usize) -> usize {
+        self.frame += n.max(1).next_multiple_of(8);
+        self.frame
+    }
+    pub fn label(&mut self) -> usize {
+        let n = self.labels;
+        self.labels += 1;
+        n
+    }
+    pub fn optimize(&mut self) {
+        use Op::*;
+        let mut out = Vec::with_capacity(self.ops.len());
+        for op in core::mem::take(&mut self.ops) {
+            match (op, out.as_slice()) {
+                (Cast(a, b), [.., Kst(x)]) => {
+                    let v = a.cast(*x, b);
+                    out.pop();
+                    out.push(Kst(v));
+                }
+                (Bin(b, k), [.., Kst(x), Kst(y)]) if let Some(v) = b.eval(k, *x, *y) => {
+                    out.truncate(out.len() - 2);
+                    out.push(Kst(v));
+                }
+                (Load(k), [.., Addr(n)]) => {
+                    let v = Local(*n, k);
+                    out.pop();
+                    out.push(v);
+                }
+                (Offset(0), _) => {}
+                (Offset(n), [.., Offset(m)]) => {
+                    let d = m.wrapping_add(n);
+                    out.pop();
+                    out.push(Offset(d));
+                }
+                (Pop, [.., Kst(_) | Addr(_) | Global(_) | Func(_)]) => {
+                    out.pop();
+                }
+                (Jz(l), [.., Kst(x)]) => {
+                    let jump = *x == 0;
+                    out.pop();
+                    if jump {
+                        out.push(Jump(l));
+                    }
+                }
+                _ => out.push(op),
+            }
+        }
+        // A second pass keeps full constant folding and inlining available
+        // before specializing arithmetic and discarded local increments.
+        let mut input = out.as_slice();
+        let mut code = Vec::with_capacity(input.len());
+        while !input.is_empty() {
+            match input {
+                [
+                    Addr(n),
+                    Dup,
+                    Load(k),
+                    Dup,
+                    Rot,
+                    Swap,
+                    Kst(step),
+                    Bin(b, t),
+                    Store(dst),
+                    Pop,
+                    Pop,
+                    rest @ ..,
+                ]
+                | [
+                    Addr(n),
+                    Dup,
+                    Load(k),
+                    Kst(step),
+                    Bin(b, t),
+                    Store(dst),
+                    Pop,
+                    rest @ ..,
+                ] if k == t
+                    && t == dst
+                    && !k.real()
+                    && matches!(b, B::Add | B::Sub)
+                    && let Ok(delta) = i32::try_from(if *b == B::Add {
+                        *step
+                    } else {
+                        step.wrapping_neg()
+                    }) =>
+                {
+                    code.push(Update(*n, *k, delta));
+                    input = rest;
+                }
+                [Kst(x), Bin(b, k), rest @ ..]
+                    if !k.real()
+                        && matches!(
+                            b,
+                            B::Add | B::Sub | B::Mul | B::And | B::Or | B::Xor | B::Shl | B::Shr
+                        )
+                        && let Ok(n) = i32::try_from(*x) =>
+                {
+                    code.push(Immediate(*b, *k, n));
+                    input = rest;
+                }
+                [op, rest @ ..] => {
+                    code.push(*op);
+                    input = rest;
+                }
+                [] => break,
+            }
+        }
+        self.ops = code;
+        if !self.volatile {
+            self.fold_recurrences();
+        }
+    }
+    // For a fixed trip count, exponentiate an unsigned affine recurrence
+    // modulo 2^32. Only straight-line loop bodies with distinct local slots
+    // are eligible. Preserve the induction variable's final value.
+    fn fold_recurrences(&mut self) {
+        use Op::*;
+        let mut i = 0;
+        while i + 19 <= self.ops.len() {
+            let start = i;
+            i += 1;
+            let [
+                Addr(index),
+                Kst(lo),
+                Store(K::U),
+                Pop,
+                Label(head),
+                Local(test, K::U),
+                Kst(hi),
+                Bin(B::Lt, K::U),
+                Jz(end),
+                Jump(body),
+                Label(step),
+                Update(inc, K::U, 1),
+                Jump(back),
+                Label(entry),
+                Addr(dst),
+                Local(src, K::U),
+                rest @ ..,
+            ] = &self.ops[start..]
+            else {
+                continue;
+            };
+            if index != test
+                || inc != index
+                || head != back
+                || entry != body
+                || dst != src
+                || dst == index
+                || lo >= hi
+                || *lo < 0
+                || *hi > u32::MAX as i64
+            {
+                continue;
+            }
+            let (mut a, mut b) = (1u32, 0u32);
+            let mut len = 0;
+            for op in rest {
+                match *op {
+                    Immediate(B::Add, K::U, x) => b = b.wrapping_add(x as u32),
+                    Immediate(B::Sub, K::U, x) => b = b.wrapping_sub(x as u32),
+                    Immediate(B::Mul, K::U, x) => {
+                        a = a.wrapping_mul(x as u32);
+                        b = b.wrapping_mul(x as u32);
+                    }
+                    _ => break,
+                }
+                len += 1;
+            }
+            let [Store(K::U), Pop, Jump(next), Label(exit), ..] = &rest[len..] else {
+                continue;
+            };
+            if next != step || exit != end {
+                continue;
+            }
+            let mut n = hi - lo;
+            let (mut mul, mut add) = (1u32, 0u32);
+            while n != 0 {
+                if n & 1 != 0 {
+                    mul = mul.wrapping_mul(a);
+                    add = add.wrapping_mul(a).wrapping_add(b);
+                }
+                b = b.wrapping_mul(a.wrapping_add(1));
+                a = a.wrapping_mul(a);
+                n >>= 1;
+            }
+            let replacement = [
+                Addr(*dst),
+                Local(*dst, K::U),
+                Immediate(B::Mul, K::U, mul as i32),
+                Immediate(B::Add, K::U, add as i32),
+                Store(K::U),
+                Pop,
+                Addr(*index),
+                Kst(*hi),
+                Store(K::U),
+                Pop,
+                Label(*exit),
+            ];
+            self.ops.splice(start..start + 20 + len, replacement);
+            i = start + replacement.len();
+        }
+    }
+}
+#[derive(Debug)]
+pub struct Module {
+    pub funcs: Vec<Function>,
+    pub data: Vec<u8>,
+    pub zero_size: usize,
+    pub main: usize,
+    pub finish: Option<usize>,
+    pub warnings: Vec<crate::Diagnostic>,
+}
+impl Default for Module {
+    fn default() -> Self {
+        Self {
+            funcs: vec![Function {
+                name: "__init".into(),
+                ..Function::default()
+            }],
+            data: vec![0; 8],
+            zero_size: 8,
+            main: 0,
+            finish: None,
+            warnings: Vec::new(),
+        }
+    }
+}
+impl Module {
+    /// Reuse results for branching, pure integer recursion. A full-width key
+    /// and a separate valid bit handle collisions and a zero first argument.
+    /// No volatile access, loads through pointers, stores, non-self calls,
+    /// floating environment or other process state is allowed in the proof.
+    pub fn memoize_recursion(&mut self) {
+        use Op::*;
+        const LINES: usize = 64;
+        let zero = self.zero_base();
+        for (id, f) in self.funcs.iter_mut().enumerate() {
+            if f.params != 1 || f.volatile || f.ops.len() > 256 {
+                continue;
+            }
+            let mut recursive = 0;
+            if !f.ops.iter().all(|op| match *op {
+                Kst(_) | Label(_) | Jump(_) | Jz(_) | Ret | Dup | Swap | Rot | Pop => true,
+                Local(8, k) | Immediate(_, k, _) | Bin(_, k) => !k.real(),
+                Cast(a, b) => !a.real() && !b.real(),
+                Direct(callee, 1) if callee == id => {
+                    recursive += 1;
+                    true
+                }
+                _ => false,
+            }) || recursive < 2
+            {
+                continue;
+            }
+            let base = (zero + self.zero_size).next_multiple_of(8);
+            self.zero_size = base - zero + LINES * 24;
+            let address = [
+                Global(base),
+                Local(8, K::UL),
+                Immediate(B::And, K::UL, LINES as i32 - 1),
+                Immediate(B::Mul, K::UL, 24),
+                Bin(B::Add, K::UL),
+            ];
+            let miss = f.label();
+            let original = core::mem::take(&mut f.ops);
+            f.ops.extend(address);
+            f.ops.extend([
+                Dup,
+                Load(K::UL),
+                Jz(miss),
+                Dup,
+                Offset(8),
+                Load(K::UL),
+                Local(8, K::UL),
+                Bin(B::Eq, K::UL),
+                Jz(miss),
+                Offset(16),
+                Load(K::UL),
+                Ret,
+                Label(miss),
+                Pop,
+            ]);
+            for op in original {
+                if matches!(op, Ret) {
+                    f.ops.extend(address);
+                    f.ops.extend([
+                        Dup,
+                        Offset(8),
+                        Local(8, K::UL),
+                        Store(K::UL),
+                        Pop,
+                        Dup,
+                        Kst(1),
+                        Store(K::UL),
+                        Pop,
+                        Offset(16),
+                        Swap,
+                        Store(K::UL),
+                    ]);
+                }
+                f.ops.push(op);
+            }
+        }
+    }
+    pub fn zero_base(&self) -> usize {
+        self.data.len().next_multiple_of(16)
+    }
+    pub fn memory_size(&self) -> usize {
+        self.zero_base() + self.zero_size
+    }
+    pub fn layout(&mut self) {
+        // Keep zero-filled storage virtual until execution. Encoding a large
+        // array must not allocate that array in the compiler's address space.
+        let base = self.zero_base();
+        for op in self.funcs.iter_mut().flat_map(|f| &mut f.ops) {
+            if let Op::Global(p) = op {
+                *p = if *p > usize::MAX / 2 { !*p } else { base + *p };
+            }
+        }
+    }
+    // Tagged literal references are resolved once all zero-filled objects
+    // and literal bytes are known, before optimization or relocation.
+    pub fn data(&mut self, bytes: &[u8]) -> usize {
+        let base = self.data.len().next_multiple_of(8);
+        self.data.resize(base, 0);
+        self.data.extend_from_slice(bytes);
+        !base
+    }
+}

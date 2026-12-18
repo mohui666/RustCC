@@ -1,49 +1,128 @@
-# feature	clause	first	removed	source
-baseline	C89 3.3	c89		int main(void){return (6*7!=42);}
-trigraph	C89 2.2.1.1	c89	c23	??=define X 23\nint main(void){return X-23;}
-implicit int	C89 3.7.1	c89	c99	main(void){return 0;}
-implicit call	C89 3.3.2.2	c89	c99	int main(void){return f();} int f(void){return 0;}
-identifier list	C99 6.9.1	c89	c23	int f(x) int x; {return x;} int main(void){return f(0);}
-nonprototype	C99 6.7.5.3	c89	c23	int f(); int main(void){return f(0);} int f(int x){return x;}
-legacy gets	C99 7.19.7.7	c89	c11	#include <stdio.h>\nint main(void){return &gets==0;}
-function name	C99 6.4.2.2	c99		#include <string.h>\nint main(void){return strcmp(__func__,"main");}
-line comments	C99 6.4.9	c99		int main(void){ // line\n return 0;}
-variadic macro	C99 6.10.3	c99		#define SUM(x,...) ((x)+(__VA_ARGS__))\nint main(void){return SUM(4,2)-6;}
-long long	C99 6.7.2	c99		int main(void){long long x=4294967296LL;return (x>>32)!=1;}
-LL suffix	C99 6.4.4.1	c99		int main(void){return 9LL-9;}
-boolean conversion	C99 6.3.1.2	c99		int main(void){_Bool a=0.5,b=-7;return a+b!=2;}
-mixed declarations	C99 6.8.2	c99		int main(void){int x=4;x++;int y=x;return y-5;}
-loop declaration	C99 6.8.5.3	c99		int main(void){int i=9;for(int i=2;i<4;i++){}return i-9;}
-VLA	C99 6.7.5.2	c99		int main(void){int n=3;int a[n];a[n-1]=1;return sizeof a!=12||a[2]!=1;}
-designated initialization	C99 6.7.8	c99		int main(void){int a[]={[4]=7,[1]=2};return sizeof a!=20||a[1]+a[4]!=9;}
-compound literal	C99 6.5.2.5	c99		struct P{int x;}; int main(void){return (struct P){42}.x-42;}
-inline and restrict	C99 6.7.4	c99		static inline int val(int *restrict p){return *p;} int main(void){int x=0;return val(&x);}
-stdbool	C99 7.16	c99		#include <stdbool.h>\nint main(void){bool ok=true;return !ok||false;}
-stdint	C99 7.18	c99		#include <stdint.h>\nint main(void){uint64_t n=UINT64_C(4294967297);return sizeof n!=8||n!=4294967297UL;}
-snprintf	C99 7.19.6.5	c99		#include <stdio.h>\n#include <string.h>\nint main(void){char b[5];return snprintf(b,4,"%06d",12345)!=6||strcmp(b,"012")||snprintf(NULL,0,"ABC")!=3;}
-round	C99 7.12.9.6	c99		#include <math.h>\nint main(void){return round(-2.5)!=-3.0;}
-generic selection	C11 6.5.1.1	c11		int main(void){int x=0;return _Generic(x++,int:x,default:1);}
-static assertion	C11 6.7.10	c11		_Static_assert(sizeof(int)==4,"int");int main(void){return 0;}
-alignment request	C11 6.7.5	c11		#include <stddef.h>\nstruct S{char c; _Alignas(8) int n;};int main(void){return offsetof(struct S,n)!=8;}
-alignment	C11 6.5.3.4	c11		#include <stdalign.h>\nint main(void){return alignof(double)!=8;}
-timespec	C11 7.27.2.5	c11		#include <time.h>\nint main(void){struct timespec t;return timespec_get(&t,TIME_UTC)!=TIME_UTC;}
-quick_exit	C11 7.22.4.7	c11		#include <stdlib.h>\nint main(void){quick_exit(0);return 1;}
-C17 revision	C17 6.10.8.1	c17		#if __STDC_VERSION__ < 201710L\n#error too old\n#endif\nint main(void){return 0;}
-typeof	C23 6.7.2.5	c23		int main(void){int x=0;typeof(x++) y=42;return x!=0||y!=42;}
-binary constants	C23 6.4.4.1	c23		int main(void){return 0b101010-42;}
-digit separator	C23 6.4.4.1	c23		int main(void){return 1'000!=1000;}
-null pointer literal	C23 6.3.2.4	c23		#include <stddef.h>\nint main(void){nullptr_t n=nullptr;int *p=n;return p!=nullptr;}
-null comparison	C23 6.5.9	c23		#include <stddef.h>\nint main(void){nullptr_t n=0;return n!=nullptr||0!=n||n!=0;}
-null arithmetic	C23 6.5.6	never		int main(void){return nullptr+1;}
-invalid integer suffix	C99 6.4.4.1	never		int main(void){return 0Ll;}
-invalid octal	C89 3.1.3.2	never		int main(void){return 08;}
-bool keywords	C23 6.4.1	c23		int main(void){bool b=true;return b==false;}
-empty initializer	C23 6.7.10	c23		int main(void){int a[4]={};return a[0]+a[3];}
-assertion without message	C23 6.7.11	c23		static_assert(sizeof(int)==4);int main(void){return 0;}
-elifdef	C23 6.10.1	c23		#define X\n#if 0\n#error wrong\n#elifdef X\n#define OK 1\n#endif\nint main(void){return OK-1;}
-strndup	C23 7.26.2.7	c23		#include <string.h>\n#include <stdlib.h>\nint main(void){char *p=strndup("compiler",3);int n=!p||strcmp(p,"com");free(p);return n;}
-unknown designator field	C99 6.7.8	never		struct P{int x;};int main(void){struct P p={.missing=42};return 0;}
-invalid alignment	C11 6.7.5	never		_Alignas(1) int n;int main(void){return 0;}
-bad assertion	C11 6.7.10	never		_Static_assert(0,"bad");int main(void){return 0;}
-out-of-range designator	C99 6.7.8	never		int main(void){int a[2]={[3]=42};return 0;}
-GNU statement expression	extension	never		int main(void){return ({0;});}
+# feature	clause	expect	source	diagnostic (reject only)
+baseline	6.5	run	int main(void){return (6*7!=42);}
+trigraph	5.1.1.2	reject	??=define X 23\nint main(void){return X-23;}	expected type specifier
+implicit int	6.7.2	reject	main(void){return 0;}	expected type specifier
+implicit call	6.5.1	reject	int main(void){return f();} int f(void){return 0;}	undeclared variable 'f'
+identifier list	6.9.1	reject	int f(x) int x; {return x;} int main(void){return f(0);}	expected type specifier
+nonprototype	6.7.6.3	reject	int f(); int main(void){return f(0);} int f(int x){return x;}	too many arguments
+legacy gets	7.23	reject	#include <stdio.h>\nint main(void){return &gets==0;}	undeclared variable 'gets'
+function name	6.4.2.2	run	#include <string.h>\nint main(void){return strcmp(__func__,"main");}
+line comments	6.4.9	run	int main(void){ // line\n return 0;}
+variadic macro	6.10.4	run	#define SUM(x,...) ((x)+(__VA_ARGS__))\nint main(void){return SUM(4,2)-6;}
+long long	6.7.2	run	int main(void){long long x=4294967296LL;return (x>>32)!=1;}
+LL suffix	6.4.4.1	run	int main(void){return 9LL-9;}
+boolean conversion	6.3.1.2	run	int main(void){_Bool a=0.5,b=-7;return a+b!=2;}
+mixed declarations	6.8.2	run	int main(void){int x=4;x++;int y=x;return y-5;}
+loop declaration	6.8.5	run	int main(void){int i=9;for(int i=2;i<4;i++){}return i-9;}
+VLA	6.7.6.2	run	int main(void){int n=3;int a[n];a[n-1]=1;return sizeof a!=12||a[2]!=1;}
+designated initialization	6.7.10	run	int main(void){int a[]={[4]=7,[1]=2};return sizeof a!=20||a[1]+a[4]!=9;}
+compound literal	6.5.2.5	run	struct P{int x;}; int main(void){return (struct P){42}.x-42;}
+inline and restrict	6.7	run	static inline int val(int *restrict p){return *p;} int main(void){int x=0;return val(&x);}
+stdbool	7.19	run	#include <stdbool.h>\nint main(void){bool ok=true;return !ok||false;}
+stdint	7.22	run	#include <stdint.h>\nint main(void){uint64_t n=UINT64_C(4294967297);return sizeof n!=8||n!=4294967297UL;}
+snprintf	7.23	run	#include <stdio.h>\n#include <string.h>\nint main(void){char b[5];return snprintf(b,4,"%06d",12345)!=6||strcmp(b,"012")||snprintf(NULL,0,"ABC")!=3;}
+round	7.12	run	#include <math.h>\nint main(void){return round(-2.5)!=-3.0;}
+generic selection	6.5.1.1	run	int main(void){int x=0;return _Generic(x++,int:x,default:1);}
+static assertion	6.7.11	run	_Static_assert(sizeof(int)==4,"int");int main(void){return 0;}
+alignment request	6.7.5	run	#include <stddef.h>\nstruct S{char c; _Alignas(8) int n;};int main(void){return offsetof(struct S,n)!=8;}
+alignment	6.5.3.4	run	#include <stdalign.h>\nint main(void){return alignof(double)!=8;}
+timespec	7.29	run	#include <time.h>\nint main(void){struct timespec t;return timespec_get(&t,TIME_UTC)!=TIME_UTC;}
+quick_exit	7.24	run	#include <stdlib.h>\nint main(void){quick_exit(0);return 1;}
+revision	6.10.8.1	run	#if __STDC_VERSION__ != 202311L\n#error too old\n#endif\nint main(void){return 0;}
+typeof	6.7.2.5	run	int main(void){int x=0;typeof(x++) y=42;return x!=0||y!=42;}
+binary constants	6.4.4.1	run	int main(void){return 0b101010-42;}
+digit separator	6.4.4.1	run	int main(void){return 1'000!=1000;}
+null pointer literal	6.3.2.4	run	#include <stddef.h>\nint main(void){nullptr_t n=nullptr;int *p=n;return p!=nullptr;}
+null comparison	6.5.9	run	#include <stddef.h>\nint main(void){nullptr_t n=0;return n!=nullptr||0!=n||n!=0;}
+null arithmetic	6.5.6	reject	int main(void){return nullptr+1;}	invalid nullptr operands
+invalid integer suffix	6.4.4.1	reject	int main(void){return 0Ll;}	invalid integer constant
+invalid octal	6.4.4.1	reject	int main(void){return 08;}	invalid integer constant
+bool keywords	6.4.1	run	int main(void){bool b=true;return b==false;}
+empty initializer	6.7.10	run	int main(void){int a[4]={};return a[0]+a[3];}
+assertion without message	6.7.11	run	static_assert(sizeof(int)==4);int main(void){return 0;}
+elifdef	6.10.1	run	#define X\n#if 0\n#error wrong\n#elifdef X\n#define OK 1\n#endif\nint main(void){return OK-1;}
+strndup	7.26.2.7	run	#include <string.h>\n#include <stdlib.h>\nint main(void){char *p=strndup("compiler",3);int n=!p||strcmp(p,"com");free(p);return n;}
+unknown designator field	6.7.10	reject	struct P{int x;};int main(void){struct P p={.missing=42};return 0;}	unknown member designator
+invalid alignment	6.7.5	reject	_Alignas(1) int n;int main(void){return 0;}	invalid alignment
+bad assertion	6.7.11	reject	_Static_assert(0,"bad");int main(void){return 0;}	static assertion failed
+out-of-range designator	6.7.10	reject	int main(void){int a[2]={[3]=42};return 0;}	initializer index out of range
+GNU statement expression	extension	reject	int main(void){return ({0;});}	expected identifier
+optional macro tokens	6.10.4	run	#define PLUS(a,...) a __VA_OPT__(+ (__VA_ARGS__))\n#define EMPTY\nint main(void){return PLUS(2,EMPTY)+PLUS(10,30)-42;}
+nested optional tokens	6.10.4	reject	#define F(...) __VA_OPT__(__VA_OPT__(1))\nint main(void){return 0;}	nested __VA_OPT__
+resource embedding	6.10.3	run	#if !__has_include(<limits.h>) || __has_embed(<limits.h> limit(0)) != __STDC_EMBED_EMPTY__\n#error probe\n#endif\nint a[]={\n#embed <limits.h> limit(1) prefix(1,) suffix(,2)\n};int main(void){return sizeof(a)!=12 || a[1]!='#'||a[2]!=2;}
+empty resource	6.10.3	run	int x=\n#embed <limits.h> limit(0) if_empty(42)\n;int main(void){return x-42;}
+attributes	6.7.12	run	#if !__has_c_attribute(nodiscard)\n#error attr\n#endif\n[[nodiscard("use")]] int f(void){return 42;}int main(void){[[maybe_unused]]int n=3;return f()-42;}
+invalid attribute	6.7.12	reject	[[nodiscard(1)]] int main(void){return 0;}	expected attribute string
+inferred objects	6.7.9	run	int main(void){int x=1;auto p=&x;auto y=(*p)++;auto z=1.5;return x!=2||y!=1||sizeof(z)!=8;}
+inference missing initializer	6.7.9	reject	int main(void){auto x;return 0;}	expected '='
+constant object	6.7.1	run	constexpr int n=6;static_assert(n==6);int main(void){constexpr auto m=n*7;int a[m];return sizeof(a)!=168||*(&m)!=42;}
+modify constant	6.7.1	reject	int main(void){constexpr int x=1;x++;return 0;}	expected modifiable lvalue
+nonconstant initializer	6.7.1	reject	int f(void){return 3;}int main(void){constexpr int x=f();return x;}	not a constant expression
+fixed enum	6.7.2.2	run	enum E:unsigned char{A=41,B};int main(void){enum E x=B;return sizeof(x)!=1||x!=42;}
+fixed enum overflow	6.7.2.2	reject	enum E:unsigned char{A=256};int main(void){return 0;}	enumerator outside underlying type
+label before declaration	6.8.1	run	int main(void){goto x;x:int n=0;return n;end:}
+unnamed variadic arguments	7.16	run	#include <stdarg.h>\nint f(...){va_list ap;va_start(ap);int n=va_arg(ap,int);va_end(ap);return n;}int main(void){return f(42)-42;}
+bit precision	6.7.2	run	int main(void){unsigned _BitInt(5) x=31;x++;_BitInt(9) y=-123;return x!=0||y!=-123||(_BitInt(7))127!=-1;}
+bit suffix	6.4.4.1	run	int main(void){auto x=31uwb;return _Generic(x,unsigned _BitInt(5):0,default:1)||42wb!=42;}
+bad bit width	6.7.2	reject	int main(void){_BitInt(1) x=0;return x;}	invalid _BitInt width
+bit utilities	7.18	run	#include <stdbit.h>\nint main(void){unsigned x=24;return stdc_count_ones(x++)!=2||x!=25||stdc_leading_zeros_uc(1)!=7||stdc_bit_ceil(17u)!=32||stdc_first_trailing_zero(7UL)!=4||stdc_bit_floor(0u)!=0;}
+checked arithmetic	7.20	run	#include <stdckdint.h>\n#include <limits.h>\nint main(void){unsigned char a;long b;unsigned long c;return !ckd_add(&a,255,1)||a||!ckd_mul(&b,LONG_MIN,-1)||b!=LONG_MIN||ckd_sub(&c,ULONG_MAX,1)||c!=ULONG_MAX-1;}
+binary formatting	7.23	run	#include <stdio.h>\n#include <stdlib.h>\nint main(void){char b[20];return snprintf(b,20,"%#b",42u)!=8||strtol(b,0,0)!=42;}
+explicit erase	7.26	run	#include <string.h>\nint main(void){char b[4]="abc";return memset_explicit(b,0,3)!=b||b[2];}
+anonymous members	6.7.2.1	run	struct A{int x;union{int y;int z;};};int main(){struct A a={2,40};return a.x+a.z-42;}
+flexible member	6.7.2.1	run	#include <stddef.h>\nstruct F{int n;char s[];};int main(){return offsetof(struct F,s)!=4;}
+unnamed parameter	6.9.1	run	int f(int,int x){return x;}int main(){return f(7,42)-42;}
+array parameter qualifiers	6.7.6.3	run	int sum(int a[static const 2]){return a[0]+a[1];}int main(){int v[]={40,2};return sum(v)-42;}
+variadic record	7.16	run	#include <stdarg.h>\nstruct S{int a,b;};int f(...){va_list p;va_start(p);struct S s=va_arg(p,struct S);va_end(p);return s.a+s.b;}int main(){return f((struct S){40,2})-42;}
+digraphs	6.4.6	run	%:define VAL 42\nint main()<%int x<:1:>=<%VAL%>;return x<:0:>-42;%>
+Unicode identifiers	6.4.2	run	int main(){int 答案=42;return 答案-42;}
+encoded literals	6.4.5	run	#include <uchar.h>\nint main(){char8_t a[]=u8"中";char16_t b[]=u"😀";char32_t c[]=U"\U0001F600";return sizeof(a)!=4||sizeof(b)!=6||c[0]!=128512||b[0]!=0xd83d;}
+wide strings	7.31	run	#include <wchar.h>\nint main(){wchar_t x[10]=L"你好";wcscat(x,L"世界");return wcslen(x)!=4||wcscmp(x,L"你好世界")||wcsstr(x,L"世界")!=x+2;}
+wide classification	7.32	run	#include <wctype.h>\nint main(){return !iswctype(L'7',wctype("digit"))||towctrans(L'a',wctrans("toupper"))!=L'A';}
+multibyte state	7.30	run	#include <uchar.h>\nint main(){mbstate_t st={};char32_t c;char s[2];return mbrtoc32(&c,"A",1,&st)!=1||c!=65||c32rtomb(s,c,&st)!=1||*s!='A';}
+affine iteration	6.8.5	run	int main(){unsigned x=7,i;for(i=3;i<9;++i)x=x*2u+1u;return x!=511||i!=9;}
+indexed iteration	6.8.5	run	static unsigned char a[32];int main(){unsigned i,n=0;for(i=1;i<32;++i)a[i]=1;for(i=0;i<32;++i)n+=!a[i];return n!=1||i!=32;}
+hexadecimal floating constants	6.4.4.2	run	int main(){return 0x1.5p5!=42||0x1p-4F!=0.0625||0x1p-1074==0.0;}
+distinct numeric types	6.5.1.1	run	int main(){return _Generic(1.0L,double:1,long double:0)||_Generic((signed char)1,char:1,signed char:0);}
+duplicate generic association	6.5.1.1	reject	int main(){return _Generic(1,int:0,int:1);}	invalid or duplicate generic association
+VLA empty initialization	6.7.10	run	int main(){int n=7;int v[n]={};return v[0]||v[n-1];}
+floating environment	7.6	run	#include <fenv.h>\nint main(){fenv_t env;feholdexcept(&env);fesetround(FE_DOWNWARD);feraiseexcept(FE_INVALID);if(fegetround()!=FE_DOWNWARD||!fetestexcept(FE_INVALID))return 1;return fesetenv(&env)||fegetround()!=FE_TONEAREST;}
+math classification	7.12	run	#include <math.h>\n#include <float.h>\nint main(){return !isnan(NAN)||!isinf(INFINITY)||!signbit(-0.0)||!issubnormal(FLT_TRUE_MIN)||!isnormal(1.0L);}
+math functions	7.12	run	#include <math.h>\nint main(){return hypot(3,4)!=5||log2(8)!=3||roundeven(2.5)!=2||roundeven(3.5)!=4||rootn(-8,3)!=-2||fmaximum_num(NAN,42)!=42;}
+integer formats	7.8	run	#include <inttypes.h>\n#include <stdio.h>\nint main(){uint8_t x=0;char b[16];snprintf(b,16,"%" PRIb8,42);return sscanf(b,"%" SCNb8,&x)!=1||x!=42||INT_FAST16_WIDTH!=32;}
+type generic math	7.27	run	#include <tgmath.h>\nint main(){float x=4;return sqrt(x++)!=2||x!=5||_Generic(sqrt(4.0L),long double:0,default:1)||hypot(3,4)!=5;}
+preserved qualifier	6.7.2.5	reject	int main(){const int n=1;typeof(n) m=2;m++;return 0;}	expected modifiable lvalue
+removed qualifier	6.7.2.5	run	int main(){const int n=1;typeof_unqual(n) m=2;m++;return m-3;}
+readonly pointer	6.5.16	reject	int main(){int n=1;const int *p=&n;*p=3;return 0;}	expected modifiable lvalue
+constant pointer	6.5.16	reject	int main(){int n=1;int *const p=&n;p=nullptr;return 0;}	expected modifiable lvalue
+readonly member	6.5.16	reject	struct S{const int n;};int main(){struct S x={42};x.n=1;return 0;}	expected modifiable lvalue
+missing library declaration	6.5.1	reject	int main(){return puts("hi");}	undeclared variable 'puts'
+header namespace	7.1.2	run	int FILE=42;int main(){int size_t=0;return FILE-42+size_t;}
+header position	7.1.2	reject	int x(void){return abs(-1);}\n#include <stdlib.h>\nint main(){return x()-1;}	undeclared variable 'abs'
+qualified selection	6.5.1.1	run	int main(){const int i=0;return _Generic(i, const int:1,int:0)+_Generic(&i,void *:1,int *:2,const int *:0);}
+discarded qualification	6.5.16.1	reject	int main(){const int v=1;int *p=&v;return *p-1;}	incompatible pointer types
+pointer assignment	6.5.16.1	reject	int main(){int a=1;int n=&a;return n;}	pointer requires pointer destination
+const array parameter	6.7.6.3	reject	void f(const int v[]){v[0]=2;}int main(){return 0;}	expected modifiable lvalue
+const parameter pointer	6.7.6.3	reject	void f(int v[const 3]){v++;}int main(){return 0;}	expected modifiable lvalue
+null function choice	6.5.15	run	#include <stddef.h>\nint f(){return 0;}int main(){int (*p)()=0?NULL:f;return p();}
+nonpointer null choice	6.5.15	reject	int main(){return (1?nullptr:0)==nullptr;}	invalid conditional operands
+pointer difference	6.5.6	reject	int main(){int a[1];char b[1];return a-b;}	invalid pointer subtraction
+pointer offset	6.5.6	reject	int main(){int a[1];return (a+1.5)==a;}	invalid pointer arithmetic
+array update and tail	6.8.5.3	run	unsigned a[16],b[16];int main(){unsigned i=1;for(unsigned j=0;j<16;j++)b[j]=j+1;for(;i<14;i++)a[i]+=3u*b[i];if(i!=14||a[14]||a[0])return 1;for(unsigned j=1;j<14;j++)if(a[j]!=3*(j+1))return 2;return 0;}
+unsigned array difference	6.5.16.2	run	unsigned v[13],r[13];int main(){for(unsigned i=0;i<13;++i)v[i]=i*99;for(unsigned i=0;i<13;++i)r[i]-=7u*v[i];for(unsigned i=0;i<13;++i)if(r[i]!=0u-693u*i)return 1;return 0;}
+zero trip array	6.8.5.3	run	unsigned a[4],b[4],c[1];int main(){unsigned i=9,j=100;for(;i<4;++i)a[i]+=c[j]*b[i];return i!=9||a[0];}
+conditional assignment	6.8.4.1	run	int main(){unsigned sum=0;for(unsigned i=0;i<16;++i){if(i<8u)sum+=i;else sum^=i;}return sum!=28;}
+bitwise loop	6.5	run	int main(){unsigned x=1;for(unsigned i=0;i<3;i++){x^=x<<13;x^=x>>17;x^=x<<5;}return x!=2647435461u;}
+recursive integer expression	6.5.2.2	run	unsigned f(unsigned n){if(n<2)return n;return f(n-1)+f(n-2);}int main(){return f(14)!=377||f(0)||f(10)!=55;}
+recursive effects	6.5.2.2	run	int calls;int f(int n){calls++;if(n<2)return n;return f(n-1)+f(n-2);}int main(){return f(6)!=8||calls!=25;}
+constant aggregate	6.6	run	struct P{struct Q{int x;} q;int y;};constexpr struct P p={{40},2};constexpr struct P r=p;static_assert(r.q.x+r.y==42);int main(){return *&p.y-2;}
+constant array	6.7.1	run	constexpr int v[]={4,6,8};static_assert(sizeof(v)==12);int main(){return v[1]-6;}
+constant compound	6.5.2.5	run	struct P{int a,b;};static_assert((constexpr struct P){3,4}.b==4);int main(){constexpr int a=(constexpr int){42};return a-42;}
+static compound	6.5.2.5	run	int *p(){return &(static int){40};}int main(){int *a=p();++*a;return *p()!=41||p()!=a;}
+constant null pointer	6.7.1	run	constexpr int *p=nullptr;int main(){return p!=nullptr;}
+constant negative unsigned	6.7.1	reject	constexpr unsigned n=-1;int main(){return 0;}	constexpr initializer is not exactly representable
+constant narrowing	6.7.1	reject	constexpr unsigned char n=256;int main(){return 0;}	constexpr initializer is not exactly representable
+constant member narrowing	6.7.1	reject	struct S{short x;};constexpr struct S s={40000};int main(){return 0;}	constexpr initializer is not exactly representable
+constant volatile	6.7.1	reject	int main(){constexpr volatile int n=0;return n;}	invalid constexpr declaration
+constant cast	6.7.1	run	constexpr unsigned x=(unsigned)-1;static_assert(x==4294967295U);int main(){return 0;}
+wide shift	6.5.7	run	int main(void){long long x=4294967296L;return (x>>32)!=1;}
