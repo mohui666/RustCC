@@ -268,6 +268,9 @@ pub enum Bytes {
 }
 #[derive(Debug, Clone, Copy)]
 pub enum Op {
+    // Marks a volatile access. It has no machine instruction of its own,
+    // but keeps loads/stores visible to every pattern-based optimization.
+    Volatile,
     Memory(Bytes),
     Atomic(A),
     ThreadLocal,
@@ -896,4 +899,27 @@ impl Module {
         self.data.extend_from_slice(bytes);
         !base
     }
+}
+
+#[cfg(test)]
+#[test]
+fn volatile_accesses_survive_optimization() {
+    let mut p = crate::analyze(
+        "
+        struct State { volatile unsigned ready; int data; };
+        volatile int status;
+        int poll(struct State *s){status;status;s->ready=status;return s->ready;}
+        int plain(int k){return k*3;}
+        int main(){struct State s={0};return poll(&s)||plain(1)!=3;}
+    ",
+    )
+    .unwrap();
+    p.optimize_size_and_calls();
+    let f = |name: &str| p.0.funcs.iter().find(|f| f.name == name).unwrap();
+    assert!(!f("plain").volatile);
+    let ops = &f("poll").ops;
+    let access = ops
+        .windows(2)
+        .filter(|w| matches!(w, [Op::Volatile, Op::Load(_) | Op::Store(_)]));
+    assert_eq!(access.count(), 5);
 }

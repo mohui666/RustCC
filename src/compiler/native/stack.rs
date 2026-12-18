@@ -112,13 +112,13 @@ pub(super) fn function<M: Machine>(mut a: M, f: &Function) -> Result<()> {
         }
         pc += 1;
         match op {
+            Volatile => {}
             Kst(v) => {
                 let d = values.next(&mut a);
                 a.imm(d, v);
             }
             Addr(n) => {
-                if !f.volatile
-                    && destination.is_none()
+                if destination.is_none()
                     && let Some((off, k)) = Encoder::local_destination(&f.ops[pc..])
                 {
                     destination = Some((pc + off, n, k));

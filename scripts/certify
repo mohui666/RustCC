@@ -56,6 +56,8 @@ step matrix diff -u docs/standards.md "$report/standards.md"
 step unicode ./scripts/unicode-test
 step corpus ./scripts/c-testsuite
 step lua ./scripts/lua-test
+step sqlite ./scripts/sqlite-test
+step guest-sqlite ./scripts/guest-test --sqlite
 step guest ./scripts/guest-test --lua
 count=$(awk -F'\t' '!/^#/{n++} END{print n+0}' tests/standards.tsv)
 grep -Fq "RustLinux $count checks: matrix passed" "$report/guest.log"

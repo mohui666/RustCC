@@ -87,7 +87,7 @@ impl Compiler {
         Ok(())
     }
     pub(super) fn atomic_modify(&mut self, e: Expr, op: B, rhs: T, post: bool) -> Result<Expr> {
-        if !e.place || e.readonly {
+        if !e.place || e.qualifiers.readonly() {
             return Err(self.err("expected modifiable atomic lvalue"));
         }
         let ty = self.types.unqualified(e.ty);
@@ -190,7 +190,7 @@ impl Compiler {
         }
         let ptr = self.expr(1)?;
         let p = self.load(ptr)?;
-        let Type::Ptr(obj, readonly) = self.types[p] else {
+        let Type::Ptr(obj, qualifiers) = self.types[p] else {
             return Err(self.err("expected pointer to atomic object"));
         };
         let Type::Atomic(ty) = self.types[obj] else {
@@ -208,14 +208,15 @@ impl Compiler {
             self.atomic_load(ty)?;
             return Ok(val(ty));
         }
-        if readonly {
+        if qualifiers.readonly() {
             return Err(self.err("cannot modify const atomic object"));
         }
         self.need(",")?;
         if op == "compare" {
             let expr = self.expr(1)?;
             let expected = self.load(expr)?;
-            if !matches!(self.types[expected],Type::Ptr(x,false) if self.types.compatible(x,ty)) {
+            if !matches!(self.types[expected],Type::Ptr(x,q) if !q.readonly() && self.types.compatible(x,ty))
+            {
                 return Err(self.err("incompatible expected pointer for atomic comparison"));
             }
             self.need(",")?;

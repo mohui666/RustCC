@@ -545,3 +545,19 @@ two initialized internal definitions	6.9.3	reject	static int a=2;static int a=3;
 tentative declaration with changed type	6.2.7, 6.9.3	reject	static int a;static long a;int main(){}	conflicting global declaration
 global qualifier consistency	6.2.7, 6.9.3	reject	extern const int x;int x=7;int main(){}	conflicting global declaration
 internal conflicting alignment	6.7.6	reject	static alignas(32) int x;static alignas(64) int x=1;int main(){}	conflicting alignment declarations
+pointer qualification through typeof	6.7.3.6, 6.7.4	run	volatile int g=4;typeof(g) b=3;typeof_unqual(g) u=1;int main(){const volatile int *p=&g;int *q=&u;auto k=1?&b:&u;return !_Generic(k,volatile int *:1,default:0)||*p!=4||*q!=1||!_Generic(&b,volatile int *:1,default:0);}
+nested pointer qualifiers	6.7.4, 6.7.7.2	run	int main(){int v=2;int *volatile p=&v;int **q=0;int *volatile *r=&p;int *volatile *s=q;return !_Generic(r,int *volatile *:1,default:0)||s!=q||**r!=v;}
+compatible qualifier union in conditional	6.5.16	run	int main(){const int a=4;volatile int b=7;auto p=b?&a:&b;return !_Generic(p,const volatile int *:1,default:0)||*p!=4;}
+qualified member on two declarators	6.7.4	run	struct S{const int *p,q;volatile int *w,y;};int main(){struct S s={nullptr,2,nullptr,3};return !_Generic(&s.q,const int *:1,default:0)||!_Generic(&s.y,volatile int *:1,default:0);}
+volatile local and restrict parameter	6.7.4	run	typedef volatile int Counter;int step(int *restrict p){Counter n=0;for(int i=0;i<32;i++){n++;*p+=n;}return n;}int main(){int x=0;return step(&x)!=32||x!=528;}
+constexpr pointer to volatile	6.7.2, 6.7.4	run	constexpr volatile int *p=nullptr;int main(){return p!=nullptr||!_Generic(p,volatile int *:1,default:0);}
+atomic pointer to qualified type	6.7.3.5	run	int main(){volatile int v=42;_Atomic(volatile int *) p=&v;return *p!=42;}
+reject dropped volatile qualifier	6.5.17.2	reject	int main(){volatile int a=1;int *p=&a;return *p;}	incompatible pointer
+reject const aggregate member write	6.3.2.1	reject	struct S{const int x;};int main(){struct S a={2},b={4};a=b;}	modifiable lvalue
+reject restrict scalar	6.7.4	reject	int main(){restrict int a=1;return a;}	restrict requires
+reject restrict function pointer	6.7.4	reject	int (*restrict f)(void); int main(){}	restrict requires
+reject volatile typedef atomic specifier	6.7.3.5	reject	typedef volatile int V; _Atomic(V) x; int main(){}	atomic specifier requires
+reject volatile member of nested constexpr	6.7.2	reject	struct S{struct T{volatile int x;} f[2];};constexpr struct S s={};int main(){}	invalid constexpr
+reject atomic member of constexpr	6.7.2	reject	struct S{_Atomic int value;};constexpr struct S s={42};int main(){}	invalid constexpr
+reject restrict qualified constexpr	6.7.2	reject	constexpr int *restrict p=nullptr;int main(){}	invalid constexpr
+reject differently qualified global pointers	6.2.7, 6.7.4	reject	extern volatile int *p; int *p; int main(){}	conflicting global declaration

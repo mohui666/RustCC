@@ -25,6 +25,6 @@ git diff -- docs/standards.md
 
 ## 验证记录
 
-[验证脚本](../scripts/certify)检查格式、静态分析、矩阵一致性、外部语料、Lua 解释器与客体。Linux 上逐级执行生成的 ELF，RustLinux 使用客体内的测试程序逐条验证退出状态及诊断。每个报告目录独立保存输入文件与编译器哈希、工具链和日志。没有最终结果的报告视为中断。性能用例置于 [tests/performance](../tests/performance/) 并通过 [benchmark](../scripts/benchmark) 复现。性能数据需注明平台、编译选项、链接方式与负载。
+[验证脚本](../scripts/certify)检查格式、静态分析、矩阵一致性、外部语料、两个版本的 Lua 解释器、SQLite 内存数据库与客体。首次运行需用 unzip 解压 SQLite，脚本校验压缩包与合并源码的 SHA-256。Linux 上逐级执行生成的 ELF，RustLinux 使用客体内的测试程序逐条验证退出状态及诊断。每个报告目录独立保存输入文件与编译器哈希、工具链和日志。没有最终结果的报告视为中断。性能用例置于 [tests/performance](../tests/performance/) 并通过 [benchmark](../scripts/benchmark) 复现。性能数据需注明平台、编译选项、链接方式与负载。
 
 请遵循[仓库规则](../AGENTS.md)。所有临时资料放在 `target/` 或系统临时目录。

@@ -92,7 +92,7 @@ impl Program {
             .map(|(id, func)| {
                 let n = func.params;
                 let end = func.ops.iter().position(|x| matches!(x, Ret))?;
-                if end < n || end > 12 {
+                if func.volatile || end < n || end > 12 {
                     return None;
                 }
                 let (args, body) = func.ops[..end].split_at(n);

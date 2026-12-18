@@ -27,7 +27,7 @@ pub(super) fn tls_header(alignment: usize) -> usize {
     24usize.next_multiple_of(alignment.max(8))
 }
 enum Derived {
-    Pointer(bool, bool),
+    Pointer(Qualifiers, bool),
     Dynamic(Vec<Op>),
     Array(usize),
     Function(
@@ -99,12 +99,11 @@ impl Compiler {
         let mut atomic = false;
         let mut thread = false;
         let mut is_complex = false;
-        let mut incompatible = false;
         let mut width = None;
         let mut auto = false;
         let mut requested = None;
         let mut standalone = false;
-        let mut readonly = false;
+        let mut qualifiers = Qualifiers::NONE;
         let mut storage = Storage::Default;
         let mut unsigned = false;
         let mut short = false;
@@ -145,40 +144,29 @@ impl Compiler {
                         _ => Storage::Register,
                     };
                 }
-                "const" => readonly = true,
+                "const" | "volatile" | "restrict" => qualifiers |= Qualifiers::of(self.s()),
                 "_Atomic" if self.next() == "(" => {
                     if base.is_some() || sign || short || long {
                         return Err(self.err("conflicting atomic specifiers"));
                     }
                     self.i += 2;
 
-                    let start = self.i;
                     let inner = self.type_name()?;
-
-                    if self.readonly
+                    if self.qualifiers != Qualifiers::NONE
                         || matches!(self.types[inner], Type::Atomic(_))
-                        || self.ts[start..self.i]
-                            .last()
-                            .is_some_and(|w| matches!(w.s.as_str(), "volatile" | "restrict"))
-                        || self.ts[start..self.i].iter().any(|w| w.s == "volatile")
-                            && !matches!(self.types[inner], Type::Ptr(..))
                     {
                         return Err(self.err("atomic specifier requires an unqualified type"));
                     }
                     self.need(")")?;
                     standalone = true;
                     base = Some(self.atomic_type(inner)?);
-                    incompatible = true;
                     continue;
                 }
                 "_Atomic" => {
                     atomic = true;
-                    incompatible = true;
                 }
 
-                "volatile" | "restrict" => incompatible = true,
                 "thread_local" | "_Thread_local" => {
-                    incompatible = true;
                     if thread {
                         return Err(self.err("duplicate thread_local"));
                     }
@@ -223,7 +211,9 @@ impl Compiler {
 
                     let t = if self.is_type() {
                         let ty = self.type_name()?;
-                        readonly |= keep && self.readonly;
+                        if keep {
+                            qualifiers |= self.qualifiers;
+                        }
                         ty
                     } else {
                         let pos = self.f.ops.len();
@@ -232,7 +222,9 @@ impl Compiler {
                         if value.bits.is_some() {
                             return Err(self.err("typeof on bit-field"));
                         }
-                        readonly |= keep && value.readonly;
+                        if keep {
+                            qualifiers |= value.qualifiers;
+                        }
                         value.ty
                     };
 
@@ -292,7 +284,7 @@ impl Compiler {
                     if let Some(Symbol {
                         ty,
                         loc: Loc::Alias,
-                        readonly: q,
+                        qualifiers: q,
                         ..
                     }) = self.lookup(self.s())
                     {
@@ -302,7 +294,7 @@ impl Compiler {
                         }
                         standalone = true;
                         base = Some(ty);
-                        readonly |= q;
+                        qualifiers |= q;
                     } else {
                         break;
                     }
@@ -371,7 +363,7 @@ impl Compiler {
         } else {
             self.atomic_type(ty)?
         };
-        if frozen && (incompatible || matches!(storage, Storage::Alias | Storage::External)) {
+        if frozen && (thread || matches!(storage, Storage::Alias | Storage::External)) {
             return Err(self.err("invalid constexpr declaration"));
         }
         if auto {
@@ -407,7 +399,13 @@ impl Compiler {
                 self,
             )?;
         }
-        self.readonly = readonly;
+        if qualifiers.contains(Qualifiers::RESTRICT)
+            && !matches!(ty, INFER | ATOMIC_INFER)
+            && !self.types.restrictable(ty)
+        {
+            return Err(self.err("restrict requires a pointer to an object type"));
+        }
+        self.qualifiers = qualifiers;
         Ok((ty, storage, requested, frozen))
     }
     fn atomic_type(&mut self, t: T) -> Result<T> {
@@ -523,6 +521,7 @@ impl Compiler {
             self.types.add(Type::Record {
                 tag: tag.clone(),
                 fields: Vec::new(),
+                members: Qualifiers::NONE,
                 size: 0,
                 align: 1,
                 union,
@@ -572,7 +571,9 @@ impl Compiler {
             if frozen || storage != Storage::Default {
                 return Err(self.err("invalid member storage class"));
             }
+            let qualifiers = self.qualifiers;
             loop {
+                self.qualifiers = qualifiers;
                 let (name, field, a) = self.declarator(base)?;
                 let attributes = fields_attrs.merge(a);
                 attributes.check(NAMED, self)?;
@@ -652,7 +653,7 @@ impl Compiler {
                     fields.push(Field {
                         alignment: requested,
                         deprecated: attributes.deprecated,
-                        readonly: self.readonly,
+                        qualifiers: self.qualifiers,
                         name,
                         ty: field,
                         offset: off,
@@ -676,7 +677,11 @@ impl Compiler {
         {
             return Err(self.err("conflicting record definition"));
         }
+        let members = fields.iter().fold(Qualifiers::NONE, |q, f| {
+            q | f.qualifiers | self.types.member_qualifiers(f.ty)
+        });
         self.types.entries[ty] = Type::Record {
+            members,
             tag,
             fields,
             size: size.next_multiple_of(align),
@@ -712,11 +717,11 @@ impl Compiler {
         loop {
             while self.eat("*") {
                 self.attributes()?.check(0, self)?;
-                let mut qualified = false;
+                let mut qualified = Qualifiers::NONE;
                 let mut atomic = false;
                 while matches!(self.s(), "const" | "volatile" | "restrict" | "_Atomic") {
                     atomic |= self.s() == "_Atomic";
-                    qualified |= self.s() == "const";
+                    qualified |= Qualifiers::of(self.s());
                     self.i += 1;
                 }
                 ptrs.push((qualified, atomic));
@@ -761,7 +766,7 @@ impl Compiler {
                 }
                 if self.eat("[") {
                     let mut bound = false;
-                    let mut pointer_const = false;
+                    let mut pointer_qualifiers = Qualifiers::NONE;
                     let mut pointer_atomic = false;
                     while matches!(
                         self.s(),
@@ -774,7 +779,7 @@ impl Compiler {
                             );
                         }
                         bound |= self.s() == "static";
-                        pointer_const |= self.s() == "const";
+                        pointer_qualifiers |= Qualifiers::of(self.s());
                         self.i += 1;
                     }
                     if bound && matches!(self.s(), "*" | "]") {
@@ -806,7 +811,8 @@ impl Compiler {
                                 if self.in_parameter && chain.is_empty() {
                                     // Only the outermost array is adjusted to a pointer.
                                     self.emit(Pop);
-                                    chain.push(Derived::Pointer(pointer_const, pointer_atomic));
+                                    chain
+                                        .push(Derived::Pointer(pointer_qualifiers, pointer_atomic));
                                 } else {
                                     chain.push(Derived::Dynamic(self.f.ops.split_off(mark)));
                                 }
@@ -821,7 +827,7 @@ impl Compiler {
                         n as usize
                     };
                     if self.in_parameter && chain.is_empty() {
-                        chain.push(Derived::Pointer(pointer_const, pointer_atomic));
+                        chain.push(Derived::Pointer(pointer_qualifiers, pointer_atomic));
                     } else {
                         chain.push(Derived::Array(n));
                     }
@@ -860,7 +866,7 @@ impl Compiler {
                             let ty = match self.types[ty] {
                                 Type::Array(elem, _) => self
                                     .types
-                                    .pointer(elem, core::mem::take(&mut self.readonly)),
+                                    .pointer(elem, core::mem::take(&mut self.qualifiers)),
                                 Type::Function { .. } => self.types.ptr(ty),
                                 _ => ty,
                             };
@@ -874,7 +880,7 @@ impl Compiler {
                                     Symbol {
                                         register,
                                         ty,
-                                        readonly: self.readonly,
+                                        qualifiers: self.qualifiers,
                                         loc: Loc::Local((params.len() + 1) * 8),
                                     },
                                 )?;
@@ -884,7 +890,7 @@ impl Compiler {
                                 deprecated: attrs.deprecated,
                                 name,
                                 ty,
-                                readonly: self.readonly,
+                                qualifiers: self.qualifiers,
                             });
                             if !self.eat(",") {
                                 break;
@@ -928,7 +934,7 @@ impl Compiler {
     }
 
     fn declarator(&mut self, mut ty: T) -> Result<(String, T, Attrs)> {
-        let mut readonly = core::mem::take(&mut self.readonly);
+        let mut qualifiers = core::mem::take(&mut self.qualifiers);
         if matches!(ty, INFER | ATOMIC_INFER) {
             return Err(self.err("auto requires an initialized object"));
         }
@@ -936,7 +942,12 @@ impl Compiler {
         for item in chain.into_iter().rev() {
             ty = match item {
                 Derived::Pointer(q, atomic) => {
-                    let p = self.types.pointer(ty, core::mem::replace(&mut readonly, q));
+                    if q.contains(Qualifiers::RESTRICT) && self.types.function(ty) {
+                        return Err(self.err("restrict requires a pointer to an object type"));
+                    }
+                    let p = self
+                        .types
+                        .pointer(ty, core::mem::replace(&mut qualifiers, q));
                     if atomic { self.types.atomic(p) } else { p }
                 }
                 Derived::Dynamic(code) => self.variable_array(ty, code)?,
@@ -971,7 +982,7 @@ impl Compiler {
                 }
             };
         }
-        self.readonly = readonly;
+        self.qualifiers = qualifiers;
         Ok((name, ty, attrs))
     }
     pub(super) fn cast_type(&mut self) -> Result<Cast> {
@@ -1037,7 +1048,7 @@ impl Compiler {
                             register: false,
                             ty,
                             loc: s.loc,
-                            readonly: false,
+                            qualifiers: Qualifiers::NONE,
                         },
                     );
                 }
@@ -1059,7 +1070,7 @@ impl Compiler {
             name.into(),
             Symbol {
                 register: false,
-                readonly: false,
+                qualifiers: Qualifiers::NONE,
                 ty,
                 loc: Loc::Function(id),
             },
@@ -1089,7 +1100,6 @@ impl Compiler {
         self.f.params = params.len();
         self.f.variadic = varargs;
         self.f.returns_record = self.types.indirect(ret);
-        self.f.volatile = self.volatile;
         self.f.runtime = self.runtime;
         self.labels.clear();
         self.scopes.push(Scope::default());
@@ -1106,7 +1116,7 @@ impl Compiler {
                     register: arg.register,
                     ty: arg.ty,
                     loc,
-                    readonly: arg.readonly,
+                    qualifiers: arg.qualifiers,
                 },
             )?;
         }
@@ -1223,7 +1233,7 @@ impl Compiler {
             } else {
                 Loc::Inferring
             },
-            readonly: self.readonly || frozen,
+            qualifiers: self.qualifiers.freeze(frozen),
             register: false,
         };
         let old = self.scope().names.insert(name.to_owned(), sym);
@@ -1357,9 +1367,9 @@ impl Compiler {
             }
             return Ok(());
         }
-        let qualifier = self.readonly;
+        let qualifier = self.qualifiers;
         loop {
-            self.readonly = qualifier;
+            self.qualifiers = qualifier;
             let (name, mut ty, a) = if inferred {
                 self.infer_declarator()?
             } else {
@@ -1385,7 +1395,17 @@ impl Compiler {
             if thread && (self.types.function(ty) || self.types.variable(ty)) {
                 return Err(self.err("invalid thread_local type"));
             }
-            let readonly = frozen || self.readonly;
+            let qualifiers = self.qualifiers.freeze(frozen);
+            if inferred && qualifiers.contains(Qualifiers::RESTRICT) && !self.types.restrictable(ty)
+            {
+                return Err(self.err("restrict requires a pointer to an object type"));
+            }
+            if frozen
+                && (!(qualifiers | self.types.member_qualifiers(ty)).allows_constexpr()
+                    || self.types.variable(ty))
+            {
+                return Err(self.err("invalid constexpr declaration"));
+            }
             if frozen
                 && (self.types.function(ty)
                     || matches!(self.types[ty], Type::Vla(..))
@@ -1424,7 +1444,7 @@ impl Compiler {
                 if let Some(old) = self.scope().names.get(&name).copied() {
                     if !matches!(old.loc, Loc::Alias)
                         || !self.types.identical(ty, old.ty)
-                        || readonly != old.readonly
+                        || qualifiers != old.qualifiers
                         || self.types.variable(ty)
                     {
                         return Err(self.err("conflicting typedef"));
@@ -1434,7 +1454,7 @@ impl Compiler {
                         name,
                         Symbol {
                             register: false,
-                            readonly,
+                            qualifiers,
                             ty,
                             loc: Loc::Alias,
                         },
@@ -1510,7 +1530,7 @@ impl Compiler {
                         &name,
                         super::objects::Declaration {
                             ty,
-                            readonly,
+                            qualifiers,
                             thread,
                             requested,
                             internal: storage == Storage::Internal,
@@ -1524,7 +1544,7 @@ impl Compiler {
                 let sym = Symbol {
                     ty,
                     loc,
-                    readonly,
+                    qualifiers,
                     register: storage == Storage::Register,
                 };
                 if file || storage == Storage::External {

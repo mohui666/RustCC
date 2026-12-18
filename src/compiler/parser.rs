@@ -50,7 +50,7 @@ enum Loc {
 #[derive(Clone, Copy, Debug)]
 struct Symbol {
     register: bool,
-    readonly: bool,
+    qualifiers: Qualifiers,
     ty: T,
     loc: Loc,
 }
@@ -65,7 +65,7 @@ struct Expr {
     register: bool,
     must_use: u32,
     call_at: u32,
-    readonly: bool,
+    qualifiers: Qualifiers,
     ty: T,
     place: bool,
     bits: Option<Bits>,
@@ -80,7 +80,7 @@ fn val(ty: T) -> Expr {
         place: false,
         bits: None,
         frozen: None,
-        readonly: false,
+        qualifiers: Qualifiers::NONE,
     }
 }
 fn place(ty: T) -> Expr {
@@ -92,7 +92,7 @@ fn place(ty: T) -> Expr {
         place: true,
         bits: None,
         frozen: None,
-        readonly: false,
+        qualifiers: Qualifiers::NONE,
     }
 }
 #[derive(Default)]
@@ -125,11 +125,10 @@ pub struct Compiler {
     constant_init: Option<usize>,
     wide_literals: BTreeMap<usize, Integer>,
 
-    readonly: bool,
+    qualifiers: Qualifiers,
     in_parameter: bool,
     prototype_star: bool,
     bounds: BTreeMap<T, (Function, bool)>,
-    volatile: bool,
 
     ts: Vec<Word>,
     i: usize,
@@ -350,7 +349,6 @@ impl Compiler {
         Ok(())
     }
     pub fn unit(&mut self, ts: Vec<Word>) -> Result<()> {
-        self.volatile = ts.iter().any(|w| w.s == "volatile");
         self.ts = ts;
         self.i = 0;
         self.statics = Scope::default();

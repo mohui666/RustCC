@@ -2,7 +2,7 @@
 
 [返回首页](../README.md) · [标准矩阵](standards.md) · [扩展标准支持](contributing.md)
 
-RustCC 主线只实现最新正式发布的 ISO C 标准，当前目标为 C23（ISO/IEC 9899:2024）。当前开发版可以编译 Lua 5.1.5 的 30 个原始 C 文件，并运行生成的解释器。它可以在 macOS、Windows 和 Linux 上交叉编译，直接生成 x86-64 和 AArch64 的 macOS Mach-O、Windows PE 及 Linux 静态 ELF，还支持 RISC-V 64 位 Linux ELF。也可以在 [RustLinux 0.12](https://github.com/mohui666/RustLinux) 内编译和运行 x86-64 程序。
+RustCC 主线只实现最新正式发布的 ISO C 标准，当前目标为 C23（ISO/IEC 9899:2024）。当前开发版可以编译 Lua 5.1.5 和 5.5.1 的原始 C 文件并运行解释器，也可以编译 SQLite 3.55.0 并运行内存数据库。它可以在 macOS、Windows 和 Linux 上交叉编译，直接生成 x86-64 和 AArch64 的 macOS Mach-O、Windows PE 及 Linux 静态 ELF，还支持 RISC-V 64 位 Linux ELF。也可以在 [RustLinux 0.12](https://github.com/mohui666/RustLinux) 内编译和运行 x86-64 程序。
 
 根目录的 Cargo 包没有第三方依赖。编译 C 时，预处理、词法分析、语法解析、类型检查、中间表示、优化、机器码编码、地址回填、程序入口、目标文件链接和可执行文件写出都在进程内完成。[标准库](../src/libc/runtime.c) 由 RustCC 自己编译，无需安装 C 编译器、汇编器、系统链接器或 C 库。
 
@@ -74,6 +74,8 @@ rcc=target/release/rcc
 [C89 历史 Release](https://github.com/mohui666/RustCC/releases/tag/c89) 和 Git 标签 `c89` 均指向 [3395955](https://github.com/mohui666/RustCC/commit/3395955890033e58e131869a1ee5e19d7a81be0b)。可用 `git show c89:README.md` 阅读当时的文档。后续正式版本直接更新主线规则，保留符合新标准的原有功能。标准变更可查阅 [WG14 公开工作文档](https://www.open-std.org/jtc1/sc22/wg14/www/docs/)，编写用例时注明所核对的版本。
 
 [翻译容量测试](../tests/independent/translation.rs)在同一程序内验证 C23 第 5.2.5.2 节的各项要求。普通代码块、成组括号、声明符、宏替换、包含文件和预处理条件表达式用显式栈处理，容量随输入增长。每个头文件独立保存条件和行号，`#line` 不改变相对路径的搜索目录。在相同宏定义状态下再次进入同一文件会报告包含循环。剩余递归语法在宿主栈空间不足时申请独立栈段，RustLinux 客体使用进程提供的栈并预留错误处理空间。
+
+对象、成员、数组和多级指针逐层记录 `const`、`volatile` 和 `restrict`。`typeof_unqual` 去除外层限定，指针转换检查指向对象的限定符。通过 `volatile` 左值访问的读写在 IR 中有专门标记，局部变量提升和循环合并必须保留这些访问。
 
 对象和结构体成员的 `alignas` 支持从 1 到 4096 的二次幂，指定 0 忽略该要求。局部对象在为其保留的栈区内对齐。静态对象的对齐要求写入目标文件，链接器逐个对齐零初始化区。可寻址静态区和单个栈帧受有符号 32 位位移范围限制，大数组在可执行文件内只占用必要的初始化数据和代码空间。
 
@@ -159,10 +161,12 @@ shutdown
 ```sh
 cargo test --offline --locked
 ./scripts/certify
-./scripts/benchmark
+./scripts/sqlite-test
+./scripts/guest-test --sqlite
+./scripts/benchmark --sqlite
 ```
 
-完整验证包括 Linux 原生测试和 QEMU 中的 x86-64 RustLinux。首次需联网获取锁定的 [c-testsuite](https://github.com/c-testsuite/c-testsuite/tree/5c7275656d751de0e68b2d340a95b5681858ed07)、Lua 源码包、[Unicode 字符数据库](https://www.unicode.org/Public/18.0.0/ucd/)和 RustLinux，并准备上述内核工具及 expect。在 macOS 上使用 `./scripts/certify --local` 生成仅含宿主与 RustLinux 的部分报告。有可通过 SSH 登录的 Linux 时，按远端处理器运行 `rustup target add x86_64-unknown-linux-musl`、`rustup target add aarch64-unknown-linux-musl` 或 `rustup target add riscv64gc-unknown-linux-musl`，再执行 `./scripts/certify --linux 主机别名`。远端需要 Bash、tar、GNU coreutils 和 sha256sum 或 shasum。测试文件置于独立临时目录，结束时清理。
+完整验证包括 Linux 原生测试和 QEMU 中的 x86-64 RustLinux。首次需联网获取锁定的 [c-testsuite](https://github.com/c-testsuite/c-testsuite/tree/5c7275656d751de0e68b2d340a95b5681858ed07)、[Lua 源码包](https://www.lua.org/ftp/)、[SQLite 合并源码](https://www.sqlite.org/download.html)、[Unicode 字符数据库](https://www.unicode.org/Public/18.0.0/ucd/)和 RustLinux，并准备上述内核工具、unzip 和 expect。在 macOS 上使用 `./scripts/certify --local` 生成仅含宿主与 RustLinux 的部分报告。有可通过 SSH 登录的 Linux 时，按远端处理器运行 `rustup target add x86_64-unknown-linux-musl`、`rustup target add aarch64-unknown-linux-musl` 或 `rustup target add riscv64gc-unknown-linux-musl`，再执行 `./scripts/certify --linux 主机别名`。远端需要 Bash、tar、GNU coreutils 和 sha256sum 或 shasum。测试文件置于独立临时目录，结束时清理。
 
 宿主测试按可用处理器数量并行检查标准矩阵，每个工作线程使用独立的临时目录。设置 `RUSTCC_TEST_JOBS=1` 可串行复现，生成的报告始终按用例清单排列。
 
@@ -174,7 +178,10 @@ cargo test --offline --locked
 | [独立编译](../tests/independent.rs) | 在禁止查找外部工具的环境中执行编译、链接、目标格式、输出保护及运行结果检查。Linux、macOS 和 Windows 下用[标量测试](../tests/utf8.c)遍历所有 Unicode 标量值并与 Rust 编码结果校验。 |
 | [Unicode](../scripts/unicode-test) | 核对官方数据哈希，复现 XID 和规范化属性表，检查标准测试集每组的五个序列。 |
 | [上游语料](../scripts/c-testsuite) | 对所有单文件输入执行程序并逐字节比较输出，或核对指定的约束诊断。 |
-| [Lua](../scripts/lua-test) | 运行原始源码构建的解释器，在 Linux、macOS 和 Windows 上联合编译（Windows 选择 Lua 的 `LUA_ANSI` 配置），在 RustLinux 上运行逐文件编译并链接的产物。 |
+| [Lua](../scripts/lua-test) | 运行原始源码构建的解释器，在 Linux、macOS 和 Windows 上联合编译（Windows 选择 Lua 的 `LUA_ANSI` 配置），在 RustLinux 上运行逐文件编译并链接的 Lua 5.1.5。 |
+| [SQLite](../scripts/sqlite-test) | 原版合并源码用 `-O0` 联合编译、`-O2` 分离编译及链接。使用单线程 `SQLITE_OS_OTHER` 与[测试 VFS](../tests/sqlite.c)验证 4096 行内存数据库的查询、回滚、JSON 与完整性。RustLinux 在独立根盘副本上运行。此配置不覆盖磁盘数据库和动态扩展。 |
+
+默认测试八个小型负载。`--sqlite` 增加同一配置的数据库负载，包含编译 SQLite 源码和测试主程序的成本。这个负载的运行时间与可执行文件体积仍有差距，需要独立核对。
 
 性能测试要求 x86-64、AArch64 或 RISC-V 64 位 Linux、GCC、Clang 和 rustc。ARM64 测量器需 `rustup target add aarch64-unknown-none`，RISC-V 测量器需 `rustup target add riscv64gc-unknown-none-elf`。脚本轮换三个编译器的执行次序，均使用 `-O2`，为 GCC 和 Clang 加上 `-s`。每次都核对程序输出。计时范围是进程启动到退出，使用 `wait4` 取得峰值 RSS，分别报告五次测量的中位数与 ELF 文件字节数。GCC 和 Clang 默认动态链接，RustCC 静态链接。`target/benchmarks/` 的每次记录包含主机、编译器、输入哈希、每轮原始结果和中位数。[静态测量程序](../scripts/measure.rs)通过系统调用启动被测程序，以减小启动器对内存读数的影响。`wait4` 的峰值包含启动成本，微小程序可能低于内核统计分辨率，读数为 0 不代表没有使用内存。每轮另执行一次相同程序并核对输出，在退出事件暂停进程，用 [smaps_rollup](https://www.kernel.org/doc/html/latest/filesystems/proc.html) 读取退出前的驻留集 `exit_RSS_KiB`。这次采样独立于计时，表示一个时点，环境禁止采样时记为 `NA`。数值只适用于对应工作负载和运行环境，虚拟机内的结果需注明虚拟化方式。
 

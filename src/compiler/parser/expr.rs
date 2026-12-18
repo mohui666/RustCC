@@ -73,7 +73,14 @@ impl Compiler {
     pub(super) fn literal(&mut self) -> Result<Vec<u8>> {
         Ok(self.string_data()?.1)
     }
+    fn access(&mut self, e: Expr) {
+        if e.place && (e.qualifiers.volatile() || self.types.member_qualifiers(e.ty).volatile()) {
+            self.f.volatile = true;
+            self.emit(Volatile);
+        }
+    }
     pub(super) fn load(&mut self, e: Expr) -> Result<T> {
+        self.access(e);
         if let Type::Atomic(base) = self.types[e.ty] {
             if e.place {
                 self.atomic_load(base)?;
@@ -87,7 +94,7 @@ impl Compiler {
             Type::Vla(..) | Type::Array(..) if e.register => {
                 return Err(self.err("cannot take address of register object"));
             }
-            Type::Vla(t, _) | Type::Array(t, _) => return Ok(self.types.pointer(t, e.readonly)),
+            Type::Vla(t, _) | Type::Array(t, _) => return Ok(self.types.pointer(t, e.qualifiers)),
             Type::Function { .. } => return Ok(self.types.ptr(e.ty)),
             Type::Record { .. } => return Ok(e.ty),
             Type::Complex(t) => {
@@ -127,8 +134,9 @@ impl Compiler {
         Ok(e.ty)
     }
     pub(super) fn store(&mut self, e: Expr) -> Result<()> {
+        self.access(e);
         if !e.place
-            || e.readonly
+            || e.qualifiers.readonly()
             || matches!(
                 self.types[e.ty],
                 Type::Array(..) | Type::Vla(..) | Type::Function { .. } | Type::Void
@@ -206,7 +214,7 @@ impl Compiler {
         if t == NULLPTR {
             return true;
         }
-        if !integral(t) && !matches!(self.types[t], Type::Ptr(VOID, false)) {
+        if !integral(t) && !matches!(self.types[t], Type::Ptr(VOID, Qualifiers::NONE)) {
             return false;
         }
         let ops = &self.f.ops[..end];
@@ -255,12 +263,14 @@ impl Compiler {
         if self.types.element(to).is_some() && arithmetic(from) {
             return Err(self.err("pointer requires an address or null"));
         }
-        if let (Type::Ptr(src, src_const), Type::Ptr(dst, dst_const)) =
+        if let (Type::Ptr(src, src_qualifiers), Type::Ptr(dst, dst_qualifiers)) =
             (&self.types[from], &self.types[to])
         {
             let object_void = (*src == VOID && !self.types.function(*dst))
                 || (*dst == VOID && !self.types.function(*src));
-            if *src_const && !dst_const || !object_void && !self.types.compatible(*src, *dst) {
+            if !dst_qualifiers.contains(*src_qualifiers)
+                || !object_void && !self.types.compatible(*src, *dst)
+            {
                 return Err(self.err("incompatible pointer types"));
             }
         } else if matches!(self.types[from], Type::Ptr(..))
@@ -350,6 +360,9 @@ impl Compiler {
                     self.load(rhs)?
                 };
                 self.convert(got, lhs.ty)?;
+                if self.types.member_qualifiers(lhs.ty).readonly() {
+                    return Err(self.err("expected modifiable lvalue"));
+                }
                 self.store(lhs)?;
                 lhs = val(self.types.unqualified(lhs.ty));
             } else if p == 2 {
@@ -376,7 +389,7 @@ impl Compiler {
                         } else {
                             return Err(self.err("incompatible conditional pointers"));
                         };
-                        self.types.pointer(pointee, qa || qb)
+                        self.types.pointer(pointee, qa | qb)
                     }
                     _ if yes == no => yes,
                     _ if arithmetic(yes) && arithmetic(no) => common(yes, no),
@@ -633,10 +646,16 @@ impl Compiler {
             if self.is_type() {
                 let cast = self.cast_type()?;
                 let t = cast.ty;
-                let readonly = cast.frozen || self.readonly;
+                let qualifiers = self.qualifiers.freeze(cast.frozen);
+                if cast.frozen
+                    && (!(qualifiers | self.types.member_qualifiers(t)).allows_constexpr()
+                        || self.types.variable(t))
+                {
+                    return Err(self.err("invalid constexpr declaration"));
+                }
                 self.need(")")?;
                 if self.s() == "{" {
-                    let e = self.compound_literal(cast, readonly)?;
+                    let e = self.compound_literal(cast, qualifiers)?;
                     return self.postfix(e);
                 }
                 if cast.persistent || cast.register || cast.frozen || cast.alignment.is_some() {
@@ -697,7 +716,11 @@ impl Compiler {
         let e = self.atom()?;
         self.postfix(e)
     }
-    fn compound_literal(&mut self, cast: super::decl::Cast, readonly: bool) -> Result<Expr> {
+    fn compound_literal(
+        &mut self,
+        cast: super::decl::Cast,
+        qualifiers: Qualifiers,
+    ) -> Result<Expr> {
         let mut t = cast.ty;
         let start = self.f.ops.len();
         let hoist = cast.persistent && !self.f.name.is_empty();
@@ -745,7 +768,7 @@ impl Compiler {
             self.emit(ThreadLocal);
         }
         Ok(Expr {
-            readonly,
+            qualifiers,
             register: cast.register,
             frozen: object.map(|object| Frozen {
                 object,
@@ -765,7 +788,7 @@ impl Compiler {
                 if !e.place || e.bits.is_some() {
                     return Err(self.err("cannot take address"));
                 }
-                Ok(val(self.types.pointer(e.ty, e.readonly)))
+                Ok(val(self.types.pointer(e.ty, e.qualifiers)))
             }
             "*" => {
                 let t = self.load(e)?;
@@ -774,7 +797,7 @@ impl Compiler {
                     .element(t)
                     .ok_or_else(|| self.err("dereference needs a pointer"))?;
                 Ok(Expr {
-                    readonly: matches!(self.types[t], Type::Ptr(_, true)),
+                    qualifiers: self.types.pointee_qualifiers(t),
                     ..place(ty)
                 })
             }
@@ -830,7 +853,7 @@ impl Compiler {
                         .element(ptr)
                         .ok_or_else(|| self.err("subscript needs an array"))?,
                 );
-                e.readonly = matches!(self.types[ptr], Type::Ptr(_, true));
+                e.qualifiers = self.types.pointee_qualifiers(ptr);
             } else if self.eat("(") {
                 e = self.invoke(e, None)?;
             } else if self.s() == "." || self.s() == "->" {
@@ -838,7 +861,7 @@ impl Compiler {
                     e.register = false;
                     e.frozen = None;
                     let ty = self.load(e)?;
-                    e.readonly = matches!(self.types[ty], Type::Ptr(_, true));
+                    e.qualifiers = self.types.pointee_qualifiers(ty);
                     self.types
                         .element(ty)
                         .ok_or_else(|| self.err("expected pointer"))?
@@ -861,7 +884,7 @@ impl Compiler {
                     ty: f.ty,
                     place: true,
                     bits: f.bits,
-                    readonly: e.readonly || f.readonly,
+                    qualifiers: e.qualifiers | f.qualifiers,
                     frozen: e.frozen.map(|mut src| {
                         src.offset += offset;
                         src
@@ -928,10 +951,10 @@ impl Compiler {
                 let arg = self.expr(1)?;
                 let got = self.load(arg)?;
                 if qualifier == Some(argc)
-                    && matches!(self.types[got], Type::Ptr(_, true))
+                    && self.types.pointee_qualifiers(got).readonly()
                     && let Type::Ptr(t, _) = self.types[ret]
                 {
-                    ret = self.types.pointer(t, true);
+                    ret = self.types.pointer(t, Qualifiers::CONST);
                 }
                 if let Some(p) = params.get(argc) {
                     self.convert(got, p.ty)?;
@@ -1005,9 +1028,13 @@ impl Compiler {
                 _ => UINT,
             }));
         }
-        let Type::Ptr(dst, false) = self.types[t] else {
+        let Type::Ptr(dst, q) = self.types[t] else {
             return Err(self.err("expected writable integer pointer"));
         };
+        if q.readonly() {
+            return Err(self.err("expected writable integer pointer"));
+        }
+        self.f.volatile |= q.volatile();
         let mut flags = 0;
         for (flag, ty) in [(1, None), (2, None), (4, Some(dst))] {
             let arg = if let Some(ty) = ty {
@@ -1073,13 +1100,13 @@ impl Compiler {
                         || self.types.function(ty)
                         || self.types.size(ty) == 0
                         || seen.iter().any(|&(other, q)| {
-                            q == self.readonly && self.types.compatible(ty, other)
+                            q == self.qualifiers && self.types.compatible(ty, other)
                         })
                     {
                         return Err(self.err("invalid or duplicate generic association"));
                     }
-                    seen.push((ty, self.readonly));
-                    !self.readonly && self.types.compatible(got, ty)
+                    seen.push((ty, self.qualifiers));
+                    self.qualifiers == Qualifiers::NONE && self.types.compatible(got, ty)
                 };
                 self.need(":")?;
                 let value = self.expr(1)?;
@@ -1148,7 +1175,7 @@ impl Compiler {
             };
             self.emit(Global(addr));
             return Ok(Expr {
-                readonly: true,
+                qualifiers: Qualifiers::CONST,
                 ..place(self.types.add(Type::Array(CHAR, len)))
             });
         }
@@ -1308,7 +1335,7 @@ impl Compiler {
             let bytes = include_bytes!(concat!(env!("OUT_DIR"), "/wide.bin"));
             let p = self.module.data(bytes);
             self.emit(Global(p));
-            return Ok(val(self.types.pointer(UINT, true)));
+            return Ok(val(self.types.pointer(UINT, Qualifiers::CONST)));
         }
         if self.runtime && matches!(name.as_str(), "__rcc_power_table" | "__rcc_two_over_pi") {
             let bytes: &[u8] = if name == "__rcc_two_over_pi" {
@@ -1318,7 +1345,7 @@ impl Compiler {
             };
             let p = self.module.data(bytes);
             self.emit(Global(p));
-            return Ok(val(self.types.pointer(ULONG, true)));
+            return Ok(val(self.types.pointer(ULONG, Qualifiers::CONST)));
         }
         if self.runtime && matches!(name.as_str(), "__rcc_mul_high" | "__rcc_leading_zeros") {
             self.need("(")?;
@@ -1511,7 +1538,7 @@ impl Compiler {
                         offset: 0,
                         start: self.f.ops.len() - 1,
                     }),
-                    readonly: true,
+                    qualifiers: Qualifiers::CONST,
                     ..place(sym.ty)
                 });
             }
@@ -1523,7 +1550,7 @@ impl Compiler {
         }
         Ok(Expr {
             register: sym.register,
-            readonly: sym.readonly,
+            qualifiers: sym.qualifiers,
             ..place(sym.ty)
         })
     }

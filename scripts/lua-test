@@ -47,3 +47,20 @@ if [[ $(uname -sm) =~ ^Darwin\ (arm64|x86_64)$ ]]; then
 elif [[ $(uname -sm) =~ ^Linux\ (x86_64|aarch64|riscv64)$ ]]; then
     target/lua-linux -e "$program" | grep -Fx 'Lua 5.1 workload OK'
 fi
+
+# Build a current release separately from the historical regression input.
+# Disable only Lua's automatic Win32 SDK configuration.
+if [[ ! -f target/lua551.tar.gz ]]; then
+    curl -fsSL --retry 3 https://www.lua.org/ftp/lua-5.5.1.tar.gz -o target/lua551.tar.gz.part
+    mv target/lua551.tar.gz.part target/lua551.tar.gz
+fi
+echo '1c4b4068d67061f2a2231ad2b5422e77acea1487ea9890f6320af614f4373dce  target/lua551.tar.gz' | "${check[@]}" -c -
+tar -xzf target/lua551.tar.gz -C "$src"
+units=()
+for file in "$src"/lua-5.5.1/src/*.c; do
+    case "$file" in */luac.c) continue ;; esac
+    units+=("$file")
+done
+echo "Compiling ${#units[@]} unmodified Lua 5.5 sources"
+rcc -O2 -U_WIN32 -U_WIN64 --target native -o target/lua551.exe
+target/lua551.exe -e "$program" | grep -Fx 'Lua 5.5 workload OK'

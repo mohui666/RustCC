@@ -259,6 +259,7 @@ impl Vm<'_> {
             active.pc += 1;
             let op = *self.module.funcs[f.id].ops.get(f.pc).ok_or_else(fault)?;
             match op {
+                Volatile => {}
                 Kst(x) => self.push(x),
                 SquareRoot => {
                     let x = f64::from_bits(self.pop()? as u64);

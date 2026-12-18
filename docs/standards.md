@@ -548,5 +548,21 @@
 | tentative declaration with changed type | 6.2.7, 6.9.3 | reject `conflicting global declaration` | PASS |
 | global qualifier consistency | 6.2.7, 6.9.3 | reject `conflicting global declaration` | PASS |
 | internal conflicting alignment | 6.7.6 | reject `conflicting alignment declarations` | PASS |
+| pointer qualification through typeof | 6.7.3.6, 6.7.4 | run | PASS |
+| nested pointer qualifiers | 6.7.4, 6.7.7.2 | run | PASS |
+| compatible qualifier union in conditional | 6.5.16 | run | PASS |
+| qualified member on two declarators | 6.7.4 | run | PASS |
+| volatile local and restrict parameter | 6.7.4 | run | PASS |
+| constexpr pointer to volatile | 6.7.2, 6.7.4 | run | PASS |
+| atomic pointer to qualified type | 6.7.3.5 | run | PASS |
+| reject dropped volatile qualifier | 6.5.17.2 | reject `incompatible pointer` | PASS |
+| reject const aggregate member write | 6.3.2.1 | reject `modifiable lvalue` | PASS |
+| reject restrict scalar | 6.7.4 | reject `restrict requires` | PASS |
+| reject restrict function pointer | 6.7.4 | reject `restrict requires` | PASS |
+| reject volatile typedef atomic specifier | 6.7.3.5 | reject `atomic specifier requires` | PASS |
+| reject volatile member of nested constexpr | 6.7.2 | reject `invalid constexpr` | PASS |
+| reject atomic member of constexpr | 6.7.2 | reject `invalid constexpr` | PASS |
+| reject restrict qualified constexpr | 6.7.2 | reject `invalid constexpr` | PASS |
+| reject differently qualified global pointers | 6.2.7, 6.7.4 | reject `conflicting global declaration` | PASS |
 
-546 / 546 matched expectations.
+562 / 562 matched expectations.

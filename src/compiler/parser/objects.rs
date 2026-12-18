@@ -32,7 +32,7 @@ impl Objects {
 
 pub(super) struct Declaration {
     pub ty: T,
-    pub readonly: bool,
+    pub qualifiers: Qualifiers,
     pub thread: bool,
     pub requested: usize,
     pub internal: bool,
@@ -116,7 +116,7 @@ impl Compiler {
         let mut ty = d.ty;
         if let Some(prev) = previous {
             if prev.loc.address().is_none()
-                || prev.readonly != d.readonly
+                || prev.qualifiers != d.qualifiers
                 || !self.types.compatible(prev.ty, ty)
             {
                 return Err(self.err(&format!("conflicting global declaration for {name}")));
@@ -172,7 +172,7 @@ impl Compiler {
             self.tls.insert(pos, (n, align));
         }
         let sym = Symbol {
-            readonly: d.readonly,
+            qualifiers: d.qualifiers,
             register: false,
             ty,
             loc,
@@ -203,7 +203,7 @@ impl Compiler {
                 &name,
                 Declaration {
                     ty,
-                    readonly: sym.readonly,
+                    qualifiers: sym.qualifiers,
                     thread: false,
                     requested: 0,
                     internal: false,

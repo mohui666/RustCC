@@ -14,6 +14,17 @@ proc command {line result} {
     if {$result ne ""} {waitfor $result}
     waitfor {rl:/home $ }
 }
+if {[lsearch -exact $argv "--sqlite"] >= 0} {
+    set env(RCC_STANDALONE) 1
+    spawn ./scripts/guest target/sqlite/guest /home/db
+    waitfor {rl:/ $ }
+    command {cd /home} {}
+    command {./db} {SQLite workload OK}
+    send "shutdown\r"
+    waitfor "power off"
+    expect eof
+    exit 0
+}
 set env(RCC_MATRIX) 1
 set lua [expr {[lsearch -exact $argv "--lua"] >= 0}]
 if {$lua} {

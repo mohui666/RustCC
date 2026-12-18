@@ -34,11 +34,13 @@ for name in standards independent; do
     cp "$testbin" "$stage/$name"
 done
 cp "$out/rcc" "$stage/"
-cp scripts/{c-testsuite,lua-test} "$stage/scripts/"
-cp tests/workload.lua "$stage/tests/"
+cp scripts/{c-testsuite,lua-test,sqlite-test} "$stage/scripts/"
+cp tests/{workload.lua,sqlite.c} "$stage/tests/"
 pin=$(sed -n 's/^pin=//p' scripts/c-testsuite)
 git -C target/c-testsuite -c core.autocrlf=false archive "$pin" tests/single-exec >"$stage/suite.tar"
-cp target/lua.tar.gz "$stage/target/"
+cp target/{lua,lua551}.tar.gz "$stage/target/"
+mkdir -p "$stage/target/sqlite"
+cp target/sqlite/sqlite3.{c,h} "$stage/target/sqlite/"
 remote=$(ssh "${host[@]}" 'mktemp -d /tmp/rustcc-test.XXXXXX')
 [[ $remote =~ ^/tmp/rustcc-test\.[a-zA-Z0-9]+$ ]] || exit 1
 options=()
@@ -54,4 +56,5 @@ sha256sum rcc
 ./independent --test-threads=1
 ./scripts/c-testsuite
 ./scripts/lua-test
+./scripts/sqlite-test
 LINUX

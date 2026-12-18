@@ -25,6 +25,7 @@ jobs:
         run: |
           ./scripts/c-testsuite
           ./scripts/lua-test
+          ./scripts/sqlite-test
           codesign --verify --strict target/lua-macos
           tar -czf target/rcc.tar.gz -C target/release rcc
       - if: runner.os == 'Windows'
@@ -35,6 +36,7 @@ jobs:
           "$RCC" --target native --print-target
           bash scripts/c-testsuite
           bash scripts/lua-test
+          bash scripts/sqlite-test
           cp "$RCC" target/rcc.exe
       - uses: actions/upload-artifact@v4
         with:
@@ -52,8 +54,9 @@ jobs:
       - run: cargo test --locked --offline -- --test-threads=1
       - run: ./scripts/c-testsuite
       - run: ./scripts/lua-test
+      - run: ./scripts/sqlite-test
       - run: tar -czf target/rcc.tar.gz -C target/release rcc
-      - run: ./scripts/benchmark | tee target/benchmark.csv
+      - run: ./scripts/benchmark --sqlite | tee target/benchmark.csv
         shell: bash
       - uses: actions/upload-artifact@v4
         if: always()
@@ -84,6 +87,7 @@ jobs:
           "$RCC" --print-target | grep -Fx riscv64-linux
           ./scripts/c-testsuite
           ./scripts/lua-test
+          ./scripts/sqlite-test
           rustc --edition 2024 -D warnings --target riscv64gc-unknown-none-elf -C relocation-model=static -O scripts/measure.rs -o target/measure
           target/measure target/measured "$RCC" --print-target
           grep -Fx riscv64-linux target/measured
@@ -106,7 +110,7 @@ jobs:
         run: ./scripts/certify
       - run: tar -czf target/rcc.tar.gz -C target/release rcc
       - name: Compare verified executables on Linux
-        run: ./scripts/benchmark | tee target/benchmark.csv
+        run: ./scripts/benchmark --sqlite | tee target/benchmark.csv
         shell: bash
       - name: Publish checks and benchmark
         if: always()

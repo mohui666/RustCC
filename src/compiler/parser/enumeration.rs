@@ -148,7 +148,7 @@ impl Compiler {
                         register: false,
                         ty,
                         loc: Loc::Constant(n as i64),
-                        readonly: false,
+                        qualifiers: Qualifiers::NONE,
                     },
                 )?;
             }

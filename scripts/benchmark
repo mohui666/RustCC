@@ -8,6 +8,15 @@ case $(uname -sm) in
     'Linux riscv64') triple=riscv64gc-unknown-none-elf;;
     *) echo 'requires Linux x86_64, aarch64 or riscv64' >&2; exit 1;;
 esac
+workloads=(hash sieve mix branch matrix recursion decimal bytes)
+case ${1:-} in
+    --sqlite)
+        source scripts/sqlite-test --prepare
+        workloads+=(sqlite)
+        ;;
+    '') ;;
+    *) echo "usage: scripts/benchmark [--sqlite]" >&2; exit 2 ;;
+esac
 mkdir -p target
 dir=$(mktemp -d target/perf.XXXXXX)
 trap 'rm -rf "$dir"' EXIT
@@ -40,12 +49,17 @@ printf 'Benchmark details in %s\n' "$report" >&2
     echo 'Zero wait4 RSS means below accounting resolution'
     for cc in "${compilers[@]}"; do "$cc" --version | sed -n '1p'; done
     sha256sum "$RCC" "$MEASURE" scripts/benchmark tests/performance/*.c
+    if [[ ${1:-} == --sqlite ]]; then
+        echo "SQLite ${sqlite_flags[*]}"
+        sha256sum scripts/sqlite-test "${sqlite_units[@]}" target/sqlite/sqlite3.h
+    fi
 } | tee "$report/environment.txt" >&2
 echo 'case,compiler,round,order,build_us,build_RSS_KiB,run_us,run_RSS_KiB,ELF_bytes,exit_RSS_KiB' >"$report/samples.csv"
 {
 median() { sort -nk"$2" "$dir/$1" | awk -v col="$2" 'NR==3{print $col}'; }
 echo 'case,compiler,build_us,build_RSS_KiB,run_us,run_RSS_KiB,ELF_bytes,exit_RSS_KiB'
-for workload in hash sieve mix branch matrix recursion decimal bytes; do
+for workload in "${workloads[@]}"; do
+    input=("tests/performance/$workload.c")
     case "$workload" in
         hash) expected=2630463361 ;;
         sieve) expected=392490 ;;
@@ -55,6 +69,10 @@ for workload in hash sieve mix branch matrix recursion decimal bytes; do
         recursion) expected=832040 ;;
         decimal) expected=1977196504 ;;
         bytes) expected=1401292642 ;;
+        sqlite)
+            input=("${sqlite_flags[@]}" "${sqlite_units[@]}")
+            expected='SQLite workload OK'
+            ;;
     esac
     printf '%s\n' "$expected" >"$dir/expected"
     for ((i=0; i<5; i++)); do
@@ -65,7 +83,7 @@ for workload in hash sieve mix branch matrix recursion decimal bytes; do
             if ((index)); then opts+=(-s); fi
             prog="$dir/$index"
             rm -f "$prog"
-            "$MEASURE" "$dir/result" "${programs[index]}" "${opts[@]}" "tests/performance/$workload.c" -o "$prog" </dev/null >>"$dir/$workload.build.$index"
+            "$MEASURE" "$dir/result" "${programs[index]}" "${opts[@]}" "${input[@]}" -o "$prog" </dev/null >>"$dir/$workload.build.$index"
             "$MEASURE" "$dir/result" "$prog" </dev/null >>"$dir/$workload.run.$index"
             cmp "$dir/result" "$dir/expected" || { echo "wrong $workload output from $cc" >&2; exit 1; }
             "$MEASURE" --exit-rss "$dir/result" "$prog" </dev/null >>"$dir/$workload.exit.$index"

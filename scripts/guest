@@ -21,6 +21,12 @@ rustc --edition=2024 scripts/install.rs --extern shared=target/libshared.rlib -o
 root=$(mktemp "$PWD/target/guest/disk.XXXXXX")
 trap 'rm -f "$root"' EXIT
 cp "$os/target/012/root.img" "$root"
+# Large standalone programs use a separate copy of the stock 2 MiB disk.
+if [[ ${RCC_STANDALONE:-0} == 1 ]]; then
+    target/install "$root" "$@"
+    "$os/scripts/qemu.sh" -drive file="$root",if=ide,index=1,format=raw,snapshot=on -snapshot
+    exit
+fi
 cargo build --profile guest --locked --offline --target x86_64-unknown-none
 cargo build --release --locked --offline
 PATH=/nonexistent target/release/rcc --target rustlinux examples/sieve.c -o target/cross

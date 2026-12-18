@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Pinned SQLite amalgamation, the upstream OS_OTHER interface and an
+# independent memory database workload. Also sourced by scripts/benchmark.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+prepare_sqlite() {
+    local name=sqlite-amalgamation-3550000 zip=target/sqlite.zip
+    local check=(shasum -a 256)
+    if command -v sha256sum >/dev/null; then check=(sha256sum); fi
+    mkdir -p target/sqlite
+    if [[ ! -f target/sqlite/sqlite3.c || ! -f target/sqlite/sqlite3.h ]]; then
+        if [[ ! -f $zip ]]; then
+            curl -fsSL --retry 3 "https://www.sqlite.org/2026/$name.zip" -o "$zip.part"
+            mv "$zip.part" "$zip"
+        fi
+        echo "c3408626159420e3096ff78825648787eb92e3e1250ecbae1ea096cfeb1fd782  $zip" | "${check[@]}" -c - >&2
+        unzip -qjo "$zip" "$name/sqlite3.c" "$name/sqlite3.h" -d target/sqlite
+    fi
+    "${check[@]}" -c - >&2 <<'SHA'
+d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a  target/sqlite/sqlite3.c
+40f64c4288bb9ec835d5f8926bfcbb610e715af625d4041a4d82beaaa3945ed6  target/sqlite/sqlite3.h
+SHA
+}
+prepare_sqlite
+# Use the same single-threaded, in-memory configuration for every compiler.
+# The portable VFS needs neither the Darwin nor the Windows SDK.
+sqlite_flags=(-I target/sqlite -DSQLITE_OS_OTHER=1 -DSQLITE_THREADSAFE=0
+    -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_TEMP_STORE=3 -DSQLITE_DQS=0
+    -DSQLITE_DEFAULT_MEMSTATUS=0 -U__APPLE__ -U_WIN32 -U_WIN64)
+sqlite_units=(target/sqlite/sqlite3.c tests/sqlite.c)
+if [[ ${1:-} != --prepare ]]; then
+    if [[ -z ${RCC:-} ]]; then
+        cargo build --locked --offline --release
+        RCC=target/release/rcc
+    fi
+    sql_compile() { PATH=/nonexistent "$RCC" "${sqlite_flags[@]}" "$@"; }
+    sql_run() { "$1" | grep -Fx 'SQLite workload OK'; }
+    sql_compile -O0 "${sqlite_units[@]}" -o target/sqlite/direct.exe
+    sql_run target/sqlite/direct.exe
+    sql_compile -O2 -c target/sqlite/sqlite3.c -o target/sqlite/db.o
+    sql_compile -O2 -c tests/sqlite.c -o target/sqlite/work.o
+    sql_compile -O2 target/sqlite/{db,work}.o -o target/sqlite/linked.exe
+    sql_run target/sqlite/linked.exe
+    sql_compile -O2 --target rustlinux "${sqlite_units[@]}" -o target/sqlite/guest
+fi

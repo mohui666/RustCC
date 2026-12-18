@@ -67,11 +67,59 @@ pub struct Bits {
     pub shift: u32,
     pub width: u32,
 }
+// Qualifiers of the outermost layer live on the declarator or expression.
+// A pointer stores them for its immediate pointee. Atomic types use a
+// distinct Type so loads and stores can select their required operations.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Qualifiers(u8);
+impl Qualifiers {
+    pub const NONE: Self = Self(0);
+    pub const CONST: Self = Self(1);
+    pub const VOLATILE: Self = Self(2);
+    pub const RESTRICT: Self = Self(4);
+    // Used only in aggregate summaries.
+    const ATOMIC_MEMBER: Self = Self(8);
+    pub fn of(word: &str) -> Self {
+        match word {
+            "const" => Self::CONST,
+            "volatile" => Self::VOLATILE,
+            "restrict" => Self::RESTRICT,
+            _ => Self::NONE,
+        }
+    }
+    pub fn contains(self, q: Self) -> bool {
+        self.0 & q.0 == q.0
+    }
+    pub fn readonly(self) -> bool {
+        self.contains(Self::CONST)
+    }
+    pub fn volatile(self) -> bool {
+        self.contains(Self::VOLATILE)
+    }
+    pub fn freeze(self, frozen: bool) -> Self {
+        if frozen { self | Self::CONST } else { self }
+    }
+    pub fn allows_constexpr(self) -> bool {
+        self.0 & !Self::CONST.0 == 0
+    }
+}
+impl core::ops::BitOr for Qualifiers {
+    type Output = Self;
+    fn bitor(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+}
+impl core::ops::BitOrAssign for Qualifiers {
+    fn bitor_assign(&mut self, other: Self) {
+        self.0 |= other.0;
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Field {
     pub alignment: usize,
     pub deprecated: u32,
-    pub readonly: bool,
+    pub qualifiers: Qualifiers,
     pub name: String,
     pub ty: T,
     pub offset: usize,
@@ -81,7 +129,7 @@ pub struct Field {
 pub struct Param {
     pub register: bool,
     pub deprecated: u32,
-    pub readonly: bool,
+    pub qualifiers: Qualifiers,
     pub name: String,
     pub ty: T,
 }
@@ -96,13 +144,14 @@ pub enum Type {
     },
     Complex(T),
     Atomic(T),
-    Ptr(T, bool),
+    Ptr(T, Qualifiers),
     // Element type and frame slot holding the evaluated byte count.
     Vla(T, usize),
     Array(T, usize),
     Record {
         tag: String,
         fields: Vec<Field>,
+        members: Qualifiers,
         size: usize,
         align: usize,
         union: bool,
@@ -117,7 +166,7 @@ pub enum Type {
 pub struct Types {
     pub entries: Vec<Type>,
     pointers: Vec<[T; 2]>,
-    bit_pointers: BTreeMap<(T, bool), T>,
+    sparse_pointers: BTreeMap<(T, Qualifiers), T>,
     units: Vec<usize>,
 }
 impl Default for Types {
@@ -146,7 +195,7 @@ impl Default for Types {
             Complex(LDOUBLE),
         ];
         Self {
-            bit_pointers: BTreeMap::new(),
+            sparse_pointers: BTreeMap::new(),
             entries,
             pointers: Vec::new(),
             units: Vec::new(),
@@ -219,18 +268,18 @@ impl Types {
         self.add(Type::Atomic(t))
     }
     pub fn ptr(&mut self, t: T) -> T {
-        self.pointer(t, false)
+        self.pointer(t, Qualifiers::NONE)
     }
-    pub fn pointer(&mut self, t: T, readonly: bool) -> T {
-        if precision(t).is_some() {
-            if let Some(&id) = self.bit_pointers.get(&(t, readonly)) {
+    pub fn pointer(&mut self, t: T, qualifiers: Qualifiers) -> T {
+        if precision(t).is_some() || qualifiers.0 > 1 {
+            if let Some(&id) = self.sparse_pointers.get(&(t, qualifiers)) {
                 return id;
             }
-            let id = self.add(Type::Ptr(t, readonly));
-            self.bit_pointers.insert((t, readonly), id);
+            let id = self.add(Type::Ptr(t, qualifiers));
+            self.sparse_pointers.insert((t, qualifiers), id);
             return id;
         }
-        let index = usize::from(readonly);
+        let index = usize::from(qualifiers.0);
         let i = type_index(t);
         if self.pointers.len() <= i {
             self.pointers.resize(i + 1, [0; 2]);
@@ -239,9 +288,34 @@ impl Types {
         if existing != 0 {
             return existing;
         }
-        let id = self.add(Type::Ptr(t, readonly));
+        let id = self.add(Type::Ptr(t, qualifiers));
         self.pointers[i][index] = id;
         id
+    }
+    pub fn pointee_qualifiers(&self, t: T) -> Qualifiers {
+        match self[t] {
+            Type::Ptr(_, q) => q,
+            _ => Qualifiers::NONE,
+        }
+    }
+    pub fn member_qualifiers(&self, mut t: T) -> Qualifiers {
+        loop {
+            match self[t] {
+                Type::Atomic(_) => return Qualifiers::ATOMIC_MEMBER,
+                Type::Array(elem, _) | Type::Vla(elem, _) => t = elem,
+                Type::Record { members, .. } => return members,
+                _ => return Qualifiers::NONE,
+            }
+        }
+    }
+    pub fn restrictable(&self, mut t: T) -> bool {
+        loop {
+            match self[t] {
+                Type::Array(elem, _) | Type::Vla(elem, _) | Type::Atomic(elem) => t = elem,
+                Type::Ptr(to, _) => return !self.function(to),
+                _ => return false,
+            }
+        }
     }
     pub fn kind(&self, t: T) -> K {
         match self[underlying(self.unqualified(t))] {
@@ -369,7 +443,7 @@ impl Types {
     }
     fn fields_match(&self, x: &Field, y: &Field, same: bool, path: &mut Vec<(T, T)>) -> bool {
         x.name == y.name
-            && x.readonly == y.readonly
+            && x.qualifiers == y.qualifiers
             && x.alignment == y.alignment
             && x.bits.map(|b| b.width) == y.bits.map(|b| b.width)
             && self.compare(x.ty, y.ty, same, x.name.is_empty(), path)
@@ -449,6 +523,7 @@ impl Types {
                     size: n,
                     fields: left,
                     align: i,
+                    ..
                 },
                 Type::Record {
                     tag: y,
@@ -456,6 +531,7 @@ impl Types {
                     size: m,
                     fields: right,
                     align: j,
+                    ..
                 },
             ) => {
                 if x != y || u != v {

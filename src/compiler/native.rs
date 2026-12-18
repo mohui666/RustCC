@@ -359,77 +359,75 @@ impl Encoder {
                 top_in_rax = false;
                 continue;
             }
-            if !f.volatile {
-                if matches!(op, Offset(_) | Immediate(B::Add | B::Sub, K::UL | K::L, _))
-                    && self.displaced_load(&f.ops[pc..], top_in_rax)
-                {
-                    pc += 2;
-                    top_in_rax = true;
+            if matches!(op, Offset(_) | Immediate(B::Add | B::Sub, K::UL | K::L, _))
+                && self.displaced_load(&f.ops[pc..], top_in_rax)
+            {
+                pc += 2;
+                top_in_rax = true;
+                continue;
+            }
+            if let Cast(a, b) = op
+                && Self::trivial_cast(a, b)
+            {
+                pc += 1;
+                continue;
+            }
+            if matches!(op, Local(..) | Kst(_))
+                && let Some((n, has_value)) =
+                    self.binary_operand(&f.ops[pc..], top_in_rax, &mut branches)
+            {
+                pc += n;
+                top_in_rax = has_value;
+                continue;
+            }
+            if let Local(slot, K::L | K::UL | K::D) = op
+                && let [_, next, rest @ ..] = &f.ops[pc..]
+                && (matches!(next, Direct(..) | Call(..) | Dup | Jump(_) | Label(_))
+                    || matches!(next, Addr(_) | Global(_) | Kst(_) | Local(..) | Func(_))
+                        && !matches!(rest.first(), Some(Bin(..))))
+            {
+                // PUSH qword ptr [rbp + disp] when the next instruction
+                // requires an actual stack operand instead of RAX.
+                self.raw(&[0xff]);
+                self.frame_operand(slot, 6);
+                pc += 1;
+                top_in_rax = false;
+                continue;
+            }
+            if matches!(op, Addr(_)) && self.postfix_update(&f.ops[pc..]) {
+                pc += 9;
+                top_in_rax = true;
+                continue;
+            }
+            if let Global(base) = op
+                && let Some(&Load(k)) = f.ops.get(pc + 1)
+            {
+                self.load_opcode(k);
+                self.rip_operand(base);
+                self.raw(&[0x50]);
+                top_in_rax = true;
+                pc += 2;
+                continue;
+            }
+            if matches!(op, Addr(_) | Global(_)) && destination.is_none() {
+                if self.constant_store(&f.ops[pc..]) {
+                    pc += 4;
+                    top_in_rax = false;
                     continue;
                 }
-                if let Cast(a, b) = op
-                    && Self::trivial_cast(a, b)
-                {
-                    pc += 1;
-                    continue;
-                }
-                if matches!(op, Local(..) | Kst(_))
-                    && let Some((n, has_value)) =
-                        self.binary_operand(&f.ops[pc..], top_in_rax, &mut branches)
-                {
-                    pc += n;
-                    top_in_rax = has_value;
-                    continue;
-                }
-                if let Local(slot, K::L | K::UL | K::D) = op
-                    && let [_, next, rest @ ..] = &f.ops[pc..]
-                    && (matches!(next, Direct(..) | Call(..) | Dup | Jump(_) | Label(_))
-                        || matches!(next, Addr(_) | Global(_) | Kst(_) | Local(..) | Func(_))
-                            && !matches!(rest.first(), Some(Bin(..))))
-                {
-                    // PUSH qword ptr [rbp + disp] when the next instruction
-                    // requires an actual stack operand instead of RAX.
-                    self.raw(&[0xff]);
-                    self.frame_operand(slot, 6);
+                if let Some((offset, k)) = Self::local_destination(&f.ops[pc + 1..]) {
+                    destination = Some((pc + 1 + offset, op, k));
                     pc += 1;
                     top_in_rax = false;
                     continue;
                 }
-                if matches!(op, Addr(_)) && self.postfix_update(&f.ops[pc..]) {
-                    pc += 9;
-                    top_in_rax = true;
-                    continue;
-                }
-                if let Global(base) = op
-                    && let Some(&Load(k)) = f.ops.get(pc + 1)
-                {
-                    self.load_opcode(k);
-                    self.rip_operand(base);
-                    self.raw(&[0x50]);
-                    top_in_rax = true;
-                    pc += 2;
-                    continue;
-                }
-                if matches!(op, Addr(_) | Global(_)) && destination.is_none() {
-                    if self.constant_store(&f.ops[pc..]) {
-                        pc += 4;
-                        top_in_rax = false;
-                        continue;
-                    }
-                    if let Some((offset, k)) = Self::local_destination(&f.ops[pc + 1..]) {
-                        destination = Some((pc + 1 + offset, op, k));
-                        pc += 1;
-                        top_in_rax = false;
-                        continue;
-                    }
-                }
-                if matches!(op, Local(..) | Bin(..) | Kst(0))
-                    && let Some(n) = self.compare_jump(&f.ops[pc..], &mut branches)
-                {
-                    pc += n;
-                    top_in_rax = false;
-                    continue;
-                }
+            }
+            if matches!(op, Local(..) | Bin(..) | Kst(0))
+                && let Some(n) = self.compare_jump(&f.ops[pc..], &mut branches)
+            {
+                pc += n;
+                top_in_rax = false;
+                continue;
             }
             if !f.volatile
                 && matches!(op, Label(_))
@@ -476,6 +474,7 @@ impl Encoder {
                 self.raw(&[0x58]);
             }
             match op {
+                Volatile => {}
                 Atomic(a) => self.atomic(a),
                 Pair(kind, slot) => {
                     // The top of the expression stack is [imaginary,real].

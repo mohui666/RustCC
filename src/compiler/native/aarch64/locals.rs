@@ -23,7 +23,7 @@ pub(super) struct Locals {
 impl Locals {
     fn select(f: &Function, base: usize) -> Self {
         use Input::*;
-        if f.volatile || f.labels == 0 || f.ops.len() < 10 {
+        if f.labels == 0 || f.ops.len() < 10 {
             return Self::default();
         }
         let mut labels = vec![usize::MAX; f.labels];

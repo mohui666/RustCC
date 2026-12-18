@@ -332,7 +332,7 @@ impl Compiler {
                 place: true,
                 bits,
                 frozen: None,
-                readonly: false,
+                qualifiers: Qualifiers::NONE,
             })?;
             self.emit(Pop);
         }
