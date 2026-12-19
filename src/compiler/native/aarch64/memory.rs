@@ -129,6 +129,7 @@ impl Arm<'_> {
         // group: all eight vectors are loaded before the first store.
         let mut bulk_done = None;
         if bulk {
+            // At least one byte remains after alignment and reserving the suffix.
             self.emit(0xf102405f);
             let short = self.hole(0x54000003);
             if backward {
@@ -163,25 +164,18 @@ impl Arm<'_> {
             if kind == Bytes::Move {
                 self.code(&[0xad4044d0, 0xad414cd2, 0xad4254d4, 0xad435cd6]);
             }
-            let last = self.hole(0xb4000002);
             let start = self.pos();
             if backward {
                 self.code(&[0xad7f1c26, 0xad7e1424, 0xad7d0c22, 0xadfc0420]);
                 self.code(&[0xad3f1c66, 0xad3e1464, 0xad3d0c62, 0xadbc0460]);
             } else if fill {
                 self.code(&[0xad000060, 0xad010060, 0xad020060, 0xad030060, 0x91020063]);
-            } else if kind == Bytes::Copy {
-                self.code(&[
-                    0xad400420, 0xad410c22, 0xad000460, 0xad010c62, 0xad421424, 0xad431c26,
-                    0x91020021, 0xad021464, 0xad031c66, 0x91020063,
-                ]);
             } else {
                 self.code(&[0xad431c26, 0xad421424, 0xad410c22, 0xacc40420]);
                 self.code(&[0xad031c66, 0xad021464, 0xad010c62, 0xac840460]);
             }
             self.emit(0xf1020042); // subs x2,x2,#128
             self.back(0x54000008, start); // b.hi
-            self.here(last);
             if fill {
                 self.code(&[0xad0000e0, 0xad0100e0, 0xad0200e0, 0xad0300e0]);
             } else {
@@ -211,28 +205,15 @@ impl Arm<'_> {
         self.code(&[0xd1008042, 0xf100805f]);
         self.back(0x54000002, start);
         self.here(tail);
-        if bulk && !fill {
+        if bulk {
             if backward {
                 self.code(&[0xcb020021, 0xcb020063]);
             }
-            self.small_move();
+            self.small_move(fill);
             if let Some(p) = bulk_done {
                 self.here(p);
             }
             return;
-        }
-        if bulk {
-            self.emit(0xf100405f);
-            let small = self.hole(0x54000003);
-            if fill {
-                self.emit(0x3c810460);
-            } else if backward {
-                self.code(&[0x3cdf0c20, 0x3c9f0c60]);
-            } else {
-                self.code(&[0x3cc10420, 0x3c810460]);
-            }
-            self.add(2, 2, -16);
-            self.here(small);
         }
         let done = self.hole(0xb4000002);
         let start = self.pos();
@@ -246,16 +227,27 @@ impl Arm<'_> {
         self.add(2, 2, -1);
         self.back(0xb5000002, start);
         self.here(done);
-        if let Some(p) = bulk_done {
-            self.here(p)
-        }
     }
-    // Align each load so that reading through the terminator never enters
-    // the following page. SHRN collects four bits per byte in address order.
+    // Keep sentinel loads inside the current page. SHRN collects four
+    // bits per byte in address order.
     fn string_length(&mut self) {
         const ZEROES: &[u32] = &[0x4e209800, 0x0f0c8400, 0x9e660005];
         self.mov(4, 0);
-        self.emit(0x927cec03); // x3 = floor(s, 16)
+        // A 32-byte unaligned head is safe inside one 4 KiB page.
+        // Near a page boundary use the aligned path from the first byte.
+        self.code(&[0x92402c06, 0xf13f80df]);
+        let last = self.hole(0x54000008);
+        self.code(&[
+            0xad400400, 0x4e209800, 0x4e209821, 0x0f0c8400, 0x0f0c8421, 0x9e660005, 0x9e660026,
+            0xf10000bf, 0x9a8610a5, 0x9a9f17e6,
+        ]);
+        let longer = self.hole(0xb4000005);
+        self.code(&[0xd37cecc6, 0xdac000a5, 0xdac010a5, 0x8b4508c0]);
+        let exit = self.hole(0x14000000);
+        self.here(longer);
+        self.add(4, 4, 32);
+        self.here(last);
+        self.emit(0x927cec83); // x3 = floor(x4, 16)
         let head = self.pos();
         self.code(&[0x3dc00060, 0xd37ef486]); // q0 = *x3, x6 = x4 << 2
         self.code(ZEROES);
@@ -277,10 +269,11 @@ impl Arm<'_> {
         self.code(ZEROES);
         self.here(first);
         self.code(&[0xcb000080, 0xdac000a5, 0xdac010a5, 0x8b450800]);
+        self.here(exit);
     }
     // A partial block of 4..31 bytes is the union of two equal-width
     // loads. The ranges can overlap but neither crosses an object edge.
-    fn small_move(&mut self) {
+    fn small_move(&mut self, fill: bool) {
         let mut exits = [0; 3];
         for (i, (n, head, last, out, tail)) in [
             (16, 0x3dc00020, 0x3ce46821, 0x3d800060, 0x3ca46861),
@@ -293,119 +286,188 @@ impl Arm<'_> {
             self.emit(0xf100005f | n << 10);
             let small = self.hole(0x54000003);
             self.add(4, 2, -i64::from(n));
-            self.code(&[head, last, out, tail]);
+            if fill {
+                self.code(&[out, tail & !1]);
+            } else {
+                self.code(&[head, last, out, tail]);
+            }
             exits[i] = self.hole(0x14000000);
             self.here(small);
         }
         let done = self.hole(0xb4000002);
         self.add(4, 2, -1);
-        self.code(&[
-            0xd341fc45, // lsr x5,x2,#1
-            0x39400028, 0x38646826, 0x38656827, // first, last, middle
-            0x39000068, 0x38246866, 0x38256867,
-        ]);
+        if fill {
+            self.code(&[0xd341fc45, 0x39000061, 0x38246861, 0x38256861]);
+        } else {
+            self.code(&[
+                0xd341fc45, // lsr x5,x2,#1
+                0x39400028, 0x38646826, 0x38656827, // first, last, middle
+                0x39000068, 0x38246866, 0x38256867,
+            ]);
+        }
         for p in exits {
             self.here(p);
         }
         self.here(done);
     }
     pub(super) fn bytes(&mut self, op: Bytes) {
-        if op == Bytes::Length {
-            self.string_length();
-        } else {
-            if matches!(op, Bytes::Compare | Bytes::Find) {
-                let find = op == Bytes::Find;
-                self.mov(3, 0);
-                self.imm(0, 0);
-                if find {
-                    self.emit(0x12001c21);
-                }
-                // Each byte of the reduction identifies one group of
-                // eight consecutive input bytes. Retain order so the
-                // lowest set bit locates the first nonempty group.
-                if find {
-                    self.emit(0x4e010c20);
-                } // dup v0.16b,w1
-                self.emit(0xf101005f);
-                let small = self.hole(0x54000003);
-                let block = self.pos();
-                self.code(&[0xad400861, 0xad411063]); // q1..q4
-                if find {
-                    self.code(&[0x6e208c21, 0x6e208c42, 0x6e208c63, 0x6e208c84]);
-                } else {
-                    self.code(&[0xad404430, 0xad414c32]); // q16..q19
-                    self.code(&[0x6e301c21, 0x6e311c42, 0x6e321c63, 0x6e331c84]);
-                }
-                self.code(&[0x6e22a421, 0x6e24a463, 0x6e23a421, 0x6e21a421, 0x9e660025]);
-                let hit = self.hole(0xb5000005);
-                if !find {
-                    self.add(1, 1, 64);
-                }
-                self.add(3, 3, 64);
-                self.code(&[0xd1010042, 0xf101005f]);
-                self.back(0x54000002, block);
-                self.here(small);
-                self.emit(0xf100205f);
-                let short = self.hole(0x54000003);
-                let chunk = self.pos();
-                if find {
-                    self.code(&[0xfd400061, 0x2e208c21, 0x9e660024]);
-                } else {
-                    self.code(&[0xf9400066, 0xf9400027, 0xca0700c4]);
-                }
-                let eight = self.hole(0xb5000004);
-                if !find {
-                    self.add(1, 1, 8);
-                }
-                self.add(3, 3, 8);
-                self.add(2, 2, -8);
-                self.emit(0xf100205f);
-                self.back(0x54000002, chunk);
-                self.here(short);
-                let empty = self.hole(0xb4000002);
-                let start = self.pos();
-                self.emit(0x38401465);
-                if find {
-                    self.emit(0x6b0100bf);
-                } else {
-                    self.code(&[0x38401424, 0x6b0400bf]);
-                }
-                let found = self.hole(if find { 0x54000000 } else { 0x54000001 });
-                self.add(2, 2, -1);
-                self.back(0xb5000002, start);
-                let done = self.hole(0x14000000);
-                self.here(found);
-                if find {
-                    self.add(0, 3, -1);
-                } else {
-                    self.emit(0xcb0400a0);
-                }
-                let end = self.hole(0x14000000);
-                self.here(hit);
-                self.code(&[0xdac000a5, 0xdac010a5, 0x927d08a5]); // ctz(x5) & 56
-                if find {
-                    self.code(&[0xfc656861, 0x2e208c21, 0x9e660024, 0x8b050063]);
-                } else {
-                    self.code(&[0xf8656866, 0xf8656827, 0xca0700c4]);
-                }
-                self.here(eight);
-                self.code(&[0xdac00084, 0xdac01084]); // ctz(x4)
-                if find {
-                    self.emit(0x8b440c60); // x0=x3+(x4>>3)
-                } else {
-                    self.code(&[
-                        0x927d0884, 0x9ac424c6, 0x9ac424e7, 0x92401cc6, 0x92401ce7, 0xcb0700c0,
-                    ]);
-                }
-                self.here(done);
-                self.here(empty);
-                self.here(end);
-            } else if op == Bytes::Copy {
+        match op {
+            Bytes::Length => self.string_length(),
+            Bytes::Compare | Bytes::Find => self.scan(op == Bytes::Find),
+            Bytes::Copy => {
                 self.mov(3, 0);
                 self.block(Bytes::Copy, false, true);
-            } else {
-                self.transfer(op == Bytes::Fill, true);
             }
+            Bytes::Move | Bytes::Fill => self.transfer(op == Bytes::Fill, true),
+        }
+    }
+    fn scan(&mut self, find: bool) {
+        self.mov(3, 0);
+        self.imm(0, 0);
+        if find {
+            self.code(&[0x12001c21, 0x4e010c20]);
+        } // unsigned char, dup v0.16b,w1
+        // Each byte of the reduction identifies one group of
+        // eight consecutive input bytes. Retain order so the
+        // lowest set bit locates the first nonempty group.
+        self.emit(0xf101005f);
+        let small = self.hole(0x54000003);
+        let block = self.pos();
+        self.code(&[0xad400861, 0xad411063]); // q1..q4
+        if find {
+            self.code(&[0x6e208c21, 0x6e208c42, 0x6e208c63, 0x6e208c84]);
+        } else {
+            self.code(&[0xad404430, 0xad414c32]); // q16..q19
+            self.code(&[0x6e301c21, 0x6e311c42, 0x6e321c63, 0x6e331c84]);
+        }
+        self.code(&[0x6e22a421, 0x6e24a463, 0x6e23a421, 0x6e21a421, 0x9e660025]);
+        let hit = self.hole(0xb5000005);
+        if !find {
+            self.add(1, 1, 64);
+        }
+        self.add(3, 3, 64);
+        self.code(&[0xd1010042, 0xf101005f]);
+        self.back(0x54000002, block);
+        self.here(small);
+        self.emit(0xf100405f);
+        let small16 = self.hole(0x54000003);
+        let done = self.scan_vectors(find);
+        let end = self.hole(0x14000000);
+        self.here(small16);
+        let mut tails = [0; 2];
+        for (i, n) in [8, 4].into_iter().enumerate() {
+            self.emit(0xf100005f | n << 10);
+            let short = self.hole(0x54000003);
+            self.scan_words(find, n);
+            tails[i] = self.hole(0x14000000);
+            self.here(short);
+        }
+        let empty = self.hole(0xb4000002);
+        self.scan_bytes(find);
+        let tiny = self.hole(0x14000000);
+        self.here(hit);
+        self.code(&[0xdac000a5, 0xdac010a5, 0x927d08a5]); // ctz(x5) & 56
+        if find {
+            self.code(&[0xfc656861, 0x2e208c21, 0x9e660024, 0x8b050063]);
+        } else {
+            self.code(&[0xf8656866, 0xf8656827, 0xca0700c4]);
+        }
+        for tail in tails {
+            self.here(tail);
+        }
+        let miss = self.hole(0xb4000004);
+        self.code(&[0xdac00084, 0xdac01084]); // ctz(x4)
+        if find {
+            self.emit(0x8b440c60); // x0=x3+(x4>>3)
+        } else {
+            self.code(&[
+                0x927d0884, 0x9ac424c6, 0x9ac424e7, 0x92401cc6, 0x92401ce7, 0xcb0700c0,
+            ]);
+        }
+        self.here(done);
+        self.here(empty);
+        self.here(end);
+        self.here(tiny);
+        self.here(miss);
+    }
+    // Examine two 16-byte windows. Advance by at most one window, so
+    // the last pair covers the entire suffix without reading past it.
+    // SHRN leaves four bits per byte. Select the first nonempty mask
+    // and the corresponding base(s) with the same flags.
+    fn scan_vectors(&mut self, find: bool) -> usize {
+        self.add(2, 2, -16);
+        let chunk = self.pos();
+        self.imm(5, 16);
+        self.code(&[0xf100405f, 0x9a853045]); // x5 = min(x2, 16)
+        self.code(&[0x3dc00061, 0x3ce56862]);
+        if find {
+            self.code(&[0x6e208c21, 0x6e208c42]);
+        } else {
+            self.code(&[
+                0x3dc00023, 0x3ce56824, 0x6e238c21, 0x6e248c42, 0x6e205821, 0x6e205842,
+            ]);
+        }
+        self.code(&[0x0f0c8421, 0x0f0c8442, 0x9e660024, 0x9e660046]);
+        if !find {
+            self.emit(0x8b050027);
+        }
+        self.code(&[0xf100009f, 0x9a861084, 0x8b050065, 0x9a851063]);
+        if !find {
+            self.emit(0x9a871021);
+        }
+        self.code(&[0xf1004042, 0xfa408880]); // subs, ccmp x4,#0,#0,hi
+        self.back(0x54000000, chunk);
+        let done = self.hole(0xb4000004);
+        self.code(&[0xdac00084, 0xdac01084]);
+        if find {
+            self.emit(0x8b440860);
+        } else {
+            self.code(&[0xd342fc84, 0x38646865, 0x38646826, 0xcb0600a0]);
+        }
+        done
+    }
+    // For 4..15 bytes the first and last words cover the entire range.
+    // A match in the first word always precedes any new match in the last.
+    fn scan_words(&mut self, find: bool, n: u32) {
+        self.add(5, 2, -i64::from(n));
+        let size = if n == 8 { 0x40000000 } else { 0 };
+        if find {
+            self.code(&[size | 0xbd400061, size | 0xbc656862, 0x2e208c21, 0x2e208c42]);
+            if n == 8 {
+                self.code(&[0x9e660024, 0x9e660046]);
+            } else {
+                self.code(&[0x1e260024, 0x1e260046]);
+            }
+            self.code(&[0xf100009f, 0x9a861084, 0x8b050065, 0x9a851063]);
+        } else {
+            self.code(&[
+                size | 0xb9400066,
+                size | 0xb9400027,
+                size | 0xb8656868,
+                size | 0xb8656829,
+                0xeb0700df,
+                0x9a8810c6,
+                0x9a8910e7,
+                0xca0700c4,
+            ]);
+        }
+    }
+    // For 1..3 bytes select the first match or unsigned-byte difference
+    // from the last, middle and first bytes, in that order.
+    fn scan_bytes(&mut self, find: bool) {
+        self.emit(0xd341fc44);
+        self.add(2, 2, -1);
+        self.code(&[0x39400065, 0x38646866, 0x38626867]);
+        if find {
+            self.code(&[
+                0x6b0100ff, 0x8b020062, 0x9a800040, 0x6b0100df, 0x8b040064, 0x9a800080, 0x6b0100bf,
+                0x9a800060,
+            ]);
+        } else {
+            self.code(&[
+                0x38626828, 0xcb0800e0, 0x38646828, 0xeb0800c6, 0x9a8010c0, 0x39400028, 0xeb0800a5,
+                0x9a8010a0,
+            ]);
         }
     }
     pub(super) fn tls(&mut self) {

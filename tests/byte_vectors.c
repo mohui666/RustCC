@@ -11,6 +11,39 @@ int main(void) {
         if (strlen((char *)page + i + 1) != sizeof page - i - 2) return 1;
     }
 
+    // Exercise the page-end path for the unaligned string head.
+    for (int n = 0; n < 96; ++n) {
+        unsigned char *p = page + sizeof page - 1 - n;
+        p[-1] = 0;
+        if (strlen((char *)p) != n || memchr(p, -256, n + 1) != p + n) return 13;
+        p[-1] = 1;
+    }
+    // Put opposite differences in overlapping windows. A later hit
+    // must never displace the first one, including for a zero needle.
+    for (int n = 1; n <= 160; ++n) {
+        unsigned char *p = a + n % 32, *q = b + 31 - n % 32;
+        memset(p, 0x81, n);
+        memset(q, 0x81, n);
+        q[n - 1] = 0xff;
+        for (int k = 0; k < n; ++k) {
+            q[k] = 0;
+            if (memcmp(p, q, n) <= 0 || memcmp(q, p, n) >= 0) return 14;
+            if (memchr(q, 0, n) != q + k || memchr(q, -1, k)) return 15;
+            q[k] = 0x81;
+        }
+        if (memcmp(p, q, n) || memchr(q, 0, n)) return 16;
+    }
+    for (int n = 0; n < 128; ++n) {
+        for (int j = 0; j < 256; ++j) ref[j] = a[j] = (unsigned char)(j + n);
+        for (int gap = 0; gap < 34; ++gap) {
+            memcpy(a, ref, 256);
+            memmove(a + gap, a, n);
+            if (memcmp(a + gap, ref, n) || a[gap + n] != ref[gap + n]) return 17;
+            memmove(a, a + gap, n);
+            if (memcmp(a, ref, n)) return 18;
+        }
+    }
+
     unsigned s = 53392;
     for (int r = 0; r < 2400; ++r) {
         s = 1664525u * s + 1013904223u;

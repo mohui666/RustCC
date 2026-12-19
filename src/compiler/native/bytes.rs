@@ -60,15 +60,15 @@ impl Encoder {
         if !regs {
             self.raw(&[0x59, if fill { 0x58 } else { 0x5e }, 0x5f]);
         }
-        self.raw(&[0x57]);
+        self.raw(&[0x57, 0x48, 0x83, 0xf9, 64, 0x0f, 0x82]);
+        let small = self.hole();
         let fast = (self.target != Target::RustLinux)
             .then(|| [self.avx_copy(op, true), self.avx_copy(op, false)]);
-        let done = if op == Bytes::Move {
-            // If (dst-src) >= count the ranges are safe for forward copy.
+        let mut descending = None;
+        if op == Bytes::Move {
+            // Only positive overlap requires descending stores.
             self.raw(&[0x48, 0x89, 0xfa, 0x48, 0x29, 0xf2, 0x48, 0x39, 0xca]);
             let forward = self.short_branch(0x73);
-            self.raw(&[0x48, 0x83, 0xf9, 64]);
-            let tail = self.short_branch(0x72);
             let start = self.bytes.len();
             self.raw(&[0x48, 0x83, 0xe9, 64]);
             for d in [48, 32, 16, 0] {
@@ -78,19 +78,9 @@ impl Encoder {
             }
             self.raw(&[0x48, 0x83, 0xf9, 64]);
             self.back(0x73, start);
-            self.forward(tail);
-            // Direction flag is restored before leaving the instruction.
-            self.raw(&[
-                0x48, 0x8d, 0x74, 0x0e, 0xff, 0x48, 0x8d, 0x7c, 0x0f, 0xff, 0xfd, 0xf3, 0xa4, 0xfc,
-            ]);
-            let done = self.short_branch(0xeb);
+            descending = Some(self.short_branch(0xeb));
             self.forward(forward);
-            Some(done)
-        } else {
-            None
-        };
-        self.raw(&[0x48, 0x83, 0xf9, 64]);
-        let tail = self.short_branch(0x72);
+        }
         if fill {
             self.broadcast_al();
         }
@@ -108,10 +98,14 @@ impl Encoder {
             0x48, 0x83, 0xc7, 64, 0x48, 0x83, 0xe9, 64, 0x48, 0x83, 0xf9, 64,
         ]);
         self.back(0x73, start);
-        self.forward(tail);
-        self.raw(&[0xf3, if fill { 0xaa } else { 0xa4 }]);
-        if let Some(p) = done {
+        if let Some(p) = descending {
             self.forward(p);
+        }
+        self.here(small);
+        if fill {
+            self.raw(&[0xf3, 0xaa]);
+        } else {
+            self.copy_tail();
         }
         if let Some(jumps) = fast {
             for jump in jumps {
@@ -119,58 +113,126 @@ impl Encoder {
             }
         }
     }
+    // For a partial block load the first and last windows in their
+    // entirety before either store. This also handles a backwards cut
+    // without setting DF or invoking backwards REP MOVSB.
+    fn copy_tail(&mut self) {
+        self.raw(&[0x48, 0x83, 0xf9, 32]);
+        let smaller = self.short_branch(0x76);
+        self.raw(&[
+            0xf3, 0x0f, 0x6f, 0x06, 0xf3, 0x0f, 0x6f, 0x4e, 16, 0xf3, 0x0f, 0x6f, 0x54, 0x0e, 0xe0,
+            0xf3, 0x0f, 0x6f, 0x5c, 0x0e, 0xf0,
+        ]);
+        self.raw(&[
+            0xf3, 0x0f, 0x7f, 0x07, 0xf3, 0x0f, 0x7f, 0x4f, 16, 0xf3, 0x0f, 0x7f, 0x54, 0x0f, 0xe0,
+            0xf3, 0x0f, 0x7f, 0x5c, 0x0f, 0xf0, 0xe9,
+        ]);
+        let wide = self.hole();
+        self.forward(smaller);
+        let mut exits = [0; 3];
+        for (i, n) in [16u8, 8, 4].into_iter().enumerate() {
+            self.raw(&[0x48, 0x83, 0xf9, n]);
+            let short = self.short_branch(0x72);
+            let tail = n.wrapping_neg();
+            if n == 16 {
+                self.raw(&[
+                    0xf3, 0x0f, 0x6f, 0x06, 0xf3, 0x0f, 0x6f, 0x4c, 0x0e, tail, 0xf3, 0x0f, 0x7f,
+                    0x07, 0xf3, 0x0f, 0x7f, 0x4c, 0x0f, tail,
+                ]);
+            } else {
+                for (op, addr) in [(0x8b, 6), (0x89, 7)] {
+                    if n == 8 {
+                        self.raw(&[0x48]);
+                    }
+                    self.raw(&[op, addr]);
+                    if n == 8 {
+                        self.raw(&[0x48]);
+                    }
+                    self.raw(&[op, 0x54, 8 + addr, tail]);
+                }
+            }
+            exits[i] = self.short_branch(0xeb);
+            self.forward(short);
+        }
+        self.raw(&[0x85, 0xc9]);
+        let zero = self.short_branch(0x74);
+        self.raw(&[0x89, 0xca, 0xd1, 0xea]); // EDX = n / 2
+        self.raw(&[
+            0x8a, 0x06, 0x44, 0x8a, 0x44, 0x0e, 0xff, 0x44, 0x8a, 0x0c, 0x16, 0x88, 0x07, 0x44,
+            0x88, 0x44, 0x0f, 0xff, 0x44, 0x88, 0x0c, 0x17,
+        ]);
+        self.forward(zero);
+        for p in exits {
+            self.forward(p);
+        }
+        self.here(wide);
+    }
+    // Read the first 32 bytes in parallel when they fit within a page.
+    // Otherwise start at a 16-byte boundary and mask off preceding bytes.
+    fn string_length(&mut self) {
+        self.raw(&[
+            0x49, 0x89, 0xf8, 0x89, 0xf9, 0x81, 0xe1, 0xff, 0x0f, 0, 0, 0x81, 0xf9, 0xe0, 0x0f, 0,
+            0,
+        ]);
+        let border = self.short_branch(0x77);
+        self.raw(&[
+            0xf3, 0x0f, 0x6f, 0x0f, 0xf3, 0x0f, 0x6f, 0x57, 16, 0x66, 0x0f, 0xef, 0xc0, 0x66, 0x0f,
+            0x74, 0xc8, 0x66, 0x0f, 0x74, 0xd0, 0x66, 0x0f, 0xd7, 0xc1, 0x66, 0x0f, 0xd7, 0xd2,
+            0xc1, 0xe2, 16, 0x09, 0xd0,
+        ]);
+        let early = self.short_branch(0x75);
+        self.raw(&[0x48, 0x83, 0xc7, 32, 0x48, 0x83, 0xe7, 0xf0]);
+        let aligned = self.short_branch(0xeb);
+        self.forward(border);
+        self.raw(&[
+            0x83, 0xe1, 15, 0x48, 0x83, 0xe7, 0xf0, 0x66, 0x0f, 0xef, 0xc0, 0x66, 0x0f, 0x74, 0x07,
+            0x66, 0x0f, 0xd7, 0xc0, 0xd3, 0xe8, 0x85, 0xc0,
+        ]);
+        let head = self.short_branch(0x75);
+        let start = self.bytes.len();
+        self.raw(&[0x48, 0x83, 0xc7, 16]);
+        self.forward(aligned);
+        self.raw(&[
+            0x66, 0x0f, 0xef, 0xc0, 0x66, 0x0f, 0x74, 0x07, 0x66, 0x0f, 0xd7, 0xc0, 0x85, 0xc0,
+        ]);
+        self.back(0x74, start);
+        self.raw(&[0x4c, 0x29, 0xc7]); // RDI -= s
+        let found = self.short_branch(0xeb);
+        self.forward(head);
+        self.forward(early);
+        self.raw(&[0x31, 0xff]);
+        self.forward(found);
+        self.raw(&[0x0f, 0xbc, 0xc0, 0x48, 0x01, 0xf8, 0x50]);
+    }
     fn search_blocks(&mut self, op: Bytes, regs: bool) {
         let cmp = op == Bytes::Compare;
-        let length = op == Bytes::Length;
-        if cmp {
-            if !regs {
-                self.raw(&[0x59, 0x5f, 0x5e]);
-            }
-        } else if length {
-            // R8 saves the initial address, AL and XMM0 are zero.
+        if op == Bytes::Length {
             if !regs {
                 self.raw(&[0x5f]);
             }
-            self.raw(&[
-                0x49, 0x89, 0xf8, 0x31, 0xc0, 0x66, 0x0f, 0xef, 0xc0, 0x48, 0xc7, 0xc1, 0xff, 0xff,
-                0xff, 0xff,
-            ]);
-        } else {
-            if !regs {
+            self.string_length();
+            return;
+        }
+        if !regs {
+            if cmp {
+                self.raw(&[0x59, 0x5f, 0x5e]);
+            } else {
                 self.raw(&[0x59, 0x58, 0x5f]);
             }
         }
-        let fast = (!length && self.target != Target::RustLinux)
-            .then(|| [self.avx_search(cmp, true), self.avx_search(cmp, false)]);
-        let short = if length {
-            None
-        } else {
-            self.raw(&[0x48, 0x83, 0xf9, 16]);
-            Some(self.short_branch(0x72))
-        };
-        let prefix = if !cmp {
-            if !length {
-                self.broadcast_al();
-            }
-            // Peel to a 16-byte boundary for a sentinel search. A vector
-            // containing the first match then never crosses a page.
-            let peel = self.bytes.len();
-            self.raw(&[0x40, 0xf6, 0xc7, 15]);
-            let aligned = self.short_branch(0x74);
-            self.raw(&[0x38, 0x07]);
-            let found = self.short_branch(0x74);
-            self.raw(&[0x48, 0xff, 0xc7, 0x48, 0xff, 0xc9]);
-            self.back(0xeb, peel);
-            self.forward(aligned);
-            Some(found)
-        } else {
-            None
-        };
-        let start = self.bytes.len();
-        if !length {
-            self.raw(&[0x48, 0x83, 0xf9, 16]);
+        let fast = (self.target != Target::RustLinux).then(|| {
+            self.raw(&[0x48, 0x81, 0xf9, 128, 0, 0, 0, 0x0f, 0x82]);
+            let small = self.hole();
+            let exits = [self.avx_search(cmp, true), self.avx_search(cmp, false)];
+            self.here(small);
+            exits
+        });
+        self.raw(&[0x48, 0x83, 0xf9, 16, 0x0f, 0x82]);
+        let short = self.hole();
+        if !cmp {
+            self.broadcast_al();
         }
-        let tail = (!length).then(|| self.short_branch(0x72));
+        let start = self.bytes.len();
         if cmp {
             self.raw(&[0xf3, 0x0f, 0x6f, 0x06]);
         }
@@ -186,48 +248,127 @@ impl Encoder {
         if cmp {
             self.raw(&[0x48, 0x83, 0xc6, 16]);
         }
-        self.raw(&[0x48, 0x83, 0xc7, 16]);
-        if !length {
-            self.raw(&[0x48, 0x83, 0xe9, 16]);
+        self.raw(&[0x48, 0x83, 0xc7, 16, 0x48, 0x83, 0xe9, 16, 0x0f, 0x84]);
+        let empty = self.hole();
+        self.raw(&[0x48, 0x83, 0xf9, 16]);
+        self.back(0x73, start);
+        // The final window may overlap a previously exhausted block.
+        if cmp {
+            self.raw(&[0x48, 0x8d, 0x74, 0x0e, 0xf0]);
         }
+        self.raw(&[0x48, 0x8d, 0x7c, 0x0f, 0xf0, 0xb9, 16, 0, 0, 0]);
         self.back(0xeb, start);
         self.forward(matched);
-        // The first set bit is the first matching (or unequal) lane.
-        self.raw(&[0x0f, 0xbc, 0xd2, 0x48, 0x01, 0xd7]);
+        self.raw(&[0x0f, 0xbc, 0xd2, 0xe9]);
+        let found = self.hole();
+        self.here(short);
+        self.raw(&[0x83, 0xf9, 4, 0x0f, 0x82]);
+        let tiny = self.hole();
+        if !cmp {
+            self.broadcast_al();
+        }
+        self.raw(&[0x83, 0xf9, 8]);
+        let small = self.short_branch(0x72);
+        self.search_pair(cmp, 8);
+        let first = self.short_branch(0xeb);
+        self.forward(small);
+        self.search_pair(cmp, 4);
+        self.forward(first);
+        // EDX is the lane mask, EAX is the width of one window.
+        self.raw(&[0x85, 0xd2]);
+        let clear = self.short_branch(0x74);
+        self.raw(&[
+            0x0f, 0xbc, 0xd2, 0x29, 0xc1, 0x29, 0xc1, 0x01, 0xd1, 0x39, 0xc2, 0x0f, 0x43, 0xd1,
+        ]);
+        let hit = self.short_branch(0xeb);
+        self.here(tiny);
+        self.raw(&[0x31, 0xd2, 0x85, 0xc9]);
+        let zero = self.short_branch(0x74);
+        let scan = self.bytes.len();
         if cmp {
-            self.raw(&[0x48, 0x01, 0xd6]);
+            self.raw(&[0x8a, 0x04, 0x16]);
         }
-        if let Some(p) = prefix {
-            self.forward(p);
-        }
-        if length {
-            self.raw(&[0x4c, 0x29, 0xc7, 0x57]);
-            return;
-        }
+        self.raw(&[0x38, 0x04, 0x17]);
+        let single = self.short_branch(if cmp { 0x75 } else { 0x74 });
+        self.raw(&[0xff, 0xc2, 0x39, 0xca]);
+        self.back(0x72, scan);
+        self.here(empty);
+        self.forward(zero);
+        self.forward(clear);
+        self.raw(&[0x31, 0xc0]);
         let done = self.short_branch(0xeb);
-        self.forward(short.unwrap());
-        self.forward(tail.unwrap());
+        self.forward(hit);
+        self.forward(single);
+        self.here(found);
         if cmp {
-            self.raw(&[0x31, 0xc0, 0xf3, 0xa6]);
-            let equal = self.short_branch(0x74);
-            self.raw(&[0x48, 0xff, 0xce, 0x48, 0xff, 0xcf]);
-            self.forward(done);
-            self.raw(&[0x0f, 0xb6, 0x06, 0x0f, 0xb6, 0x17, 0x29, 0xd0, 0x48, 0x98]);
-            self.forward(equal);
-            self.raw(&[0x50]);
-        } else {
             self.raw(&[
-                0x48, 0x85, 0xc9, 0x74, 9, 0xf2, 0xae, 0x75, 5, 0x48, 0xff, 0xcf, 0xeb, 2, 0x31,
-                0xff,
+                0x0f, 0xb6, 0x04, 0x16, 0x0f, 0xb6, 0x14, 0x17, 0x29, 0xd0, 0x48, 0x98,
             ]);
-            self.forward(done);
-            self.raw(&[0x57]);
+        } else {
+            self.raw(&[0x48, 0x8d, 0x04, 0x17]);
         }
+        self.forward(done);
+        self.raw(&[0x50]);
         if let Some(jumps) = fast {
-            for jump in jumps {
-                self.here(jump);
+            for j in jumps {
+                self.here(j);
             }
         }
+    }
+
+    // Pack the first and last words in address order in an XMM register.
+    // Select the earliest byte with PMOVMSKB, ignoring duplicated lanes.
+    fn search_pair(&mut self, cmp: bool, n: u8) {
+        for (reg, base) in [(0u8, 6u8), (1, 7)] {
+            if reg == 0 && !cmp {
+                continue;
+            }
+            let field = reg << 3;
+            if n == 8 {
+                self.raw(&[
+                    0xf3,
+                    0x0f,
+                    0x7e,
+                    field | base,
+                    0x0f,
+                    0x16,
+                    0x44 | field,
+                    8 + base,
+                    0xf8,
+                ]);
+            } else {
+                self.raw(&[
+                    0x66,
+                    0x0f,
+                    0x6e,
+                    field | base,
+                    0x66,
+                    0x0f,
+                    0x6e,
+                    0x54,
+                    8 + base,
+                    0xfc,
+                    0x66,
+                    0x0f,
+                    0x62,
+                    0xc2 | field,
+                ]);
+            }
+        }
+        self.raw(&[0x66, 0x0f, 0x74, 0xc8, 0x66, 0x0f, 0xd7, 0xd1]);
+        if cmp {
+            self.raw(&[0xf7, 0xd2]);
+        }
+        self.raw(&[
+            0x0f,
+            if n == 8 { 0xb7 } else { 0xb6 },
+            0xd2,
+            0xb8,
+            n,
+            0,
+            0,
+            0,
+        ]);
     }
 
     // Width applies to both instruction selection and EVEX compressed
@@ -376,7 +517,8 @@ impl Encoder {
         }
     }
     fn avx_search(&mut self, cmp: bool, wide: bool) -> usize {
-        let fallback = self.buffer_guard(wide, 128);
+        self.raw(&[0x41, 0x83, 0xff, if wide { 3 } else { 2 }, 0x0f, 0x82]);
+        let fallback = self.hole();
         if !cmp {
             self.broadcast(wide);
         }
@@ -461,9 +603,7 @@ impl Encoder {
         self.here(end);
         self.raw(&[0xc5, 0xf8, 0x77, 0xe9]);
         let done = self.hole();
-        for pos in fallback {
-            self.here(pos);
-        }
+        self.here(fallback);
         done
     }
     fn ymm_mask(&mut self, reg: u8, cmp: bool) {
