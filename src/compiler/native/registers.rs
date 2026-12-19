@@ -299,7 +299,13 @@ impl Encoder {
         unsigned: bool,
         literal: Option<(u8, i32)>,
     ) -> Option<usize> {
-        let Selection { dst, rhs, yes, no } = Selection::parse(ops)?;
+        let Selection {
+            dst,
+            rhs,
+            yes,
+            no,
+            len,
+        } = Selection::parse(ops)?;
         let mut cc = match cmp {
             B::Eq => 0x94,
             B::Ne => 0x95,
@@ -358,7 +364,7 @@ impl Encoder {
             self.raw(&[0x39, 0xc8]);
         }
         self.raw(&[0x44, 0x0f, cc - 0x50, 0xc2 | ((dest & 7) << 3)]);
-        Some(Selection::LEN)
+        Some(len)
     }
     fn var_frame(&mut self, reg: u8, slot: usize, store: bool) {
         self.raw(&[0x44, if store { 0x89 } else { 0x8b }]);

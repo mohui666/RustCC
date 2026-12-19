@@ -259,7 +259,7 @@ impl Arm<'_> {
                         self.emit(alu(sel.yes)? | v << 16 | d << 5 | 16);
                         self.emit(alu(sel.no)? | v << 16 | d << 5 | 17);
                         self.emit(0x1a910200 | cc << 12 | d); // csel wD,w16,w17,cc
-                        i += Selection::LEN;
+                        i += sel.len;
                     } else {
                         let d = dest(&stack, i)?;
                         self.emit(alu(b)? | rhs << 16 | lhs << 5 | d);

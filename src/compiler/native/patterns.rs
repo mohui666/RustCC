@@ -36,14 +36,13 @@ impl ByteLoop {
             [Update(n, K::U, 1), tail @ ..] if n == index => (None, tail),
             [
                 Addr(n),
-                Dup,
-                Load(K::U),
+                Local(value, K::U),
                 Local(delta, K::U),
                 Bin(B::Add, K::U),
                 Store(K::U),
                 Pop,
                 tail @ ..,
-            ] if n == index && delta != index => (Some(*delta), tail),
+            ] if n == index && value == n && delta != index => (Some(*delta), tail),
             _ => return None,
         };
         let [Jump(back), Label(entry), code @ ..] = code else {
@@ -64,8 +63,7 @@ impl ByteLoop {
             ] if n == index => (Action::Fill(*value as u8), base, tail),
             [
                 Addr(sum),
-                Dup,
-                Load(K::U),
+                Local(current, K::U),
                 Global(base),
                 Local(n, K::U),
                 Bin(B::Add, K::UL),
@@ -77,7 +75,7 @@ impl ByteLoop {
                 Store(K::U),
                 Pop,
                 tail @ ..,
-            ] if n == index && sum != index && Some(*sum) != stride => {
+            ] if n == index && current == sum && sum != index && Some(*sum) != stride => {
                 (Action::CountZero(*sum), base, tail)
             }
             _ => return None,
@@ -159,15 +157,14 @@ pub(super) struct Selection {
     pub rhs: usize,
     pub yes: B,
     pub no: B,
+    pub len: usize,
 }
 impl Selection {
-    pub const LEN: usize = 18;
     pub fn parse(ops: &[Op]) -> Option<Self> {
         let [
             Jz(other),
             Addr(dst),
-            Dup,
-            Load(a),
+            Local(first, a),
             Local(rhs, b),
             Bin(yes, c),
             Store(d),
@@ -175,20 +172,21 @@ impl Selection {
             Jump(end),
             Label(alt),
             Addr(out),
-            Dup,
-            Load(e),
+            Local(second, e),
             Local(right, f),
             Bin(no, g),
             Store(h),
             Pop,
             Label(done),
-            ..,
+            tail @ ..,
         ] = ops
         else {
             return None;
         };
         if other != alt
             || end != done
+            || first != dst
+            || second != out
             || out != dst
             || rhs != right
             || ![a, b, c, d, e, f, g, h]
@@ -203,6 +201,7 @@ impl Selection {
             rhs: *rhs,
             yes: *yes,
             no: *no,
+            len: ops.len() - tail.len(),
         })
     }
 }
@@ -311,5 +310,48 @@ impl<'a> VectorUpdate<'a> {
             factor,
             op: *op,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compound_assignments_reach_loop_lowering() {
+        let mut program = crate::analyze(
+            "unsigned char a[96]; unsigned b[96];
+             int main(int argc, char **argv) {
+                 unsigned sum=0, step=argc;
+                 for (unsigned j=0;j<96;j+=step) a[j]=1;
+                 for (unsigned j=0;j<96;++j) sum += !a[j];
+                 for (unsigned j=0;j<96;++j) {
+                     unsigned v=b[j];
+                     if (v<64) sum+=v; else sum^=v;
+                 }
+                 return sum;
+             }",
+        )
+        .unwrap();
+        program.optimize_size_and_calls();
+        let ops = &program.0.funcs[program.0.main].ops;
+        let mut stride = false;
+        let mut count = false;
+        let mut select = false;
+        for i in 0..ops.len() {
+            if let Some(b) = ByteLoop::parse(&ops[i..]) {
+                stride |= b.stride.is_some() && matches!(b.action, Action::Fill(1));
+                count |= matches!(b.action, Action::CountZero(_));
+            }
+            if let Some(s) = Selection::parse(&ops[i..]) {
+                select |= s.yes == B::Add && s.no == B::Xor;
+                assert!(matches!(ops[i + s.len - 1], Label(_)));
+                assert!(matches!(ops[i + s.len], Jump(_)));
+            }
+        }
+        assert!(
+            stride && count && select,
+            "stride {stride}, count {count}, select {select}"
+        );
     }
 }
