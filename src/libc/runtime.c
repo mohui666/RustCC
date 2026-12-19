@@ -1600,16 +1600,20 @@ int vfprintf(FILE *f,const char *fmt,va_list ap){return __format(f,0,fmt,ap,~0UL
 /*@*/
 double fabs(double x){union {double v;unsigned long u;} a;a.v=x;a.u&=0x7fffffffffffffffUL;return a.v;}
 /*@*/
-double modf(double v,double *whole){
-    if(v!=v){*whole=v;return v;}
-    if(fabs(v)>=0x1p52){*whole=v;return copysign(0.0,v);}
-    *whole=copysign((double)(long)v,v);
-    return copysign(v-*whole,v);
+double modf(double x,double *whole){
+    union {double d;unsigned long u;} a;
+    int e;
+    a.d=x;e=((a.u>>52)&2047)-1023;
+    if(e<0){*whole=copysign(0,x);return x;}
+    if(e>=52){*whole=x;return x!=x?x:copysign(0,x);}
+    a.u&=~((1UL<<(52-e))-1);
+    *whole=a.d;
+    return copysign(x-a.d,x);
 }
 /*@*/
-double ceil(double x){double i,r=modf(x,&i);return r>0?i+1:i;}
+double ceil(double x){double i,r=modf(x,&i);return r==r&&r>0?i+1:i;}
 /*@*/
-double floor(double x){double i,r=modf(x,&i);return r<0?i-1:i;}
+double floor(double x){double i,r=modf(x,&i);return r==r&&r<0?i-1:i;}
 /*@*/
 double fmod(double x,double y){int q;return __rcc_remquo(x,y,&q,0);}
 /*@*/
@@ -1669,7 +1673,7 @@ double log(double x){
 /*@*/
 double log10(double v){return log(v)*0.4342944819032518;}
 /*@*/
-double __rcc_domain(void){__rcc_errno=33;return __rcc_nan;}
+double __rcc_domain(void){__rcc_errno=33;feraiseexcept(1);return __rcc_nan;}
 /*@*/
 // Return the rounding residual of a product of two normalized mantissas.
 double __rcc_product_error(double a,double b,double p){
@@ -2050,13 +2054,19 @@ unsigned long long strtoull(const char *s,char **end,int base){return strtoul(s,
 /*@*/
 [[noreturn]] void _Exit(int status){__exit(status);}
 /*@*/
-double trunc(double x){return x<0?ceil(x):floor(x);}
+double trunc(double x){double i;modf(x,&i);return i;}
 /*@*/
-double round(double x){double y=trunc(x);if(x-y>=0.5)return y+1;if(y-x>=0.5)return y-1;return y;}
+double round(double x){
+    double fraction,whole;
+    if(x!=x)return x;
+    fraction=modf(x,&whole);
+    if(fabs(fraction)>=0.5)whole+=copysign(1,x);
+    return whole;
+}
 /*@*/
-double fmin(double x,double y){return x<y||y!=y?x:y;}
+double fmin(double x,double y){return fminimum_num(x,y);}
 /*@*/
-double fmax(double x,double y){return x>y||y!=y?x:y;}
+double fmax(double x,double y){return fmaximum_num(x,y);}
 /*@*/
 float __rcc_math_float(double x){
     float result=x;
@@ -2515,32 +2525,49 @@ int __rcc_signbitf(float x){union {float x;unsigned u;} v;v.x=x;return v.u>>31;}
 /*@*/
 int __rcc_signbit(double x){union {double x;unsigned long bits;} u;u.x=x;return u.bits>>63;}
 /*@*/
-int __rcc_lessgreater(double x,double y){return x<y||x>y;}
-/*@*/
-int __rcc_unordered(double x,double y){return x!=x||y!=y;}
+// Distinct bits for less, equal, greater, and unordered. Relational
+// comparisons may signal on quiet NaNs, so test for these first.
+int __rcc_relation(double x,double y){
+    if(x!=x||y!=y)return 8;
+    return x<y?1:x==y?2:4;
+}
 /*@*/
 double copysign(double x,double y){return __rcc_signbit(y)?-fabs(x):fabs(x);}
 /*@*/
-double nextafter(double x,double y){
+double __rcc_neighbor(double x,double y,int signal){
     union {double v;unsigned long u;} a;
+    unsigned e;
     if(x!=x||y!=y)return x+y;
     if(x==y)return y;
-    if(!x)return copysign(0x1p-1074,y);
-    a.v=x;if((x<y)==(x>0))a.u++;else a.u--;return a.v;
+    if(!x)a.v=copysign(0x1p-1074,y);
+    else{a.v=x;if((x<y)==(x>0))a.u++;else a.u--;}
+    e=(a.u>>52)&2047;
+    if(signal&&(!e||e==2047)){__rcc_errno=34;feraiseexcept(e?40:48);}
+    return a.v;
 }
 /*@*/
-float nextafterf(float x,float y){
-    union {float v;unsigned int u;} a;
+double nextafter(double x,double y){return __rcc_neighbor(x,y,1);}
+/*@*/
+float __rcc_neighborf(float x,float y,int signal){
+    union {float v;unsigned u;} a;
+    unsigned e;
     if(x!=x||y!=y)return x+y;
     if(x==y)return y;
-    if(!x)return copysign(0x1p-149,y);
-    a.v=x;if((x<y)==(x>0))a.u++;else a.u--;return a.v;
+    if(!x)a.v=copysignf(0x1p-149f,y);
+    else{a.v=x;if((x<y)==(x>0))a.u++;else a.u--;}
+    e=(a.u>>23)&255;
+    if(signal&&(!e||e==255)){__rcc_errno=34;feraiseexcept(e?40:48);}
+    return a.v;
 }
+/*@*/
+float nextafterf(float x,float y){return __rcc_neighborf(x,y,1);}
 /*@*/
 double roundeven(double x){
-    double n=trunc(x),d=fabs(x-n);
-    if(d>0.5||(d==0.5&&((long)n&1)))return n+copysign(1,x);
-    return copysign(n,x);
+    double n,d;
+    if(x!=x)return x;
+    d=fabs(modf(x,&n));
+    if(d>0.5||(d==0.5&&((long)n&1)))n+=copysign(1,x);
+    return n;
 }
 /*@*/
 double nearbyint(double x){
@@ -2548,7 +2575,11 @@ double nearbyint(double x){
     return mode==8192?floor(x):mode==16384?ceil(x):mode==24576?trunc(x):roundeven(x);
 }
 /*@*/
-double rint(double x){double r=nearbyint(x);if(r!=x)feraiseexcept(32);return r;}
+double rint(double x){
+    double r=nearbyint(x);
+    if(x==x&&r!=x)feraiseexcept(32);
+    return r;
+}
 /*@*/
 long lrint(double x){return (long)rint(x);}
 /*@*/
@@ -2598,15 +2629,28 @@ double log2p1(double x){return log1p(x)*1.4426950408889634;}
 /*@*/
 double log10p1(double x){return log1p(x)*0.4342944819032518;}
 /*@*/
-int ilogb(double x){int n;if(x==0)return -2147483647-1;if(x!=x||fabs(x)==__rcc_inf)return 2147483647;frexp(x,&n);return n-1;}
+int ilogb(double x){
+    int n;
+    if(!x||x!=x||fabs(x)==__rcc_inf){
+        __rcc_domain();
+        return !x?(-2147483647-1):2147483647;
+    }
+    frexp(x,&n);return n-1;
+}
 /*@*/
 long llogb(double x){
-    if(!x)return -9223372036854775807L-1;
-    if(x!=x||fabs(x)==__rcc_inf)return 9223372036854775807L;
+    if(!x||x!=x||fabs(x)==__rcc_inf){
+        __rcc_domain();
+        return !x?(-9223372036854775807L-1):9223372036854775807L;
+    }
     return ilogb(x);
 }
 /*@*/
-double logb(double x){return x==0?-__rcc_inf:!__rcc_classify(x)?x:fabs(x)==__rcc_inf?fabs(x):(double)ilogb(x);}
+double logb(double x){
+    if(!x){__rcc_errno=34;feraiseexcept(4);return -__rcc_inf;}
+    if(x!=x||fabs(x)==__rcc_inf)return fabs(x);
+    return ilogb(x);
+}
 /*@*/
 double scalbn(double x,int n){return ldexp(x,n);}
 /*@*/
@@ -3096,41 +3140,63 @@ float modff(float x,float *whole){double i,r=modf(x,&i);*whole=i;return r;}
 /*@*/
 long double modfl(long double x,long double *whole){double i,r=modf(x,&i);*whole=i;return r;}
 /*@*/
-double nextup(double x){return nextafter(x,__rcc_inf);}
+double nextup(double x){return __rcc_neighbor(x,__rcc_inf,0);}
 /*@*/
-double nextdown(double x){return nextafter(x,-__rcc_inf);}
+double nextdown(double x){return __rcc_neighbor(x,-__rcc_inf,0);}
 /*@*/
-float nextupf(float x){return nextafterf(x,__rcc_inf);}
+float nextupf(float x){return __rcc_neighborf(x,__rcc_inf,0);}
 /*@*/
-float nextdownf(float x){return nextafterf(x,-__rcc_inf);}
+float nextdownf(float x){return __rcc_neighborf(x,-__rcc_inf,0);}
 /*@*/
 double nexttoward(double x,long double y){return nextafter(x,y);}
 /*@*/
 float nexttowardf(float x,long double y){
     if(x!=x||y!=y)return x+y;
     if(x==y)return y;
-    return y>x?nextupf(x):nextdownf(x);
+    return nextafterf(x,y>x?__rcc_inf:-__rcc_inf);
 }
 /*@*/
+// Divide normalized integer significands. Each step appends at most 11
+// quotient bits, so the shifted 53-bit remainder fits in an unsigned long.
+// Only exact operations enter the floating-point environment.
 double __rcc_remquo(double x,double y,int *quo,int nearest){
-    double a=fabs(x),b=fabs(y),v;
-    unsigned q=0;
-    int k=0;
+    union {double d;unsigned long u;} a,b;
+    unsigned long r,v,one=1UL<<52,sign;
+    unsigned q;
+    int ex,ey,n,k;
     *quo=0;
     if(x!=x||y!=y)return x+y;
-    if(!b||a==__rcc_inf){__rcc_errno=33;return __rcc_nan;}
-    if(!a||b==__rcc_inf)return x;
-    v=b;
-    while(v<=a-v){v*=2;k++;}
-    for(;;){
-        q=(q<<1)&127U;
-        if(a>=v){a-=v;q++;}
-        if(!k)break;
-        k--;v*=0.5;
+    if(!y||fabs(x)==__rcc_inf)return __rcc_domain();
+    if(!x||fabs(y)==__rcc_inf)return x;
+    a.d=x;b.d=y;sign=a.u&(1UL<<63);
+    ex=(a.u>>52)&2047;ey=(b.u>>52)&2047;
+    r=a.u&(one-1);v=b.u&(one-1);
+    if(ex)r|=one;
+    else{ex=1;while(r<one){r<<=1;ex--;}}
+    if(ey)v|=one;
+    else{ey=1;while(v<one){v<<=1;ey--;}}
+    if(ex<ey){
+        if(!nearest||ex+1<ey||r<=v)return x;
+        *quo=(x<0)!=(y<0)?-1:1;
+        return copysign(fabs(y)-fabs(x),-x);
     }
-    if(nearest&&(a>b-a||(a==b-a&&(q&1U)))){a-=b;q=(q+1U)&127U;}
+    q=r>=v;
+    if(q)r-=v;
+    n=ex-ey;
+    while(n){
+        if(!r){q=n>=7?0:q<<n;break;}
+        k=n>11?11:n;
+        r<<=k;q=(q<<k)+(unsigned)(r/v);r%=v;n-=k;
+    }
+    if(nearest&&(r>v-r||(r==v-r&&(q&1U)))){
+        r=v-r;sign^=1UL<<63;q++;
+    }
+    q&=127U;
     *quo=(x<0)!=(y<0)?-(int)q:(int)q;
-    return x<0?-a:a;
+    if(!r)return copysign(0,x);
+    while(r<one){r<<=1;ey--;}
+    a.u=sign|(ey>0?((unsigned long)ey<<52)|(r-one):r>>(1-ey));
+    return a.d;
 }
 /*@*/
 double remquo(double x,double y,int *quo){return __rcc_remquo(x,y,quo,1);}

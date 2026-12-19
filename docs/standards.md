@@ -801,5 +801,16 @@
 | input lookahead leaves a pushback slot | 7.23.6.2, 7.23.7.10 | run | PASS |
 | pushback stack growth EOF and seeking | 7.23.7.10, 7.23.9.4 | run | PASS |
 | wide scan and stacked multibyte pushback | 7.31.2.2, 7.31.3.10, 7.23.9.4 | run | PASS |
+| exact split preserves exceptions | 7.12.6.18, 7.6 | run | PASS |
+| rounding infinity and quiet NaN | 7.12.9 | run | PASS |
+| nearbyint preserves prior exceptions in every mode | 7.12.9.3, 7.6 | run | PASS |
+| neighbor underflow and overflow flags | 7.12.11.3, 7.12.11.4 | run | PASS |
+| nextup and nextdown leave range flags alone | 7.12.11.5, 7.12.11.6 | run | PASS |
+| exponent pole and invalid exceptions | 7.12.6 | run | PASS |
+| remainder exact zero sign under downward rounding | 7.12.10 | run | PASS |
+| quotient reduction and subnormal ties | 7.12.10 | run | PASS |
+| domain exception for infinite remainder | 7.12.10.2 | run | PASS |
+| minimum and maximum opposite zeros | 7.12.12 | run | PASS |
+| quiet unordered comparison macros | 7.12.17 | run | PASS |
 
-799 / 799 matched expectations.
+810 / 810 matched expectations.
