@@ -89,11 +89,7 @@ fn prepare(m: &Module, target: Target) -> Result<(Encoder, Vec<bool>)> {
             && m.funcs.iter().any(|f| f.runtime && f.name == "thrd_create"),
         register_calls: Vec::new(),
         register_params: false,
-        variadic: m
-            .funcs
-            .iter()
-            .map(|f| f.variadic || f.ops.iter().any(|op| matches!(op, Va)))
-            .collect(),
+        variadic: Vec::new(),
         incoming: 0,
         result_slot: 0,
         homes: homes::Homes::default(),
@@ -138,7 +134,7 @@ fn prepare(m: &Module, target: Target) -> Result<(Encoder, Vec<bool>)> {
                 }
             }
         }
-        if e.spare && inputs {
+        if e.spare && (inputs || target.arch == Architecture::X86_64) {
             e.process = Some(e.heap);
             e.heap += 32;
         }
@@ -239,8 +235,8 @@ fn startup(
     } else {
         e.raw(&[0x49, 0x89, 0xfc, 0x49, 0x89, 0xf5, 0x49, 0x89, 0xd6]);
     }
-    e.save_process();
     e.cpu_features();
+    e.save_process();
     e.raw(&[0xbb, 16, 0, 0, 0]); // RBX distinguishes the main thread from worker descriptors.
     for i in 0..inits {
         e.direct(i, 0);
@@ -402,7 +398,8 @@ impl Encoder {
     }
     fn save_process(&mut self) {
         if let Some(base) = self.process {
-            for i in 0..3 {
+            // R12..R14 hold the startup values, R15 the SIMD level.
+            for i in 0..4 {
                 self.raw(&[0x4c, 0x89, 0x25 | (i as u8) << 3]);
                 let at = self.hole();
                 self.globals.push((at, base + i * 8));
@@ -589,7 +586,8 @@ impl Encoder {
                 continue;
             }
             let end = destination.map_or(f.ops.len(), |(stop, _, _)| stop);
-            if let Some((n, top)) = self.expression(&f.ops[pc..end], top_in_rax, &mut branches) {
+            if let Some((n, top)) = self.expression(&f.ops[pc..end], pc, top_in_rax, &mut branches)
+            {
                 pc += n;
                 top_in_rax = top;
                 continue;
@@ -921,6 +919,7 @@ impl Encoder {
                 }
                 Label(n) => dest[n] = self.bytes.len(),
                 Call(n, _) => {
+                    self.protect_call(pc - 1, false);
                     self.raw(&[0x41, 0xba]);
                     self.int(n as i32);
                     if n < 16 {
@@ -929,6 +928,7 @@ impl Encoder {
                         self.raw(&[0xff, 0x94, 0x24]);
                         self.int(n as i32 * 8);
                     }
+                    self.protect_call(pc - 1, true);
                     self.pop_args(n + 1);
                     self.raw(&[0x50]);
                 }
@@ -1158,7 +1158,8 @@ impl Encoder {
                 self.raw(&[0x48, 0x89, 0x47, 16, 0x31, 0xc0]);
                 if self.spare {
                     self.raw(&[
-                        0x4c, 0x89, 0x67, 24, 0x4c, 0x89, 0x6f, 32, 0x4c, 0x89, 0x77, 40,
+                        0x4c, 0x89, 0x67, 24, 0x4c, 0x89, 0x6f, 32, 0x4c, 0x89, 0x77, 40, 0x4c,
+                        0x89, 0x7f, 48,
                     ]);
                 }
                 self.here(at);
@@ -1167,7 +1168,8 @@ impl Encoder {
                 self.raw(&[0x58, 0x5f]);
                 if self.spare {
                     self.raw(&[
-                        0x4c, 0x8b, 0x67, 24, 0x4c, 0x8b, 0x6f, 32, 0x4c, 0x8b, 0x77, 40,
+                        0x4c, 0x8b, 0x67, 24, 0x4c, 0x8b, 0x6f, 32, 0x4c, 0x8b, 0x77, 40, 0x4c,
+                        0x8b, 0x7f, 48,
                     ]);
                 }
                 self.raw(&[

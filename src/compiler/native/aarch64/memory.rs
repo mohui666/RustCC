@@ -44,6 +44,9 @@ impl Arm<'_> {
             }
             return;
         }
+        self.raw_memory(load, k, r, base, off);
+    }
+    pub(super) fn raw_memory(&mut self, load: bool, k: K, r: u32, base: u32, off: i64) {
         let off = if base == 29 && off < 0 {
             self.e.stack_offset((-off) as usize)
         } else {

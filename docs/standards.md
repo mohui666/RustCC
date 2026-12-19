@@ -922,5 +922,9 @@
 | postincrement typed pointer loads | 6.5.3.5 | run | PASS |
 | aggregate assignment bounds and result address | 6.5.17.2 | run | PASS |
 | callee saved locals across nested nonlocal return | 7.13.2.1 | run | PASS |
+| mask tests respect width and polarity | 6.5.8, 6.5.11 | run | PASS |
+| conditional store keeps calls and volatile reads ordered | 6.5.16 | run | PASS |
+| conditional result with an addressable destination | 6.5.16, 6.5.17.2 | run | PASS |
+| six independent inputs in a leaf function | 6.5.3.3 | run | PASS |
 
-920 / 920 matched expectations.
+924 / 924 matched expectations.

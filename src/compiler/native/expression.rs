@@ -157,6 +157,16 @@ fn low_word(ops: &[Op], slot: usize) -> bool {
         _ => false,
     }
 }
+fn shift_group(b: B, k: K) -> u8 {
+    if b == B::Shl {
+        0xe0
+    } else if k.unsigned() {
+        0xe8
+    } else {
+        0xf8
+    }
+}
+
 impl Encoder {
     fn spill_arg(&mut self, v: Value, r: u8) -> bool {
         match v {
@@ -350,6 +360,25 @@ impl Encoder {
         self.globals.push((at, n));
     }
 
+    // A live borrowed value must be copied before its home is changed.
+    fn protect_borrowed(&mut self, values: &mut [Value], reg: u8) {
+        for (value, &dst) in values.iter_mut().zip(&REGS) {
+            if matches!(*value,Saved(r) if r==reg) {
+                self.materialize(*value, dst);
+                *value = Register;
+            }
+        }
+    }
+
+    // A 32-bit signed expression may have deliberately omitted MOVSXD
+    // when only a store followed. Do not reuse its high word as a value.
+    fn reusable(k: K, producers: &[Op], tail: &[Op], d: usize) -> bool {
+        k.size() == 8
+            || producers
+                .last()
+                .is_some_and(|&op| stack::canonical(op, k) && (k != K::I || low_word(tail, d)))
+    }
+
     fn materialize(&mut self, v: Value, r: u8) {
         match v {
             Register => {}
@@ -400,28 +429,114 @@ impl Encoder {
         self.raw(&[0xc0 | (r * 9)]);
     }
 
+    // DIV and IDIV have two implicit destinations. Only preserve live
+    // expression operands which overlap RAX or RDX. The divisor must be
+    // moved out of RDX before forming the high half of the dividend.
+    fn variable_division(&mut self, b: B, k: K, values: &[Value], d: usize, tail: &[Op]) {
+        let slot = d - 1;
+        let dst = REGS[slot];
+        let save_ax = slot > 0 && matches!(values[0], Register);
+        let save_dx = slot > 2 && matches!(values[2], Register);
+        if save_ax {
+            self.raw(&[0x50]);
+        }
+        if save_dx {
+            self.raw(&[0x52]);
+        }
+        self.place_value(values[slot], dst, 0);
+        let divisor = match values[d] {
+            Saved(r) => r,
+            v => {
+                let r = if REGS[d] == 2 { 1 } else { REGS[d] };
+                self.place_value(v, REGS[d], r);
+                r
+            }
+        };
+        let wide = k.size() == 8;
+        if k.unsigned() {
+            self.raw(&[0x31, 0xd2]);
+        } else {
+            if wide {
+                self.raw(&[0x48]);
+            }
+            self.raw(&[0x99]);
+        }
+        if wide || divisor >= 8 {
+            self.raw(&[0x40 | (u8::from(wide) << 3) | (divisor >> 3)]);
+        }
+        self.raw(&[
+            0xf7,
+            (if k.unsigned() { 0xf0 } else { 0xf8 }) | (divisor & 7),
+        ]);
+        let src = if b == B::Div { 0 } else { 2 };
+        if k == K::I && !low_word(tail, slot) {
+            self.raw(&[0x48, 0x63, 0xc0 | (dst << 3) | src]);
+        } else {
+            self.place_value(Register, src, dst);
+        }
+        if save_dx {
+            self.raw(&[0x5a]);
+        }
+        if save_ax {
+            self.raw(&[0x58]);
+        }
+    }
+
+    // Variable shifts use CL. Keep unrelated operands in their original
+    // registers, including a prefix value which may already occupy RCX.
+    fn variable_shift(&mut self, b: B, k: K, values: &[Value], d: usize) {
+        let (lhs, rhs) = (REGS[d - 1], REGS[d]);
+        let dst = if lhs == 1 { REGS[3] } else { lhs };
+        self.place_value(values[d - 1], lhs, dst);
+        let save = d > 2 && matches!(values[1], Register);
+        let mut saved = rhs;
+        if save && matches!(values[d], Register) && d + 1 == REGS.len() {
+            // No spare register. Exchange the count with the live prefix.
+            self.raw(&[0x48, 0x87, 0xc8 | rhs]);
+        } else {
+            if save {
+                if matches!(values[d], Register) {
+                    saved = REGS[d + 1];
+                }
+                self.place_value(Register, 1, saved);
+            }
+            self.place_value(values[d], rhs, 1);
+        }
+        if k.size() == 8 {
+            self.raw(&[0x48]);
+        }
+        self.raw(&[0xd3, shift_group(b, k) | dst]);
+        if save {
+            self.place_value(Register, saved, 1);
+        }
+        self.place_value(Register, dst, lhs);
+    }
+
+    fn place_value(&mut self, value: Value, src: u8, dst: u8) {
+        if matches!(value, Register) {
+            if src != dst {
+                self.raw(&[0x48, 0x89, 0xc0 | src << 3 | dst]);
+            }
+        } else {
+            self.materialize(value, dst);
+        }
+    }
+
     fn small_imm(&mut self, r: u8, b: B, k: K, n: i32) {
         if k.size() == 8 {
             self.raw(&[0x48]);
         }
         let rr = 0xc0 | (r * 9);
         match b {
+            B::Mul if n > 0 && n.count_ones() == 1 => {
+                self.raw(&[0xc1, 0xe0 | r, n.trailing_zeros() as u8])
+            }
             B::Mul if i8::try_from(n).is_ok() => self.raw(&[0x6b, rr, n as u8]),
             B::Mul => {
                 self.raw(&[0x69, rr]);
                 self.int(n);
             }
-            B::Shl | B::Shr => self.raw(&[
-                0xc1,
-                r | if b == B::Shl {
-                    0xe0
-                } else if k.unsigned() {
-                    0xe8
-                } else {
-                    0xf8
-                },
-                n as u8,
-            ]),
+            B::Shl | B::Shr => self.raw(&[0xc1, shift_group(b, k) | r, n as u8]),
             _ if b.comparison() && n == 0 => self.raw(&[0x85, rr]),
             _ => {
                 let op = alu(b).unwrap() << 3;
@@ -586,6 +701,7 @@ impl Encoder {
     pub(super) fn expression(
         &mut self,
         ops: &[Op],
+        start_pc: usize,
         cached: bool,
         branches: &mut Vec<(usize, usize)>,
     ) -> Option<(usize, bool)> {
@@ -847,6 +963,20 @@ impl Encoder {
                     }
                     live[d] = Register;
                 }
+                Bin(b @ (B::Shl | B::Shr), k @ (K::I | K::L | K::U | K::UL)) if depth >= 2 => {
+                    if let Literal(n) = live[d] {
+                        let r = REGS[d - 1];
+                        self.materialize(live[d - 1], r);
+                        self.small_imm(r, b, k, n as i32);
+                    } else {
+                        self.variable_shift(b, k, &live, d);
+                    }
+                    if k == K::I && !low_word(tail, d - 1) {
+                        self.extend_reg(REGS[d - 1], k);
+                    }
+                    live[d - 1] = Register;
+                    depth -= 1;
+                }
                 Bin(b, k)
                     if depth >= 2
                         && !k.real()
@@ -881,21 +1011,22 @@ impl Encoder {
                 }
                 Save(slot, k) if depth > 0 => {
                     if let Some(reg) = self.homes.get(slot) {
-                        for j in 0..d {
-                            if matches!(live[j], Saved(r) if r==reg) {
-                                self.materialize(live[j], REGS[j]);
-                                live[j] = Register;
-                            }
-                        }
+                        self.protect_borrowed(&mut live[..d], reg);
                         let src = self.source(live[d], top);
                         if src != reg {
                             self.load_ext(k, 4 | (src >> 3));
                             self.raw(&[0xc0 | ((reg & 7) << 3) | (src & 7)]);
                         }
+                        if tail.first() == Some(&Local(slot, k))
+                            && Self::reusable(k, &ops[..i], &tail[1..], d)
+                        {
+                            i += 2;
+                            continue;
+                        }
                     } else {
                         self.write_value(Frame(slot), 0, live[d], top, k, 0);
                         if tail.first() == Some(&Local(slot, k)) {
-                            if k.size() < 8 {
+                            if !Self::reusable(k, &ops[..i], &tail[1..], d) {
                                 self.materialize(live[d], top);
                                 self.extend_reg(top, k);
                                 live[d] = Register;
@@ -917,14 +1048,24 @@ impl Encoder {
                     self.fixed_aggregate(n, dst, None);
                     depth -= 1;
                 }
+                Update(slot, k @ (K::UL | K::L), delta)
+                    if depth != 0
+                        && let Saved(base) = live[d]
+                        && self.homes.get(slot) == Some(base)
+                        && let [Load(t), ..] = *tail =>
+                {
+                    // Dereference the old pointer in place. It has no
+                    // escaping address and neither access is volatile.
+                    self.protect_borrowed(&mut live[..d], base);
+                    Operand::reg(base).load(self, t, top);
+                    self.update_home(base, k, delta);
+                    live[d] = Register;
+                    i += 2;
+                    continue;
+                }
                 Update(slot, k, delta) => {
                     if let Some(reg) = self.homes.get(slot) {
-                        for j in 0..depth {
-                            if matches!(live[j], Saved(r) if r==reg) {
-                                self.materialize(live[j], REGS[j]);
-                                live[j] = Register;
-                            }
-                        }
+                        self.protect_borrowed(&mut live[..depth], reg);
                     }
                     self.update(slot, k, delta);
                     // ADD, INC and DEC set ZF in the updated width. A
@@ -965,11 +1106,7 @@ impl Encoder {
                             let reg = REGS[missing + i];
                             let src = REGS[prefix + i];
                             let v = live[prefix + i];
-                            if matches!(v, Register) && src != reg {
-                                self.raw(&[0x48, 0x89, 0xc0 | (src << 3) | reg]);
-                            } else {
-                                self.materialize(v, reg);
-                            }
+                            self.place_value(v, src, reg);
                         }
                         for i in (0..missing).rev() {
                             self.raw(&[0x58 + REGS[i]]);
@@ -979,7 +1116,9 @@ impl Encoder {
                             self.spill_arg(live[j], REGS[j]);
                         }
                     }
+                    self.protect_call(start_pc + i, false);
                     self.direct(id, n as usize);
+                    self.protect_call(start_pc + i, true);
                     if !reg_call {
                         self.pop_args(n);
                     }
@@ -1018,6 +1157,11 @@ impl Encoder {
                         && let Some(plan) = division::Reciprocal::new(k, n) =>
                 {
                     self.reciprocal_division(b, k, plan, &live[..d]);
+                    live[d - 1] = Register;
+                    depth -= 1;
+                }
+                Bin(b @ (B::Div | B::Rem), k @ (K::I | K::U | K::L | K::UL)) if depth >= 2 => {
+                    self.variable_division(b, k, &live, d, tail);
                     live[d - 1] = Register;
                     depth -= 1;
                 }

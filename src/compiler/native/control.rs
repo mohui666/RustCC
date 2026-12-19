@@ -212,12 +212,15 @@ impl Module {
             {
                 continue;
             }
-            if f.labels != 0 && !scheduler {
+            let refs = if f.labels != 0 && !scheduler {
                 layout(f);
                 simplify(f);
-                select_values(f);
-            }
-            local_stores(f);
+                select_values(f)
+            } else {
+                Vec::new()
+            };
+            local_stores(f, &refs);
+            consume_at_edges(f, &refs);
             slots::compact(f);
             packed::fold(f);
             scalar::simplify(f);
@@ -225,17 +228,123 @@ impl Module {
     }
 }
 
+// Execute the first consumer of a merge on each incoming path. An
+// unconditional edge can store, discard or return its value without a
+// temporary stack round trip. Keep all other edges, including switch
+// targets, on the ordinary evaluation-stack convention.
+fn consume_at_edges(f: &mut Function, refs: &[usize]) {
+    if refs.is_empty() {
+        return;
+    }
+    let mut consumers = vec![None; refs.len()];
+    for pair in f.ops.windows(2) {
+        if let [Label(l), op @ (Save(..) | Pop | Ret)] = *pair
+            && refs[l] == 1
+        {
+            consumers[l] = Some(op);
+        }
+    }
+    let mut any = false;
+    for &op in &f.ops {
+        match op {
+            Jump(l) if consumers[l].is_some() => any = true,
+            Jz(l) => consumers[l] = None,
+            Dispatch(i) => {
+                for l in f.tables[i].targets() {
+                    consumers[l] = None;
+                }
+            }
+            _ => {}
+        }
+    }
+    if !any {
+        return;
+    }
+    let old = core::mem::take(&mut f.ops);
+    f.ops.reserve_exact(old.len());
+    let mut ops = old.into_iter();
+    while let Some(op) = ops.next() {
+        match op {
+            Jump(l) if let Some(action) = consumers[l] => {
+                f.ops.push(action);
+                if action != Ret {
+                    f.ops.push(op);
+                }
+            }
+            Label(l) if let Some(action) = consumers[l] => {
+                // Keep the action for fallthrough. The other arm
+                // arrives just after it, or returns directly.
+                let next = ops.next();
+                debug_assert_eq!(next, Some(action));
+                f.ops.push(action);
+                if action != Ret {
+                    f.ops.push(op);
+                }
+            }
+            _ => f.ops.push(op),
+        }
+    }
+}
+
+// An assignment like x = cond ? f(p) : y normally keeps &x below
+// both arms of the conditional. Verify that each arm computes one value
+// without reading that prefix and that neither label has an outside entry.
+// Calls and loads stay on their original path. Reject nested control flow.
+fn arm(ops: &[Op]) -> Option<usize> {
+    let mut height = 0usize;
+    for (i, &op) in ops.iter().enumerate() {
+        let (popped, pushed) = match op {
+            Addr(_) | Kst(_) | Local(..) | Func(_) | Global(_) => (0, 1),
+            Offset(_) | Load(_) | Cast(..) | Immediate(..) | LeadingZeros | SquareRoot => (1, 1),
+            Bin(..) | Select(..) | Store(_) | Copy(_) => (2, 1),
+            Direct(_, n, _) => (n as usize, 1),
+            Call(n, _) => (n as usize + 1, 1),
+            Pop | Save(..) | Clear(_) => (1, 0),
+            Dup => (1, 2),
+            Update(..) => (0, 0),
+            Jump(_) | Label(_) if height == 1 => return Some(i),
+            _ => return None,
+        };
+        height = height.checked_sub(popped)? + pushed;
+    }
+    None
+}
+
+fn conditional(ops: &[Op], other: usize, refs: &[usize]) -> Option<usize> {
+    if refs.get(other) != Some(&1) {
+        return None;
+    }
+    let n = arm(ops)?;
+    let [Jump(join), Label(alt), rest @ ..] = &ops[n..] else {
+        return None;
+    };
+    if *alt != other || refs[*join] != 1 {
+        return None;
+    }
+    let m = arm(rest)?;
+    (rest[m] == Label(*join)).then_some(n + 2 + m + 1)
+}
+
 // A local address that survives unchanged below an expression is needed
 // only by its final store. Keep the destination on the opcode instead of
-// the evaluation stack. A control-flow join or a volatile access discards
-// the proof. Ordinary aliasing of the stored object remains legal.
-fn local_stores(f: &mut Function) {
+// the evaluation stack. An unknown join or volatile store discards the
+// proof. Ordinary aliasing of the stored object remains legal.
+fn local_stores(f: &mut Function, refs: &[usize]) {
     let mut addresses = Vec::<Option<usize>>::new();
     let mut pc = 0;
     let mut any = false;
     let mut results = Vec::new();
     while pc < f.ops.len() {
         match f.ops[pc] {
+            Jz(l)
+                if addresses.len() > 1
+                    && addresses.iter().any(Option::is_some)
+                    && let Some(n) = conditional(&f.ops[pc + 1..], l, refs) =>
+            {
+                *addresses.last_mut().unwrap() = None;
+                pc += n;
+            }
+            Volatile if matches!(f.ops.get(pc + 1), Some(Load(_))) => {}
             Addr(_) => addresses.push(Some(pc)),
             Kst(_) | Local(..) | Func(_) | Global(_) => addresses.push(None),
             Offset(_) | Load(_) | Cast(..) | Immediate(..) | LeadingZeros | SquareRoot => {
@@ -362,7 +471,7 @@ fn selection(before: &[Op], after: &[Op], refs: &[usize]) -> Option<(Op, usize)>
     };
     Some((Select(condition, *k), 5 + n + m))
 }
-fn select_values(f: &mut Function) {
+fn select_values(f: &mut Function) -> Vec<usize> {
     let mut refs = vec![0usize; f.labels];
     for &op in &f.ops {
         match op {
@@ -390,6 +499,7 @@ fn select_values(f: &mut Function) {
         out += 1;
     }
     f.ops.truncate(out);
+    refs
 }
 
 #[cfg(test)]

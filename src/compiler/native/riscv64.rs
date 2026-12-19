@@ -681,5 +681,5 @@ pub(super) fn startup(
     Ok(())
 }
 pub(super) fn function(e: &mut Encoder, f: &Function) -> Result<()> {
-    super::stack::function(Rv(e), f, false)
+    super::stack::function(Rv(e), f, super::stack::Reach::Long)
 }

@@ -96,6 +96,13 @@ fn compile(
     level.run(&mut m, Some(target));
     let zero_base = m.zero_base();
     let mut e = encoder(target, m.memory_size().next_multiple_of(16));
+    // Every emitted definition may be reached through a public entry.
+    // Locally defined, direct-only private helpers still have a complete
+    // caller set, even when the rest of the image is linked later.
+    e.select_calls(&m, &vec![true; m.funcs.len()]);
+    for &id in &bindings.functions {
+        e.register_calls[id] = false;
+    }
     let mut obj = Object {
         data: m.data,
         bss: m.zero_size,
@@ -106,6 +113,7 @@ fn compile(
     for (id, f) in m.funcs.iter().enumerate() {
         let start = e.bytes.len();
         if !f.ops.is_empty() {
+            e.register_params = e.uses_registers(id);
             e.function(f)?;
         }
         if id == m.main && id != 0 {

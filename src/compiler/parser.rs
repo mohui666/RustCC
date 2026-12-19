@@ -36,6 +36,8 @@ mod integer;
 mod objects;
 use integer::Integer;
 mod stmt;
+#[cfg(any(target_os = "none", test))]
+mod storage;
 mod wide;
 
 #[derive(Clone, Copy, Debug)]
@@ -157,6 +159,8 @@ struct VariableScope {
 }
 #[derive(Default)]
 pub struct Compiler {
+    #[cfg(target_os = "none")]
+    storage: storage::Storage,
     marks: Marks,
     fp: fenv::Environment,
     inline: inline::Inline,
@@ -374,6 +378,8 @@ impl Compiler {
         let first = self.types.entries.len();
         let globals = self.globals.names.len();
         self.function(id, ty)?;
+        #[cfg(target_os = "none")]
+        self.storage.save(id, &mut self.module.funcs[id].ops);
         // All interfaces live in the prelude. No other function can
         // reference types local to this body unless it declared an extern.
         if globals == self.globals.names.len() {
@@ -479,6 +485,12 @@ impl Compiler {
         }
         self.init.ops.extend([Kst(0), Ret]);
         self.module.funcs[0] = core::mem::take(&mut self.init);
+        #[cfg(target_os = "none")]
+        {
+            self.types = Types::default();
+            self.builtins = Scope::default();
+            core::mem::take(&mut self.storage).restore(&mut self.module.funcs);
+        }
         self.materialize_wide();
         self.module.layout(&mut self.layout);
         if let Some(Symbol {

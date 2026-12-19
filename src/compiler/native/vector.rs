@@ -24,10 +24,12 @@ impl Address<'_> {
     }
 }
 impl Encoder {
-    // R15D is reserved for CPU capabilities in the private ABI. RustLinux
+    // R15D receives CPU capabilities at startup. A whole image can
+    // save them with the process inputs and reclaim R15. RustLinux
     // uses only baseline SSE2. AVX requires hardware and OS support for
     // the relevant XCR0 state. Level 3 enables AVX-512F and AVX-512BW.
     pub(super) fn cpu_features(&mut self) {
+        // Start with baseline SSE2.
         self.raw(&[0x45, 0x31, 0xff]);
         if self.target == Target::RustLinux {
             return;
@@ -58,8 +60,23 @@ impl Encoder {
             self.forward(p);
         }
     }
+    // Branch below the requested instruction set. In a complete image
+    // compare the saved byte in place and leave R15 available to callers.
+    pub(super) fn cpu_below(&mut self, level: u8) {
+        if let Some(base) = self.process {
+            self.raw(&[0x80, 0x3d]);
+            let at = self.hole();
+            // RIP is just beyond the immediate, one byte past the usual
+            // displacement origin.
+            self.globals.push((at, base + 24 - 1));
+            self.raw(&[level]);
+        } else {
+            self.raw(&[0x41, 0x83, 0xff, level]);
+        }
+        self.raw(&[0x0f, 0x82]);
+    }
     fn avx_update(&mut self, op: u8) {
-        self.raw(&[0x41, 0x83, 0xff, 2, 0x0f, 0x82]);
+        self.cpu_below(2);
         let sse = self.hole();
         self.raw(&[0x83, 0xf9, 8, 0x0f, 0x82]);
         let small = self.hole();
@@ -135,7 +152,7 @@ impl Encoder {
         self.raw(&[0x83, 0xf9, 4, 0x0f, 0x82]);
         let few = self.hole();
         self.raw(&[0x66, 0x0f, 0x6e, 0xd2, 0x66, 0x0f, 0x70, 0xd2, 0]);
-        self.raw(&[0x45, 0x85, 0xff, 0x0f, 0x84]);
+        self.cpu_below(1);
         let baseline = self.hole();
         let full = self.bytes.len();
         self.raw(&[0xf3, 0x0f, 0x6f, 0x06, 0x66, 0x0f, 0x38, 0x40, 0xc2]);

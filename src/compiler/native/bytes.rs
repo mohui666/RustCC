@@ -396,7 +396,7 @@ impl Encoder {
         self.int(min);
         self.raw(&[0x0f, 0x82]);
         let small = self.hole();
-        self.raw(&[0x41, 0x83, 0xff, if wide { 3 } else { 2 }, 0x0f, 0x82]);
+        self.cpu_below(if wide { 3 } else { 2 });
         [small, self.hole()]
     }
     fn broadcast(&mut self, wide: bool) {
@@ -517,7 +517,7 @@ impl Encoder {
         }
     }
     fn avx_search(&mut self, cmp: bool, wide: bool) -> usize {
-        self.raw(&[0x41, 0x83, 0xff, if wide { 3 } else { 2 }, 0x0f, 0x82]);
+        self.cpu_below(if wide { 3 } else { 2 });
         let fallback = self.hole();
         if !cmp {
             self.broadcast(wide);

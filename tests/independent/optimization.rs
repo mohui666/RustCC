@@ -205,3 +205,151 @@ int main(int argc, char **argv) {
     }
     Ok(())
 }
+
+// Keep more live values than either backend has callee-saved registers.
+// Exercise direct and indirect calls, including a path that calls neither.
+#[test]
+fn live_values_and_variable_shifts() -> Result {
+    use std::fmt::Write as _;
+    let name = "live-values";
+    let mut source = String::from(
+        r#"
+#include <stdlib.h>
+#include <stdio.h>
+static volatile unsigned long ticks;
+static unsigned long step(unsigned long x){ticks++;return x*7+5;}
+static unsigned long alter(unsigned long x){ticks++;return x^(x>>17);}
+static unsigned long run(unsigned long x,unsigned long (*fn)(unsigned long)){
+"#,
+    );
+    let width = 20;
+    for i in 0..width {
+        writeln!(source, "unsigned long a{i}=x*{}ul+{}ul;", 2 * i + 1, i * 13)?;
+    }
+    source.push_str("for(unsigned i=0;i<64;i++){ unsigned n=(i+(unsigned)x)&63;\n");
+    for i in 0..width {
+        writeln!(source, "a{i}=(a{i} ^ (x << n))+{}ul;", i * 7 + 1)?;
+    }
+    source.push_str(
+        r#"
+        if(i%3==1)x=step(x);
+        if(i%3==2)x=fn(x);
+        x=a0+(a1^(a2-(a3>>(x&63))))+a4;
+        x^=a5-(a6+((unsigned)a7<<(n&31)));
+        x+=a8^(a9+(a10+((long)a11>>n)));
+    "#,
+    );
+    for i in 0..width {
+        writeln!(source, "x=x*3+(a{i}>>n);")?;
+    }
+    source.push_str(
+        r#"}
+        return x;
+    }
+    int main(int argc,char **argv){
+        if(argc!=2)return 2;
+        unsigned long x=strtoul(argv[1],nullptr,10);
+        unsigned long y=run(x,x&1 ? step:alter);
+        printf("%lu %lu\n",y,ticks);
+        return 0;
+    }"#,
+    );
+    let mut program = analyze(&source).map_err(|e| e.render(name, &source))?;
+    for level in [0, 2] {
+        if level == 2 {
+            program.optimize_size_and_calls();
+        }
+        let image = Target::NATIVE
+            .map(|target| program.executable(target))
+            .transpose()
+            .map_err(|e| e.message)?;
+        for seed in [0u64, 1, 0x7654_3210_1234_5678, u64::MAX] {
+            let mut x = seed;
+            let mut a = (0..width)
+                .map(|i| {
+                    x.wrapping_mul((2 * i + 1) as u64)
+                        .wrapping_add((i * 13) as u64)
+                })
+                .collect::<Vec<_>>();
+            for i in 0..64u64 {
+                let n = i.wrapping_add(x) & 63;
+                for (j, v) in a.iter_mut().enumerate() {
+                    *v = (*v ^ (x << n)).wrapping_add((j * 7 + 1) as u64);
+                }
+                if i % 3 == 1 || i % 3 == 2 && seed & 1 != 0 {
+                    x = x.wrapping_mul(7).wrapping_add(5);
+                } else if i % 3 == 2 {
+                    x ^= x >> 17;
+                }
+                x = a[0]
+                    .wrapping_add(a[1] ^ a[2].wrapping_sub(a[3] >> (x & 63)))
+                    .wrapping_add(a[4]);
+                x ^= a[5].wrapping_sub(a[6].wrapping_add(((a[7] as u32) << (n & 31)) as u64));
+                x = x.wrapping_add(
+                    a[8] ^ a[9].wrapping_add(a[10].wrapping_add(((a[11] as i64) >> n) as u64)),
+                );
+                for v in &a {
+                    x = x.wrapping_mul(3).wrapping_add(v >> n);
+                }
+            }
+            let expected = format!("{x} 42\n");
+            let arg = seed.to_string();
+            let (status, output) = program
+                .run_with_args(&[name.into(), arg.clone()])
+                .map_err(|e| e.message)?;
+            assert_eq!(status, 0);
+            assert_eq!(output, expected.as_bytes(), "VM -O{level} {seed}");
+            if let Some(binary) = &image {
+                let run = run_native(name, binary, &[&arg])?;
+                assert!(run.status.success(), "-O{level} {seed} {run:?}");
+                assert_eq!(run.stdout, expected.as_bytes(), "-O{level} {seed}");
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn private_calls_with_external_callbacks() -> Result {
+    super::cross_unit_test(
+        "callback-div",
+        r#"
+        typedef long (*Op)(long, int);
+        extern long drive(Op, long, int);
+        static long part(long a, int d) {
+            return a / d + 3*(a % d);
+        }
+        static long accumulate(long x, long y, int n, int d, Op f) {
+            for (int i = 0; i < n; i++) {
+                long next = x + (y ^ ((x*5+y) / d + (y*7+x) % d));
+                y = x;
+                x = f(next, d);
+            }
+            return x;
+        }
+        long apply(long x, int d) {
+            return accumulate(x, -37, 9, d, part) + drive(part, x, d);
+        }
+        "#,
+        r#"
+        long apply(long, int);
+        long drive(long (*op)(long, int), long x, int d) {
+            return op(x, d);
+        }
+        int main(void) {
+            for (int d=-19; d<=17; d+=4) {
+                long x = d*53, y=-37;
+                long check = apply(x, d) - x/d - 3*(x%d);
+                for(int i=0; i<9; i++) {
+                    long q = (x*5+y)/d, r = (y*7+x)%d;
+                    long t = x + (y ^ (q+r));
+                    y=x;
+                    x=t/d + 3*(t%d);
+                }
+                if(check != x) return 1;
+            }
+            return 0;
+        }
+        "#,
+    )
+}

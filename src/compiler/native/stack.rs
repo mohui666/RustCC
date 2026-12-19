@@ -4,10 +4,15 @@
 use super::super::ir::Op;
 use super::*;
 impl Encoder {
-    // In a complete image a direct-only callee can consume the expression
-    // registers already populated by the caller. Entry points, callbacks,
-    // structure returns and relocatable objects retain the ordinary ABI.
+    // A direct-only callee can consume the expression registers already
+    // populated by its caller. Entry points, callbacks, structure returns
+    // and symbols visible to another translation unit keep the stack ABI.
     pub(super) fn select_calls(&mut self, m: &Module, live: &[bool]) {
+        self.variadic = m
+            .funcs
+            .iter()
+            .map(|f| f.ops.is_empty() || f.variadic || f.ops.contains(&Va))
+            .collect();
         self.register_calls = m
             .funcs
             .iter()
@@ -74,11 +79,18 @@ pub(super) trait Machine {
     const ARG: u32;
     const FIRST: u32;
     const COUNT: u32;
+    const MASK_BRANCH: bool = false;
+    fn masked_branch(&mut self, _x: u32, _bits: u64, _zero: bool, _range: Reach) -> usize {
+        unreachable!()
+    }
     const POST_INDEXED: bool = false;
     fn post_load(&mut self, _d: u32, _base: u32, _k: K, _delta: i32) {
         unreachable!()
     }
     fn extract(&mut self, d: u32, x: u32, shift: u32, width: u32);
+    fn evaluation_base(&self) -> u32 {
+        Self::FIRST
+    }
     fn capacity(&self) -> u32 {
         Self::COUNT
     }
@@ -107,6 +119,7 @@ pub(super) trait Machine {
     fn push(&mut self, r: u32);
     fn pop(&mut self, r: u32);
     fn address(&mut self, reg: u32, index: usize, func: bool);
+    fn protect_call(&mut self, _pc: usize, _restore: bool) {}
     fn call(&mut self, target: Option<usize>, n: usize);
     fn normalize(&mut self, k: K, r: u32);
     fn extend_to(&mut self, k: K, d: u32, x: u32) {
@@ -205,8 +218,9 @@ impl Values {
     fn preserve<M: Machine>(&mut self, a: &mut M, r: u32) {
         for i in 0..self.len {
             if self.read(i) == r {
-                a.mov(M::FIRST + i, r);
-                self.registers[i as usize] = M::FIRST + i;
+                let d = a.evaluation_base() + i;
+                a.mov(d, r);
+                self.registers[i as usize] = d;
             }
         }
     }
@@ -243,7 +257,7 @@ impl Values {
         if self.len == a.capacity() {
             self.flush(a);
         }
-        let r = M::FIRST + self.len;
+        let r = a.evaluation_base() + self.len;
         self.registers[self.len as usize] = r;
         self.len += 1;
         r
@@ -315,7 +329,47 @@ fn field(ops: &[Op]) -> Option<(usize, i64, K)> {
     }
 }
 
-pub(super) fn function<M: Machine>(mut a: M, f: &Function, near: bool) -> Result<()> {
+// Try the shortest branch form first. When a target cannot be reached,
+// repeat the function with a wider displacement, never truncate a label.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Reach {
+    Bit,
+    Conditional,
+    Long,
+}
+
+// Consume only an integer test. In particular a wider mask truncated by
+// a cast before the comparison is not a test of the original bits.
+fn masked_test(ops: &[Op]) -> Option<(u64, bool, usize, usize)> {
+    let (bits, n) = match *ops {
+        [Immediate(B::And, K::U | K::I, m), ..] => (m as u32 as u64, 1),
+        [Immediate(B::And, K::UL | K::L, m), ..] => (m as u64, 1),
+        [
+            Immediate(B::Shr, k @ (K::I | K::U | K::L | K::UL), s),
+            Immediate(B::And, K::I | K::U | K::L | K::UL, 1),
+            ..,
+        ] if (0..(8 * k.size()) as i32).contains(&s) => (1u64 << s, 2),
+        [Immediate(B::Shr, k @ (K::I | K::U | K::L | K::UL), s), ..]
+            if s == (8 * k.size()) as i32 - 1 =>
+        {
+            (1u64 << s, 1)
+        }
+        _ => return None,
+    };
+    match ops[n..] {
+        [Jz(l), ..] => Some((bits, true, l, n + 1)),
+        [Kst(0), Bin(b @ (B::Eq | B::Ne), k), Jz(l), ..]
+            if !k.real()
+                && (n == 2 || k.size() == 8 || bits <= u32::MAX as u64 && k.size() == 4) =>
+        {
+            Some((bits, b == B::Ne, l, n + 3))
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn function<M: Machine>(mut a: M, f: &Function, range: Reach) -> Result<()> {
+    let near = range != Reach::Long;
     let (r0, r1, r2) = (M::ARG, M::ARG + 1, M::ARG + 2);
     let size = a.prologue(f);
     let mut labels = vec![0; f.labels];
@@ -368,6 +422,16 @@ pub(super) fn function<M: Machine>(mut a: M, f: &Function, near: bool) -> Result
             pc += n + 1;
             let d = values.destination(&mut a, &f.ops, &mut pc, k);
             a.mem(true, k, d, base, offset);
+            continue;
+        }
+        if M::MASK_BRANCH
+            && matches!(op, Immediate(B::And | B::Shr, ..))
+            && let Some((bits, zero, l, n)) = masked_test(&f.ops[pc..])
+        {
+            let x = values.take(&mut a, r0);
+            values.flush(&mut a);
+            branches.push((a.masked_branch(x, bits, zero, range), l));
+            pc += n;
             continue;
         }
         if matches!(op, Offset(_) | Immediate(..))
@@ -540,7 +604,7 @@ pub(super) fn function<M: Machine>(mut a: M, f: &Function, near: bool) -> Result
             }
             Dup => {
                 let d = values.next(&mut a);
-                if d == M::FIRST {
+                if d == a.evaluation_base() {
                     a.mem(true, K::UL, d, M::SP, 0)
                 } else {
                     a.mov(d, values.read(values.len - 2))
@@ -710,7 +774,9 @@ pub(super) fn function<M: Machine>(mut a: M, f: &Function, near: bool) -> Result
                 } else {
                     values.flush(&mut a);
                 }
+                a.protect_call(pc - 1, false);
                 a.call(id, n as usize);
+                a.protect_call(pc - 1, true);
                 if matches!(f.ops.get(pc), Some(Pop)) {
                     pc += 1;
                 } else if let Some(&Save(slot, k)) = f.ops.get(pc) {

@@ -1,14 +1,15 @@
 //! Register homes for nonescaping scalars in the private x86-64 ABI.
 //! R8..R11 hold locals that never cross a call. Whole images may also
-//! keep locals in R12..R14 across nested calls.
+//! keep locals in R12..R15 across nested calls.
 use super::*;
 use alloc::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
 pub(super) struct Homes {
-    slots: [usize; 7],
+    slots: [usize; 8],
+    call_spills: Vec<(usize, u8)>,
     frame: usize,
-    kinds: [Option<K>; 7],
+    kinds: [Option<K>; 8],
     pub(super) frameless: bool,
 }
 
@@ -31,7 +32,7 @@ impl Encoder {
         }
         // Volatile accesses keep their Addr/Volatile pair and are excluded
         // individually below. Other slots in the same function can be cached.
-        let mut leaf = !self.cooperative && !f.volatile;
+        let mut leaf = !self.cooperative;
         let mut scratch = leaf;
         let mut scores = BTreeMap::new();
         let mut bad = BTreeSet::new();
@@ -102,26 +103,43 @@ impl Encoder {
         self.homes.frameless =
             leaf && bad.is_empty() && total <= 4 && (f.params.is_empty() || self.register_params);
         self.homes.frame = frame;
-        let across = if leaf {
-            0
-        } else if scratch {
-            slots::across_calls(f, order.iter().map(|x| x.0))
-        } else {
-            u64::MAX
-        };
+        let calls = slots::CallSites::new(f, order.iter().map(|x| x.0), leaf, scratch);
+        let mut candidates = Vec::new();
         let (mut temp, mut keep) = (0, 4);
         for (i, (slot, (k, score))) in order.into_iter().enumerate() {
-            let j = if temp < 4 && i < 64 && across & (1u64 << i) == 0 {
+            let j = if temp < 4 && calls.free(i) {
                 temp += 1;
                 temp - 1
-            } else if !leaf && self.spare && keep < 7 && score >= 7 {
+            } else if !leaf && self.spare && keep < 8 && score >= 7 {
                 keep += 1;
                 keep - 1
             } else {
+                if temp < 4 && calls.available(i) {
+                    candidates.push((score, i, slot, k));
+                }
                 continue;
             };
             self.homes.slots[j] = slot;
             self.homes.kinds[j] = Some(k);
+        }
+        self.homes.call_spills = calls.assign(candidates, temp..4, |i, slot, k| {
+            self.homes.slots[i] = slot;
+            self.homes.kinds[i] = Some(k);
+        });
+    }
+    pub(super) fn protect_call(&mut self, pc: usize, restore: bool) {
+        if let Some(&(site, mut regs)) = self.homes.call_spills.last()
+            && site == pc
+        {
+            while regs != 0 {
+                let i = regs.trailing_zeros() as u8;
+                self.raw(&[0x4c, if restore { 0x8b } else { 0x89 }]);
+                self.frame_operand(self.homes.slots[i as usize], i);
+                regs &= regs - 1;
+            }
+            if restore {
+                self.homes.call_spills.pop();
+            }
         }
     }
     pub(super) fn register_inputs(&mut self, n: usize) {

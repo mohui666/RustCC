@@ -99,48 +99,127 @@ fn solve(
     None
 }
 
-// Return the candidates whose values must survive a call. At most one
-// word is needed for a shortlist of register candidates. An unknown
-// fixed point conservatively keeps every candidate out of scratch registers.
-pub(super) fn across_calls(f: &Function, order: impl Iterator<Item = usize>) -> u64 {
-    let index = order
-        .take(u64::BITS as usize)
-        .enumerate()
-        .map(|(i, s)| (s, i as u8))
-        .collect::<BTreeMap<_, _>>();
-    let mut across = 0;
-    let ids = f
-        .ops
-        .iter()
-        .map(|&op| match op {
-            Local(s, _) | Save(s, _) | Update(s, ..) => index.get(&s).copied().unwrap_or(NONE),
-            Addr(s) => {
-                if let Some(&i) = index.get(&s) {
-                    across |= 1u64 << i;
-                }
-                NONE
-            }
-            _ => NONE,
-        })
-        .collect::<Vec<_>>();
-    let Some(incoming) = solve(f, &ids, 0..f.ops.len()) else {
-        return u64::MAX;
-    };
-    let mut live = 0u64;
-    for (&op, &id) in f.ops.iter().zip(&ids).rev() {
-        if id != NONE {
-            if matches!(op, Save(..)) {
-                live &= !(1u64 << id);
-            } else {
-                live |= 1u64 << id;
-            }
-        } else if matches!(op, Call(..) | Direct(..)) {
-            across |= live;
-        } else {
-            live = edge(f, op, &incoming, live);
+// A caller-saved register is cheapest for a value dead at every call.
+// A value crossing a few calls can also use one by saving only on those
+// edges. Slots with aliases and unresolved liveness stay out of both sets.
+#[derive(Default)]
+pub(super) struct CallSites {
+    blocked: u64,
+    across: u64,
+    sites: Vec<(usize, u64)>,
+}
+impl CallSites {
+    pub(super) fn new(
+        f: &Function,
+        order: impl Iterator<Item = usize>,
+        leaf: bool,
+        scratch: bool,
+    ) -> Self {
+        let unavailable = || Self {
+            blocked: u64::MAX,
+            ..Self::default()
+        };
+        if !scratch {
+            return unavailable();
         }
+        if leaf {
+            return Self::default();
+        }
+        let mut result = Self::default();
+        let index = order
+            .take(u64::BITS as usize)
+            .enumerate()
+            .map(|(i, s)| (s, i as u8))
+            .collect::<BTreeMap<_, _>>();
+        let ids = f
+            .ops
+            .iter()
+            .map(|&op| match op {
+                Local(s, _) | Save(s, _) | Update(s, ..) => index.get(&s).copied().unwrap_or(NONE),
+                Addr(s) => {
+                    if let Some(&i) = index.get(&s) {
+                        result.blocked |= 1u64 << i;
+                    }
+                    NONE
+                }
+                _ => NONE,
+            })
+            .collect::<Vec<_>>();
+        let Some(incoming) = solve(f, &ids, 0..f.ops.len()) else {
+            return unavailable();
+        };
+        let mut live = 0u64;
+        for (pc, (&op, &id)) in f.ops.iter().zip(&ids).enumerate().rev() {
+            if id != NONE {
+                if matches!(op, Save(..)) {
+                    live &= !(1u64 << id);
+                } else {
+                    live |= 1u64 << id;
+                }
+            } else if matches!(op, Call(..) | Direct(..)) {
+                if live != 0 {
+                    result.across |= live;
+                    result.sites.push((pc, live));
+                }
+            } else {
+                live = edge(f, op, &incoming, live);
+            }
+        }
+        result
     }
-    across
+
+    pub(super) fn available(&self, i: usize) -> bool {
+        i < 64 && self.blocked & (1u64 << i) == 0
+    }
+    pub(super) fn free(&self, i: usize) -> bool {
+        self.available(i) && self.across & (1u64 << i) == 0
+    }
+
+    // Each live call site costs a store and a reload. Keep a small
+    // margin for address formation. The resulting register masks are
+    // in reverse PC order for the forward pass to consume from the end.
+    pub(super) fn assign<T>(
+        &self,
+        mut candidates: Vec<(usize, usize, usize, T)>,
+        registers: core::ops::Range<usize>,
+        mut assign: impl FnMut(usize, usize, T),
+    ) -> Vec<(usize, u8)> {
+        let mut plan = Vec::new();
+        if registers.is_empty() || candidates.is_empty() {
+            return plan;
+        }
+        let mut costs = [0usize; 64];
+        for &(_, mut live) in &self.sites {
+            while live != 0 {
+                costs[live.trailing_zeros() as usize] += 2;
+                live &= live - 1;
+            }
+        }
+        candidates
+            .sort_by_key(|&(score, i, _, _)| core::cmp::Reverse(score.saturating_sub(costs[i])));
+        let mut selected = 0u64;
+        let mut reg_for = [0u8; 64];
+        for (reg, (score, i, slot, kind)) in registers.zip(candidates) {
+            if score <= costs[i] + 2 {
+                break;
+            }
+            selected |= 1u64 << i;
+            reg_for[i] = 1u8 << reg;
+            assign(reg, slot, kind);
+        }
+        for &(pc, live) in &self.sites {
+            let mut active = live & selected;
+            let mut regs = 0;
+            while active != 0 {
+                regs |= reg_for[active.trailing_zeros() as usize];
+                active &= active - 1;
+            }
+            if regs != 0 {
+                plan.push((pc, regs));
+            }
+        }
+        plan
+    }
 }
 
 pub(super) fn compact(f: &mut Function) {

@@ -30,6 +30,7 @@ pub(super) struct Locals {
     extended: bool,
     narrow: [Option<K>; EXTENDED],
     pub(super) scratch: Vec<(usize, Option<K>)>,
+    pub(super) call_spills: Vec<(usize, u8)>,
 }
 
 impl Locals {
@@ -48,7 +49,9 @@ impl Locals {
         }
         let mut labels = vec![usize::MAX; f.labels];
         let mut ranges = Vec::new();
-        let mut leaf = !f.volatile && !f.variadic && !f.returns_record;
+        // Volatile accesses keep their address and marker. Exclude
+        // those slots below while unrelated scalars can use registers.
+        let mut leaf = !f.variadic && !f.returns_record;
         let mut scratch = leaf;
         for (i, &op) in f.ops.iter().enumerate() {
             match op {
@@ -232,18 +235,18 @@ impl Locals {
             extended,
             narrow: [None; EXTENDED],
             scratch: Vec::new(),
+            call_spills: Vec::new(),
         };
-        let across = if scratch && !leaf {
-            super::super::slots::across_calls(
-                f,
-                scored.iter().filter_map(|(key, _)| match key {
-                    Slot(s) => Some(*s),
-                    _ => None,
-                }),
-            )
-        } else {
-            u64::MAX
-        };
+        let calls = super::super::slots::CallSites::new(
+            f,
+            scored.iter().filter_map(|(key, _)| match key {
+                Slot(s) => Some(*s),
+                _ => None,
+            }),
+            leaf,
+            scratch,
+        );
+        let mut candidates = Vec::new();
         let mut next = 0;
         for (key, c) in scored {
             let kind = if c.mixed { None } else { c.written.or(c.kind) };
@@ -252,9 +255,13 @@ impl Locals {
             {
                 let i = next;
                 next += 1;
-                if locals.scratch.len() < 6 && i < 64 && across & (1u64 << i) == 0 {
+                if locals.scratch.len() < 6 && calls.free(i) {
                     locals.scratch.push((s, kind));
                     continue;
+                }
+                if calls.available(i) && locals.registers.len() == limit && locals.scratch.len() < 6
+                {
+                    candidates.push((c.score, i, s, kind));
                 }
                 if c.score < 3 {
                     continue;
@@ -265,15 +272,34 @@ impl Locals {
                 locals.registers.push(key);
             }
         }
+        locals.call_spills = calls.assign(candidates, locals.scratch.len()..6, |_, s, kind| {
+            locals.scratch.push((s, kind))
+        });
         locals.frameless = leaf
             && excluded.is_empty()
             && slots <= 6
             && (f.params.is_empty()
                 || direct && (1..=f.params.len()).all(|i| locals.slot(i * 8).is_some()));
+        // A frameless direct leaf has no calls, and every argument is
+        // already resident in x4..x9. Give parameters their incoming homes
+        // and evaluate expressions in x10..x15 instead of copying all of them.
+        if locals.frameless {
+            for i in 0..f.params.len() {
+                let index = locals
+                    .registers
+                    .iter()
+                    .position(|&x| x == Slot(8 * (i + 1)))
+                    .unwrap();
+                locals.registers.swap(i, index);
+                locals.narrow.swap(i, index);
+            }
+        }
         locals
     }
     fn first(&self) -> u32 {
-        if self.leaf {
+        if self.frameless {
+            Arm::FIRST
+        } else if self.leaf {
             10
         } else if self.extended {
             EXTRA

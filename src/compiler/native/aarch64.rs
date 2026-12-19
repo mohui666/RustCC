@@ -1,7 +1,7 @@
 //! AArch64 instruction selection for the shared typed IR. The frame pointer
 //! addresses the same eight-byte local slots as the VM. Temporaries below
 //! the frame use 16-byte stack slots so SP is always suitably aligned.
-use super::stack::Machine;
+use super::stack::{Machine, Reach};
 use super::*;
 mod darwin;
 mod locals;
@@ -116,6 +116,8 @@ pub(super) fn patch(bytes: &mut [u8], at: usize, dest: usize) -> Result<()> {
     }
     let (bits, shift) = if insn & 0x7c00_0000 == 0x1400_0000 {
         (26, 0)
+    } else if insn & 0x7e00_0000 == 0x3600_0000 {
+        (14, 5)
     } else {
         (19, 5)
     };
@@ -349,6 +351,24 @@ impl Machine for Arm<'_> {
     const DISCARD: u32 = 31;
     const ARG: u32 = 0;
     const FIRST: u32 = 4;
+    const MASK_BRANCH: bool = true;
+    fn masked_branch(&mut self, x: u32, bits: u64, zero: bool, range: Reach) -> usize {
+        if range == Reach::Bit && bits.is_power_of_two() {
+            let bit = bits.trailing_zeros();
+            return self.hole(
+                0x36000000 | (bit & 32) << 26 | u32::from(!zero) << 24 | (bit & 31) << 19 | x,
+            );
+        }
+        // TST Xn, #mask, or a register mask if the bits do not form a
+        // logical immediate. A 32-bit mask already has a zero high half.
+        if let Some(imm) = logical_mask(bits, false) {
+            self.emit(0xf200001f | imm | x << 5);
+        } else {
+            let mask = self.literal(2, bits as i64);
+            self.emit(0xea00001f | mask << 16 | x << 5);
+        }
+        self.jump_flags(u32::from(zero), range != Reach::Long)
+    }
     const POST_INDEXED: bool = true;
     fn post_load(&mut self, d: u32, base: u32, k: K, delta: i32) {
         debug_assert_ne!(base, d);
@@ -359,6 +379,13 @@ impl Machine for Arm<'_> {
         self.emit(0xd3400000 | shift << 16 | (shift + width - 1) << 10 | x << 5 | d);
     }
     const COUNT: u32 = 12;
+    fn evaluation_base(&self) -> u32 {
+        if self.locals.frameless {
+            10
+        } else {
+            Self::FIRST
+        }
+    }
     fn capacity(&self) -> u32 {
         if self.locals.leaf || !self.locals.scratch.is_empty() {
             6
@@ -503,6 +530,21 @@ impl Machine for Arm<'_> {
             self.mov(reg, src);
         } else {
             self.raw_address(reg, index, func);
+        }
+    }
+    fn protect_call(&mut self, pc: usize, restore: bool) {
+        if let Some(&(site, mut regs)) = self.locals.call_spills.last()
+            && site == pc
+        {
+            while regs != 0 {
+                let i = regs.trailing_zeros();
+                let slot = self.locals.scratch[i as usize].0;
+                self.raw_memory(restore, K::UL, 10 + i, 29, -(slot as i64));
+                regs &= regs - 1;
+            }
+            if restore {
+                self.locals.call_spills.pop();
+            }
         }
     }
     fn call(&mut self, target: Option<usize>, n: usize) {
@@ -861,8 +903,8 @@ impl Machine for Arm<'_> {
             if stride > 0 && stride.count_ones() == 1 {
                 self.emit(0x8b000000 | index << 16 | stride.trailing_zeros() << 10 | base << 5 | d);
             } else {
-                self.imm(2, i64::from(stride));
-                self.emit(0x9b020000 | base << 10 | index << 5 | d);
+                let multiplier = self.literal(2, i64::from(stride));
+                self.emit(0x9b000000 | multiplier << 16 | base << 10 | index << 5 | d);
             }
             if let Some(k) = value {
                 self.mem(true, k, d, d, 0);
@@ -1041,35 +1083,36 @@ pub(super) fn function(e: &mut Encoder, f: &Function) -> Result<()> {
         a.emit(0xd65f03c0);
         return Ok(());
     }
-    // Conditional branches have a 19-bit word displacement. Only functions
-    // exceeding this range need a second pass using the 26-bit encoding.
+    // Bit tests, conditional branches and jumps have 14-, 19- and
+    // 26-bit signed word displacements respectively. Small functions
+    // finish in the first pass. Keep other functions' fixups untouched.
     let (base, calls, globals, imports) = (
         e.bytes.len(),
         e.functions.len(),
         e.globals.len(),
         e.imports.len(),
     );
-    let result = lower(e, f, true);
-    if result.is_err() && e.bytes.len() - base >= 1 << 20 {
+    let mut range = Reach::Bit;
+    loop {
+        let result = super::stack::function(
+            Arm {
+                e,
+                pushed: None,
+                locals: locals::Locals::default(),
+            },
+            f,
+            range,
+        );
+        range = match (result.is_err(), e.bytes.len() - base, range) {
+            (true, 1_048_576.., Reach::Bit | Reach::Conditional) => Reach::Long,
+            (true, 32_768.., Reach::Bit) => Reach::Conditional,
+            _ => return result,
+        };
         e.bytes.truncate(base);
         e.functions.truncate(calls);
         e.globals.truncate(globals);
         e.imports.truncate(imports);
-        lower(e, f, false)
-    } else {
-        result
     }
-}
-fn lower(e: &mut Encoder, f: &Function, near: bool) -> Result<()> {
-    super::stack::function(
-        Arm {
-            e,
-            pushed: None,
-            locals: locals::Locals::default(),
-        },
-        f,
-        near,
-    )
 }
 
 #[cfg(test)]
@@ -1102,6 +1145,25 @@ fn logical_masks_round_trip() {
         assert_eq!(count, if word { 1302 } else { 5334 });
         for x in [0, u64::MAX, 0x1013, 0xa0000005] {
             assert_eq!(logical_mask(x, word), None);
+        }
+    }
+}
+
+#[test]
+fn bit_branch_displacements_preserve_the_bit_number() {
+    for opcode in [0x3600_0000u32, 0x3700_0000, 0xb600_0000, 0xb700_0000] {
+        let original = opcode | 31 << 19 | 14;
+        let at = 32772;
+        let mut bytes = vec![0u8; at + 4];
+        for displacement in [-32772i32, -32768, -4, 0, 4, 32764, 32768] {
+            bytes[at..].copy_from_slice(&original.to_le_bytes());
+            let result = patch(&mut bytes, at, (at as i32 + displacement) as usize);
+            assert_eq!(result.is_ok(), (-32768..32768).contains(&displacement));
+            let insn = word(&bytes, at).unwrap();
+            assert_eq!(insn & !(0x3fff << 5), original);
+            if result.is_ok() {
+                assert_eq!(((insn as i32) << 13 >> 18) * 4, displacement);
+            }
         }
     }
 }
