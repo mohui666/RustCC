@@ -92,6 +92,9 @@ impl Compiler {
         }
     }
     pub(super) fn publish_function(&mut self, id: usize) {
+        // The parser appends operations geometrically. A sealed definition
+        // can release its unused tail before parsing the next one.
+        self.f.ops.shrink_to_fit();
         let function = core::mem::take(&mut self.f);
         if let Some(at) = self.inline.active.take() {
             self.inline.bodies.push(Body {

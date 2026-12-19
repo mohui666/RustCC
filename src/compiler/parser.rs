@@ -383,7 +383,9 @@ impl Compiler {
             self.declare(true)?;
         }
         self.finish_inlines()?;
-        self.ts.clear();
+        // The next translation unit, including each on-demand library
+        // definition, is tokenized before it is passed to unit().
+        self.ts = Vec::new();
         self.complete_objects()
     }
     #[cfg(not(target_os = "none"))]

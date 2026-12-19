@@ -41,8 +41,27 @@ fn fail(msg: &str) -> ! {
     exit(1)
 }
 #[panic_handler]
-fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
-    write(2, b"rcc: internal error or arena exhausted\n");
+fn panic(info: &core::panic::PanicInfo<'_>) -> ! {
+    use core::fmt::Write;
+    struct Stderr;
+    impl Write for Stderr {
+        fn write_str(&mut self, s: &str) -> core::fmt::Result {
+            write(2, s.as_bytes());
+            Ok(())
+        }
+    }
+    if let Some((wanted, free, largest)) = HEAP.shortage() {
+        let _ = writeln!(
+            Stderr,
+            "rcc: out of memory, requested {wanted} bytes, {free} free, largest block {largest}"
+        );
+        exit(1)
+    }
+    if let Some(at) = info.location() {
+        let _ = writeln!(Stderr, "rcc: internal error at {}:{}", at.file(), at.line());
+    } else {
+        write(2, b"rcc: internal error\n");
+    }
     exit(101)
 }
 

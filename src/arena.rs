@@ -18,6 +18,7 @@ pub struct Arena {
     bytes: AtomicPtr<u8>,
     capacity: AtomicUsize,
     head: AtomicUsize,
+    failed: AtomicUsize,
 }
 impl Arena {
     pub const fn new() -> Self {
@@ -25,6 +26,7 @@ impl Arena {
             bytes: AtomicPtr::new(ptr::null_mut()),
             capacity: AtomicUsize::new(0),
             head: AtomicUsize::new(0),
+            failed: AtomicUsize::new(0),
         }
     }
     /// # Safety
@@ -36,6 +38,25 @@ impl Arena {
         self.bytes.store(start, Ordering::Relaxed);
         self.put(0, len, len);
         self.capacity.store(len, Ordering::Release);
+    }
+    pub fn shortage(&self) -> Option<(usize, usize, usize)> {
+        let failed = self.failed.load(Ordering::Relaxed);
+        if failed == 0 {
+            return None;
+        }
+        let capacity = self.capacity.load(Ordering::Acquire);
+        let head = self.lock();
+        let mut pos = head;
+        let mut free = 0;
+        let mut largest = 0;
+        while pos < capacity {
+            let (len, next) = self.get(pos);
+            free += len;
+            largest = largest.max(len);
+            pos = next;
+        }
+        self.head.store(head, Ordering::Release);
+        Some((failed, free, largest))
     }
     fn at(&self, pos: usize) -> *mut u8 {
         self.bytes.load(Ordering::Relaxed).wrapping_add(pos)
@@ -132,6 +153,7 @@ unsafe impl GlobalAlloc for Arena {
         let size = layout.size().next_multiple_of(UNIT);
         let capacity = self.capacity.load(Ordering::Acquire);
         if size > capacity {
+            self.failed.store(size, Ordering::Relaxed);
             return ptr::null_mut();
         }
         let head = self.lock();
@@ -160,6 +182,7 @@ unsafe impl GlobalAlloc for Arena {
             pos = next;
         }
         self.head.store(head, Ordering::Release);
+        self.failed.store(size, Ordering::Relaxed);
         ptr::null_mut()
     }
     unsafe fn dealloc(&self, p: *mut u8, layout: Layout) {
@@ -273,6 +296,7 @@ mod tests {
             let p = arena.alloc(all);
             assert!(!p.is_null());
             assert!(arena.alloc(all).is_null());
+            assert_eq!(arena.shortage(), Some((all.size(), 0, 0)));
             arena.dealloc(p, all);
         }
     }
