@@ -75,6 +75,9 @@ fn check() -> Result<()> {
             }
         }
         count += 1;
+        if count % 64 == 0 {
+            print!("matrix progress {count}\n");
+        }
     }
     print!("RustLinux {count} checks: matrix passed\n");
     Ok(())

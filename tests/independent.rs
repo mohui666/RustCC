@@ -570,12 +570,30 @@ fn discard_unreachable_code_and_keep_callbacks() -> Result {
     .map_err(|e| e.message)?;
     assert_eq!(baseline, with_dead);
     let source = "static int f(int i){return i-4;} int (*callback)(int)=f;
-        int main(){int n=4;goto start;again:return callback(n);start:goto again;}";
+        int main(int argc,char **argv){int n=argc+3;goto start;again:return callback(n);start:goto again;}";
     let mut program = analyze(source).map_err(|e| e.message)?;
     program.optimize_size_and_calls();
-    assert_eq!(program.run().map_err(|e| e.message)?.0, 0);
-    let elf = program.executable(Target::Linux).map_err(|e| e.message)?;
-    assert!(elf.len() > baseline.len());
+    // Alignment padding can hide a retained function. Exercise the callback
+    // with different run-time arguments in the same executable.
+    let native = Target::NATIVE
+        .map(|target| program.executable(target))
+        .transpose()
+        .map_err(|e| e.message)?;
+    for args in [&[][..], &["extra", "arguments"][..]] {
+        let argv = std::iter::once("callback")
+            .chain(args.iter().copied())
+            .map(String::from)
+            .collect::<Vec<_>>();
+        let expected = args.len() as i32;
+        assert_eq!(
+            program.run_with_args(&argv).map_err(|e| e.message)?.0,
+            expected
+        );
+        if let Some(image) = &native {
+            let out = run_native("callback", image, args)?;
+            assert_eq!(out.status.code(), Some(expected));
+        }
+    }
     Ok(())
 }
 

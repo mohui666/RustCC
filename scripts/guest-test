@@ -64,11 +64,17 @@ command {rcc -std=c17 current.c -o rejected} {only -std=c23 is supported}
 command {rcc error.c -o bad} {error.c:2:12: error: undeclared variable 'missing'}
 command {rcc sieve.c -o sieve.c} {use a new filename}
 send "./check\r"
+# The timeout bounds a stalled batch, even as the full suite grows.
+set progress 0
 expect {
+    -re {matrix progress ([0-9]+)\r*\n} {
+        set progress $expect_out(1,string)
+        exp_continue
+    }
     -exact "matrix passed" {}
     -exact "matrix failed" {exit 1}
     -exact {rl:/home $ } {exit 1}
-    timeout {exit 1}
+    timeout {puts stderr "guest matrix timed out after $progress reported checks"; exit 1}
     eof {exit 1}
 }
 waitfor {rl:/home $ }

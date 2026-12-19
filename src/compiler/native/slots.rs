@@ -10,14 +10,14 @@ struct Variable {
     kind: Option<K>,
     count: usize,
     exclude: bool,
-    index: u8,
+    index: usize,
 }
 const NONE: u8 = 64;
 // Slot offsets are nonzero, because Function::slot allocates before
 // returning the offset. Remove this temporary marker before emission.
 pub(super) const REMOVED: Op = Addr(0);
 
-fn accesses(f: &Function) -> (Vec<(usize, K)>, Vec<u8>) {
+fn accesses(f: &Function) -> (Vec<(usize, K)>, BTreeMap<usize, Variable>) {
     let mut stats = BTreeMap::<usize, Variable>::new();
     for &op in &f.ops {
         match op {
@@ -32,7 +32,7 @@ fn accesses(f: &Function) -> (Vec<(usize, K)>, Vec<u8>) {
             _ => {}
         }
     }
-    let mut vars = Vec::with_capacity(64.min(stats.len()));
+    let mut vars = Vec::with_capacity(stats.len());
     let mut order = stats
         .iter_mut()
         .filter(|(_, v)| !v.exclude)
@@ -41,20 +41,10 @@ fn accesses(f: &Function) -> (Vec<(usize, K)>, Vec<u8>) {
         order.sort_unstable_by_key(|(s, v)| (core::cmp::Reverse(v.count), **s));
     }
     for (&s, v) in order {
-        v.index = vars.len() as u8;
-        if vars.len() < 64 {
-            vars.push((s, v.kind.unwrap()));
-        }
+        v.index = vars.len();
+        vars.push((s, v.kind.unwrap()));
     }
-    let index = f
-        .ops
-        .iter()
-        .map(|&op| match op {
-            Local(s, _) | Save(s, _) | Update(s, _, _) if !stats[&s].exclude => stats[&s].index,
-            _ => NONE,
-        })
-        .collect();
-    (vars, index)
+    (vars, stats)
 }
 
 fn edge(f: &Function, op: Op, incoming: &[u64], live: u64) -> u64 {
@@ -69,7 +59,11 @@ fn edge(f: &Function, op: Op, incoming: &[u64], live: u64) -> u64 {
 
 // Backwards fixed point. A deeply irreducible graph may take many
 // rounds. On reaching the budget leave the function unchanged.
-fn solve(f: &Function, ids: &[u8]) -> Option<Vec<u64>> {
+fn solve(
+    f: &Function,
+    ids: &[u8],
+    events: impl DoubleEndedIterator<Item = usize> + Clone,
+) -> Option<Vec<u64>> {
     let mut incoming = vec![0u64; f.labels];
     if f.labels == 0 {
         return Some(incoming);
@@ -77,7 +71,8 @@ fn solve(f: &Function, ids: &[u8]) -> Option<Vec<u64>> {
     for _ in 0..32 {
         let mut changed = false;
         let mut live = 0;
-        for (&op, &id) in f.ops.iter().zip(ids).rev() {
+        for i in events.clone().rev() {
+            let (op, id) = (f.ops[i], ids[i]);
             if id != NONE {
                 if matches!(op, Save(..)) {
                     live &= !(1 << id);
@@ -102,17 +97,113 @@ pub(super) fn compact(f: &mut Function) {
     if !f.ops.iter().any(|op| matches!(op, Save(..))) {
         return;
     }
-    let (vars, mut ids) = accesses(f);
-    forward(f, &mut ids, vars.len());
+    while compact_groups(f) {}
+}
+
+fn compact_groups(f: &mut Function) -> bool {
+    let (vars, stats) = accesses(f);
     if vars.is_empty() {
-        return;
+        return false;
     }
-    let Some(incoming) = solve(f, &ids) else {
+    let index = |op| match op {
+        Local(s, _) | Save(s, _) | Update(s, ..) if !stats[&s].exclude => Some(stats[&s].index),
+        _ => None,
+    };
+    let width = u64::BITS as usize;
+    let mut ids = vec![NONE; f.ops.len()];
+    if vars.len() <= width {
+        for (&op, id) in f.ops.iter().zip(&mut ids) {
+            if let Some(i) = index(op) {
+                *id = i as u8;
+            }
+        }
+        batch(f, &vars, &mut ids, 0..f.ops.len());
+    } else {
+        // A group only needs its own reads and writes plus control flow.
+        // Partition once, avoiding a full scan for every machine word in
+        // large straight-line functions. Never coalesce across groups.
+        let mut sites = vec![Vec::<(usize, u8)>::new(); vars.len().div_ceil(width)];
+        let mut edges = Vec::new();
+        for (pc, &op) in f.ops.iter().enumerate() {
+            if let Some(i) = index(op) {
+                sites[i / width].push((pc, (i % width) as u8));
+            } else if matches!(
+                op,
+                Label(_) | Jump(_) | Jz(_) | Dispatch(_) | Ret | RetCopy(_)
+            ) {
+                edges.push(pc);
+            }
+        }
+        let mut events = Vec::new();
+        for (chunk, refs) in vars.chunks(width).zip(sites) {
+            events.clear();
+            let mut flow = edges.iter().copied().peekable();
+            for &(pc, id) in &refs {
+                while flow.peek().is_some_and(|&j| j < pc) {
+                    events.push(flow.next().unwrap());
+                }
+                ids[pc] = id;
+                events.push(pc);
+            }
+            events.extend(flow);
+            batch(f, chunk, &mut ids, events.iter().copied());
+            for (pc, _) in refs {
+                ids[pc] = NONE;
+            }
+        }
+    }
+    cleanup(f);
+    // Arguments and addressable objects retain their original locations.
+    // Draw new offsets only from existing scalar slots, never from gaps
+    // that may belong to a record, an over-aligned object or VLA state.
+    let params = f.params.len() * 8;
+    let mut frame = params.max(f.round_slot);
+    let mut assigned = 0;
+    let mut free = stats
+        .iter()
+        .filter_map(|(&s, v)| (s > params && !v.exclude).then_some(s));
+    let mut slots = vec![0usize; vars.len()];
+    for op in &mut f.ops {
+        match op {
+            Local(s, _) | Save(s, _) | Update(s, ..) => {
+                let v = &stats[s];
+                if !v.exclude && *s > params {
+                    let dest = &mut slots[v.index];
+                    if *dest == 0 {
+                        *dest = free.next().unwrap();
+                        assigned += 1;
+                    }
+                    *s = *dest;
+                }
+                frame = frame.max(*s);
+            }
+            Addr(s) | Pair(_, s) | StackAlloc(s) | StackFree(s) | ZeroVla(s) => {
+                frame = frame.max(*s)
+            }
+            _ => {}
+        }
+    }
+    debug_assert!(frame <= f.frame);
+    f.frame = frame;
+    // If coalescing greatly reduced a large candidate set, the surviving
+    // groups may now fit together. Require geometric progress on each pass.
+    vars.len() > width && assigned + f.params.len() <= vars.len() / 2
+}
+
+fn batch(
+    f: &mut Function,
+    vars: &[(usize, K)],
+    ids: &mut [u8],
+    events: impl DoubleEndedIterator<Item = usize> + Clone,
+) {
+    forward(f, ids, vars.len(), events.clone());
+    let Some(incoming) = solve(f, ids, events.clone()) else {
         return;
     };
     let mut conflict = vec![0u64; vars.len()];
     let mut live = 0;
-    for (pc, &id) in ids.iter().enumerate().rev() {
+    for pc in events.clone().rev() {
+        let id = ids[pc];
         let op = f.ops[pc];
         if id == NONE {
             live = edge(f, op, &incoming, live);
@@ -162,7 +253,9 @@ pub(super) fn compact(f: &mut Function) {
             }
         }
     }
-    for (op, id) in f.ops.iter_mut().zip(ids) {
+    for i in events {
+        let op = &mut f.ops[i];
+        let id = ids[i];
         if id == NONE {
             continue;
         }
@@ -170,6 +263,9 @@ pub(super) fn compact(f: &mut Function) {
             *s = slot[id as usize];
         }
     }
+}
+
+fn cleanup(f: &mut Function) {
     let mut out = 0;
     for i in 0..f.ops.len() {
         let op = f.ops[i];
@@ -201,10 +297,16 @@ pub(super) fn compact(f: &mut Function) {
 // substituted throughout the function only when its source is immutable
 // and the destination has exactly one definition. Other facts expire at
 // the next join. Escaped variables are never assigned a candidate bit.
-fn forward(f: &mut Function, ids: &mut [u8], n: usize) {
+fn forward(
+    f: &mut Function,
+    ids: &mut [u8],
+    n: usize,
+    events: impl Iterator<Item = usize> + Clone,
+) {
     let mut written = 0u64;
     let mut repeated = 0u64;
-    for (&op, &id) in f.ops.iter().zip(ids.iter()) {
+    for i in events.clone() {
+        let (op, id) = (f.ops[i], ids[i]);
         if id != NONE && matches!(op, Save(..) | Update(..)) {
             let mask = 1u64 << id;
             repeated |= written & mask;
@@ -215,7 +317,7 @@ fn forward(f: &mut Function, ids: &mut [u8], n: usize) {
     let mut values = vec![None::<(Op, u8)>; n];
     let mut known = 0u64;
     let mut entry = true;
-    for i in 0..f.ops.len() {
+    for i in events {
         let op = f.ops[i];
         let id = ids[i];
         if id == NONE {
@@ -241,7 +343,9 @@ fn forward(f: &mut Function, ids: &mut [u8], n: usize) {
                 let source = ids[i - 1];
                 let value = match rhs {
                     Kst(x) => Some((Kst(k.normalize(x)), NONE)),
-                    Global(_) | Func(_) | Addr(_) if k.size() == 8 => Some((rhs, NONE)),
+                    Global(_) | Func(_) | Addr(_) if k.size() == 8 && rhs != REMOVED => {
+                        Some((rhs, NONE))
+                    }
                     Local(_, t)
                         if t == k && source != NONE && immutable & (1u64 << source) != 0 =>
                     {
@@ -259,6 +363,54 @@ fn forward(f: &mut Function, ids: &mut [u8], n: usize) {
             }
             Update(..) | Save(..) => known &= !mask,
             _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use alloc::{format, string::String};
+    use core::fmt::Write;
+
+    #[test]
+    fn overlapping_and_disjoint_lifetimes_across_words() {
+        for count in [63, 64, 65, 129, 271] {
+            let mut start = String::new();
+            let mut end = String::new();
+            let mut chain = String::new();
+            for i in 1..=count {
+                writeln!(start, "unsigned a{i}=s+{i}u; s^=a{i}*13u;").unwrap();
+                writeln!(end, "s=s*5u+a{i};").unwrap();
+                writeln!(chain, "unsigned b{i}=s+{i}u; s^=b{i}*13u;").unwrap();
+            }
+            let source = format!(
+                r#"
+                unsigned wide(unsigned s,unsigned n){{
+                    alignas(64) unsigned head[3]={{s,7,3}};
+                    unsigned v[n];v[0]=n;
+                    {start}
+                    unsigned *p=&a1;
+                    for (unsigned j=0;j<n;j++) {{
+                        if (j%3) *p+=head[j%3];
+                        else a1^=v[0]+j;
+                    }}
+                    {end}
+                    return s;
+                }}
+                unsigned narrow(unsigned s){{{chain}return s;}}
+                int main(void){{return (wide(79u,11u)^narrow(32u))&255u;}}
+            "#
+            );
+            let mut p = crate::analyze(&source).unwrap();
+            let expected = p.run().unwrap().0;
+            p.optimize_size_and_calls();
+            assert_eq!(p.run().unwrap().0, expected, "{count}");
+            let f = p.0.funcs.iter().find(|f| f.name == "narrow").unwrap();
+            assert!(
+                f.frame <= (f.params.len() + 3) * 8,
+                "{count} used {}",
+                f.frame
+            );
         }
     }
 }
