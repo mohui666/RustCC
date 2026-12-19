@@ -662,6 +662,15 @@ impl Encoder {
             }
             self.raw(&[0x0f, cc + 16, 0xc0 | r]);
             self.extend_reg(r, K::U8);
+        } else if d == 0
+            && matches!(b, B::Add | B::Sub | B::And | B::Or | B::Xor)
+            && let Some((n, label, jump)) = target(rest, 0x85)
+        {
+            // These operations set ZF for the complete result width.
+            // MUL and shifts (including a zero shift) need a fresh test.
+            self.raw(&[0x0f, jump]);
+            branches.push((self.hole(), label));
+            return Some(n);
         } else if k == K::I && !low_word(rest, d) {
             self.extend_reg(r, K::I);
         }
@@ -679,6 +688,13 @@ impl Encoder {
             offset: off,
             ..Operand::reg(base)
         }
+    }
+
+    pub(super) fn fixed_move(&mut self, n: usize) {
+        // An expression boundary may leave either pointer on the
+        // evaluation stack. Retain the same overlap guarantee here.
+        self.raw(&[0x5e, 0x5f, 0x57]);
+        self.fixed_aggregate(n, Operand::reg(7), Some(Operand::reg(6)));
     }
 
     // Small aggregate assignments have an evaluated destination as their

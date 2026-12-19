@@ -34,7 +34,7 @@ pub(super) struct Locals {
     extended: bool,
     narrow: [Option<K>; EXTENDED],
     pub(super) scratch: Vec<(usize, Option<K>)>,
-    pub(super) call_spills: Vec<(usize, u8)>,
+    pub(super) call_spills: Vec<(usize, [u8; 2])>,
 }
 
 impl Locals {
@@ -218,50 +218,45 @@ impl Locals {
         };
         let calls = super::super::slots::CallSites::new(
             f,
-            scored.iter().filter_map(|(key, _)| match key {
+            scored.iter().map(|(key, _)| match key {
                 Slot(s) => Some(*s),
                 _ => None,
             }),
             leaf,
             scratch,
         );
-        let mut candidates = Vec::new();
-        let mut next = 0;
-        for (key, c) in scored {
+        let plan = if leaf {
+            super::super::slots::Plan::default()
+        } else {
+            calls.plan(
+                scored.iter().map(|(key, c)| {
+                    let score = match key {
+                        Frame => usize::MAX / 2,
+                        Literal(_) => 3,
+                        _ => c.score,
+                    };
+                    (score, matches!(key, Slot(_)))
+                }),
+                limit,
+                TEMP.len(),
+                2,
+                |pc| weights.at_call(pc),
+            )
+        };
+        let mut regs = [0u8; 64];
+        for (i, (key, c)) in scored.into_iter().take(64).enumerate() {
             let kind = if c.mixed { None } else { c.written.or(c.kind) };
             if let Slot(s) = key
-                && !leaf
+                && plan.temporary & (1u64 << i) != 0
             {
-                let i = next;
-                next += 1;
-                if locals.registers.len() < limit
-                    && locals.scratch.len() < TEMP.len()
-                    && calls.free(i)
-                {
-                    locals.scratch.push((s, kind));
-                    continue;
-                }
-                if calls.available(i)
-                    && locals.registers.len() == limit
-                    && locals.scratch.len() < TEMP.len()
-                {
-                    candidates.push((c.score, i, s, kind));
-                }
-                if c.score < 3 {
-                    continue;
-                }
-            }
-            if locals.registers.len() < limit {
+                regs[i] = 1 << locals.scratch.len();
+                locals.scratch.push((s, kind));
+            } else if (leaf && i < limit) || plan.preserved & (1u64 << i) != 0 {
                 locals.narrow[locals.registers.len()] = kind;
                 locals.registers.push(key);
             }
         }
-        locals.call_spills = calls.assign(
-            candidates,
-            locals.scratch.len()..TEMP.len(),
-            |pc| weights.at_call(pc),
-            |_, s, kind| locals.scratch.push((s, kind)),
-        );
+        locals.call_spills = calls.spills(&regs);
         locals.frameless = leaf
             && excluded.is_empty()
             && slots <= 6

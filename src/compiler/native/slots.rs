@@ -157,13 +157,63 @@ impl Weights {
 #[derive(Default)]
 pub(super) struct CallSites {
     blocked: u64,
-    across: u64,
-    sites: Vec<(usize, u64)>,
+    sites: Vec<(usize, [u64; 2])>,
+}
+// Find the best assignment for each pair of register capacities.
+// Preserved registers cost a save and restore per function. Temporary
+// registers cost spills only where the value is live across a call.
+// Process capacities in reverse, so one input cannot claim two homes.
+#[derive(Default, Clone, Copy)]
+pub(super) struct Plan {
+    pub(super) preserved: u64,
+    pub(super) temporary: u64,
+    gain: usize,
 }
 impl CallSites {
+    pub(super) fn plan(
+        &self,
+        scores: impl Iterator<Item = (usize, bool)>,
+        saved: usize,
+        scratch: usize,
+        overhead: usize,
+        weight: impl Fn(usize) -> usize,
+    ) -> Plan {
+        let costs = self.costs(weight);
+        let mut plans = [[Plan::default(); 9]; 10];
+        for (i, (value, slot)) in scores.take(64).enumerate() {
+            let bit = 1u64 << i;
+            let benefit = value.saturating_sub(overhead);
+            let temp = if slot && self.blocked & bit == 0 {
+                value.saturating_sub(costs[i] + 2 * usize::from(costs[i] != 0))
+            } else {
+                0
+            };
+            if temp == 0 && benefit == 0 {
+                continue;
+            }
+            for s in (0..=saved).rev() {
+                for t in (0..=scratch).rev() {
+                    let mut p = plans[s][t];
+                    if s > 0 && benefit != 0 && plans[s - 1][t].gain + benefit > p.gain {
+                        p = plans[s - 1][t];
+                        p.gain += benefit;
+                        p.preserved |= bit;
+                    }
+                    if t > 0 && temp != 0 && plans[s][t - 1].gain + temp > p.gain {
+                        p = plans[s][t - 1];
+                        p.gain += temp;
+                        p.temporary |= bit;
+                    }
+                    plans[s][t] = p;
+                }
+            }
+        }
+        plans[saved][scratch]
+    }
+
     pub(super) fn new(
         f: &Function,
-        order: impl Iterator<Item = usize>,
+        order: impl Iterator<Item = Option<usize>>,
         leaf: bool,
         scratch: bool,
     ) -> Self {
@@ -181,7 +231,7 @@ impl CallSites {
         let index = order
             .take(u64::BITS as usize)
             .enumerate()
-            .map(|(i, s)| (s, i as u8))
+            .filter_map(|(i, s)| s.map(|s| (s, i as u8)))
             .collect::<BTreeMap<_, _>>();
         let ids = f
             .ops
@@ -201,72 +251,79 @@ impl CallSites {
             return unavailable();
         };
         let mut live = 0u64;
+        // Walk backwards from the next call in this basic block.
+        // An unmodified local already has a valid stack copy. If it
+        // is also unread between the calls, skip the reload as well.
+        let (mut clean, mut unread) = (0u64, 0u64);
         for (pc, (&op, &id)) in f.ops.iter().zip(&ids).enumerate().rev() {
             if id != NONE {
+                let bit = 1u64 << id;
+                unread &= !bit;
+                if !matches!(op, Local(..)) {
+                    clean &= !bit;
+                }
                 if matches!(op, Save(..)) {
-                    live &= !(1u64 << id);
+                    live &= !bit;
                 } else {
-                    live |= 1u64 << id;
+                    live |= bit;
                 }
             } else if matches!(op, Call(..) | Direct(..)) {
                 if live != 0 {
-                    result.across |= live;
-                    result.sites.push((pc, live));
+                    if let Some((_, masks)) = result.sites.last_mut() {
+                        masks[0] &= !(clean & live);
+                    }
+                    result.sites.push((pc, [live, live & !unread]));
                 }
+                clean = live;
+                unread = live;
             } else {
+                if matches!(
+                    op,
+                    Label(_) | Jz(_) | Jump(_) | Dispatch(_) | Ret | RetCopy(_)
+                ) {
+                    clean = 0;
+                    unread = 0;
+                }
                 live = edge(f, op, &incoming, live);
             }
         }
         result
     }
 
-    pub(super) fn available(&self, i: usize) -> bool {
-        i < 64 && self.blocked & (1u64 << i) == 0
-    }
-    pub(super) fn free(&self, i: usize) -> bool {
-        self.available(i) && self.across & (1u64 << i) == 0
+    fn costs(&self, weight: impl Fn(usize) -> usize) -> [usize; 64] {
+        let mut costs = [0usize; 64];
+        for &(pc, masks) in &self.sites {
+            let cost = weight(pc);
+            for mut live in masks {
+                while live != 0 {
+                    costs[live.trailing_zeros() as usize] += cost;
+                    live &= live - 1;
+                }
+            }
+        }
+        costs
     }
 
-    // Each live call site costs a store and a reload. Keep a small
-    // margin for address formation. The resulting register masks are
-    // in reverse PC order for the forward pass to consume from the end.
-    pub(super) fn assign<T>(
-        &self,
-        mut candidates: Vec<(usize, usize, usize, T)>,
-        registers: core::ops::Range<usize>,
-        weight: impl Fn(usize) -> usize,
-        mut assign: impl FnMut(usize, usize, T),
-    ) -> Vec<(usize, u8)> {
+    pub(super) fn spills(&self, reg_for: &[u8; 64]) -> Vec<(usize, [u8; 2])> {
         let mut plan = Vec::new();
-        if registers.is_empty() || candidates.is_empty() {
-            return plan;
-        }
-        let mut costs = [0usize; 64];
-        for &(pc, mut live) in &self.sites {
-            let cost = 2 * weight(pc);
-            while live != 0 {
-                costs[live.trailing_zeros() as usize] += cost;
-                live &= live - 1;
-            }
-        }
-        candidates.retain(|&(score, i, _, _)| costs[i] == 0 || score > costs[i] + 2);
-        candidates.sort_by_key(|&(score, i, _, _)| core::cmp::Reverse(score - costs[i]));
         let mut selected = 0u64;
-        let mut reg_for = [0u8; 64];
-        for (reg, (_, i, slot, kind)) in registers.zip(candidates) {
-            selected |= 1u64 << i;
-            reg_for[i] = 1u8 << reg;
-            assign(reg, slot, kind);
-        }
-        for &(pc, live) in &self.sites {
-            let mut active = live & selected;
-            let mut regs = 0;
-            while active != 0 {
-                regs |= reg_for[active.trailing_zeros() as usize];
-                active &= active - 1;
+        for (i, &r) in reg_for.iter().enumerate() {
+            if r != 0 {
+                selected |= 1u64 << i;
             }
-            if regs != 0 {
-                plan.push((pc, regs));
+        }
+        for &(pc, masks) in &self.sites {
+            let spills = masks.map(|live| {
+                let mut active = live & selected;
+                let mut regs = 0;
+                while active != 0 {
+                    regs |= reg_for[active.trailing_zeros() as usize];
+                    active &= active - 1;
+                }
+                regs
+            });
+            if spills != [0, 0] {
+                plan.push((pc, spills));
             }
         }
         plan
@@ -657,6 +714,53 @@ fn forward(
 mod tests {
     use alloc::{format, string::String};
     use core::fmt::Write;
+
+    #[test]
+    fn shared_spills_and_register_classes() {
+        use super::*;
+        let mut program = crate::analyze("int main(void){return 0;}").unwrap();
+        let f = &mut program.0.funcs[0];
+        let call = Op::direct(0, 0);
+        f.ops = vec![
+            call,
+            Pop,
+            call,
+            Pop,
+            Local(8, K::I),
+            Pop,
+            call,
+            Pop,
+            Update(8, K::I, 1),
+            call,
+            Pop,
+            Local(8, K::I),
+            Ret,
+        ];
+        let calls = CallSites::new(f, [Some(8), Some(16)].into_iter(), false, true);
+        // No reads before the second call. The third needs a reload,
+        // and only the fourth needs a new copy of the updated value.
+        assert_eq!(
+            calls.sites,
+            [(9, [1, 1]), (6, [0, 1]), (2, [0, 1]), (0, [1, 0])]
+        );
+        let plan = calls.plan([(12, true), (15, true)].into_iter(), 1, 1, 6, |_| 1);
+        assert_eq!((plan.preserved, plan.temporary), (1, 2));
+        // A branch cannot rely on the earlier call having executed.
+        f.labels = 1;
+        f.ops = vec![
+            Kst(0),
+            Jz(0),
+            call,
+            Pop,
+            Label(0),
+            call,
+            Pop,
+            Local(8, K::I),
+            Ret,
+        ];
+        let calls = CallSites::new(f, [Some(8)].into_iter(), false, true);
+        assert_eq!(calls.sites, [(5, [1, 1]), (2, [1, 1])]);
+    }
 
     #[test]
     fn overlapping_and_disjoint_lifetimes_across_words() {

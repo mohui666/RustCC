@@ -7,7 +7,7 @@ use alloc::collections::{BTreeMap, BTreeSet};
 #[derive(Default)]
 pub(super) struct Homes {
     slots: [usize; 8],
-    call_spills: Vec<(usize, u8)>,
+    call_spills: Vec<(usize, [u8; 2])>,
     frame: usize,
     kinds: [Option<K>; 8],
     pub(super) frameless: bool,
@@ -103,39 +103,37 @@ impl Encoder {
         self.homes.frameless =
             leaf && bad.is_empty() && total <= 4 && (f.params.is_empty() || self.register_params);
         self.homes.frame = frame;
-        let calls = slots::CallSites::new(f, order.iter().map(|x| x.0), leaf, scratch);
-        let mut candidates = Vec::new();
-        let (mut temp, mut keep) = (0, 4);
-        for (i, (slot, (k, score))) in order.into_iter().enumerate() {
-            let j = if temp < 4 && calls.free(i) && (keep < 8 || leaf) {
+        let calls = slots::CallSites::new(f, order.iter().map(|x| Some(x.0)), leaf, scratch);
+        let plan = calls.plan(
+            order.iter().map(|(_, (_, score))| (*score, true)),
+            if self.spare { 4 } else { 0 },
+            4,
+            6,
+            |_| 1,
+        );
+        let mut regs = [0u8; 64];
+        let (mut keep, mut temp) = (4, 0);
+        for (i, (slot, (k, _))) in order.into_iter().take(64).enumerate() {
+            let j = if plan.temporary & (1u64 << i) != 0 {
+                regs[i] = 1 << temp;
                 temp += 1;
                 temp - 1
-            } else if !leaf && self.spare && keep < 8 && score >= 7 {
+            } else if plan.preserved & (1u64 << i) != 0 {
                 keep += 1;
                 keep - 1
             } else {
-                if temp < 4 && calls.available(i) {
-                    candidates.push((score, i, slot, k));
-                }
                 continue;
             };
             self.homes.slots[j] = slot;
             self.homes.kinds[j] = Some(k);
         }
-        self.homes.call_spills = calls.assign(
-            candidates,
-            temp..4,
-            |_| 1,
-            |i, slot, k| {
-                self.homes.slots[i] = slot;
-                self.homes.kinds[i] = Some(k);
-            },
-        );
+        self.homes.call_spills = calls.spills(&regs);
     }
     pub(super) fn protect_call(&mut self, pc: usize, restore: bool) {
-        if let Some(&(site, mut regs)) = self.homes.call_spills.last()
+        if let Some(&(site, masks)) = self.homes.call_spills.last()
             && site == pc
         {
+            let mut regs = masks[usize::from(restore)];
             while regs != 0 {
                 let i = regs.trailing_zeros() as u8;
                 self.raw(&[0x4c, if restore { 0x8b } else { 0x89 }]);

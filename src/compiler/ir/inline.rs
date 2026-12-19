@@ -1,7 +1,7 @@
 //! Bounded IR inlining. Capture already evaluated arguments in reverse
 //! stack order. Only constants, addresses and stable scalar reads may be
 //! substituted directly into a reordered or repeated use.
-use super::{Function, K, Module, Op, Op::*};
+use super::{Bytes, Function, K, Module, Op, Op::*};
 use alloc::{boxed::Box, vec, vec::Vec};
 
 struct Body {
@@ -129,8 +129,63 @@ impl Context {
     }
 }
 
+// Lower fixed-size runtime operations before argument propagation can
+// obscure their bodies. Evaluate both addresses once. Copy reads all
+// source bytes before writing for this range, including for memmove.
+fn fixed_memory(functions: &mut [Function]) {
+    let operations = functions
+        .iter()
+        .map(|f| match f.ops.as_slice() {
+            [Local(8, _), Local(16, _), Local(24, _), Memory(op), Ret] if f.runtime => Some(*op),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    for f in functions {
+        let code = &mut f.ops;
+        let mut out = 0;
+        let mut input = 0;
+        while input < code.len() {
+            let i = input;
+            input += 1;
+            let op = code[i];
+            let kind = match op {
+                Direct(id, 3, _) => operations[id],
+                Memory(op) => Some(op),
+                _ => None,
+            };
+            if let Some(kind) = kind
+                && let [.., Kst(n @ 4..=96)] = code[..out]
+            {
+                match kind {
+                    Bytes::Copy | Bytes::Move => {
+                        code[out - 1] = Copy(n as usize);
+                        continue;
+                    }
+                    Bytes::Fill if out >= 2 && code[out - 2] == Kst(0) => {
+                        out -= 2;
+                        if matches!(code.get(i + 1), Some(Pop)) {
+                            input += 1;
+                        } else {
+                            code[out] = Dup;
+                            out += 1;
+                        }
+                        code[out] = Clear(n as usize);
+                        out += 1;
+                        continue;
+                    }
+                    _ => {}
+                }
+            }
+            code[out] = op;
+            out += 1;
+        }
+        code.truncate(out);
+    }
+}
+
 impl Module {
     pub(crate) fn inline_calls(&mut self) {
+        fixed_memory(&mut self.funcs);
         let mut uses = vec![0usize; self.funcs.len()];
         for op in self.funcs.iter().flat_map(|f| &f.ops) {
             if let Direct(id, ..) | Func(id) = *op {

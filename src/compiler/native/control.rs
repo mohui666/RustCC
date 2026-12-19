@@ -363,11 +363,19 @@ fn consume_at_edges(f: &mut Function, refs: &[usize]) {
         return;
     }
     let mut consumers = vec![None; refs.len()];
-    for pair in f.ops.windows(2) {
-        if let [Label(l), op @ (Save(..) | Pop | Ret)] = *pair
-            && refs[l] == 1
-        {
-            consumers[l] = Some(op);
+    for (pc, &op) in f.ops.iter().enumerate() {
+        if let Label(l) = op {
+            // Store conversion already discards the same high bits.
+            // Keep floating conversions and their exceptions in place.
+            consumers[l] = match f.ops[pc + 1..] {
+                [op @ (Save(..) | Pop | Ret), ..] => Some((op, 1)),
+                [Cast(a, b), op @ Save(_, k), ..]
+                    if !a.real() && !b.real() && !k.real() && k.size() <= b.size() =>
+                {
+                    Some((op, 2))
+                }
+                _ => None,
+            };
         }
     }
     let mut any = false;
@@ -391,16 +399,16 @@ fn consume_at_edges(f: &mut Function, refs: &[usize]) {
     let mut ops = old.into_iter();
     while let Some(op) = ops.next() {
         match op {
-            Jump(l) if let Some(action) = consumers[l] => {
+            Jump(l) if let Some((action, _)) = consumers[l] => {
                 f.ops.push(action);
                 if action != Ret {
                     f.ops.push(op);
                 }
             }
-            Label(l) if let Some(action) = consumers[l] => {
+            Label(l) if let Some((action, len)) = consumers[l] => {
                 // Keep the action for fallthrough. The other arm
                 // arrives just after it, or returns directly.
-                let next = ops.next();
+                let next = ops.nth(len - 1);
                 debug_assert_eq!(next, Some(action));
                 f.ops.push(action);
                 if action != Ret {

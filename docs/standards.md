@@ -931,5 +931,8 @@
 | scaling masked extractions across integer widths | 6.5.6, 6.5.8, 6.5.11 | run | PASS |
 | high bits and branch tests after integer promotion | 6.5.8, 6.5.11 | run | PASS |
 | an indexed argument can replace another parameter | 6.5.3.3, 6.5.17.2 | run | PASS |
+| overlapping constant block transfers with live arguments | 7.26.2.1, 7.26.2.3, 7.26.6.1 | run | PASS |
+| multiple paths assign a narrowed expression | 6.5.16, 6.5.17.2 | run | PASS |
+| use arithmetic flags after wrapping unsigned operations | 6.5.7, 6.8.5.2 | run | PASS |
 
-929 / 929 matched expectations.
+932 / 932 matched expectations.

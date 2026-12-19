@@ -754,6 +754,7 @@ impl Encoder {
                     self.int(n as i32);
                     self.raw(&[0xf3, 0xaa]);
                 }
+                Copy(n @ 4..=96) => self.fixed_move(n),
                 Copy(n) | RetCopy(n) => {
                     self.raw(&[0x5e]);
                     if matches!(op, Copy(_)) {

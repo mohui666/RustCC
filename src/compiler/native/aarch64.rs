@@ -533,9 +533,10 @@ impl Machine for Arm<'_> {
         }
     }
     fn protect_call(&mut self, pc: usize, restore: bool) {
-        if let Some(&(site, mut regs)) = self.locals.call_spills.last()
+        if let Some(&(site, masks)) = self.locals.call_spills.last()
             && site == pc
         {
+            let mut regs = masks[usize::from(restore)];
             while regs != 0 {
                 let i = regs.trailing_zeros();
                 let slot = self.locals.scratch[i as usize].0;
