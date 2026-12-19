@@ -370,7 +370,7 @@ impl Compiler {
         };
         self.runtime = true;
         let marker = 0u8;
-        self.begin_unit(pp::tokens(&definition.body, 0)?, &marker);
+        self.begin_unit(definition.tokens()?, &marker);
         let first = self.types.entries.len();
         let globals = self.globals.names.len();
         self.function(id, ty)?;

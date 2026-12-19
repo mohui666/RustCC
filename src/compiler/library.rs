@@ -3,12 +3,50 @@
 mod printf;
 use super::pp::{Word, tokens};
 use crate::Result;
-use alloc::borrow::Cow;
+use alloc::{borrow::Cow, string::String, vec::Vec};
+
 pub(super) struct Definition {
     pub name: &'static str,
-    pub body: Cow<'static, str>,
+    body: Body,
 }
-use alloc::{string::String, vec::Vec};
+
+// Keep the body compressed until its declaration has been processed.
+// The decoded source can be discarded as soon as it has been tokenized.
+enum Body {
+    Runtime(u32, u32),
+    Variant(Cow<'static, str>),
+}
+
+impl Definition {
+    pub fn tokens(self) -> Result<Vec<Word>> {
+        let body = match self.body {
+            Body::Runtime(start, end) => source(start, end),
+            Body::Variant(text) => text,
+        };
+        tokens(&body, 0)
+    }
+}
+
+#[cfg(not(target_os = "none"))]
+fn source(start: u32, end: u32) -> Cow<'static, str> {
+    let text = include_str!(concat!(env!("OUT_DIR"), "/library.bin"));
+    Cow::Borrowed(&text[start as usize..end as usize])
+}
+
+#[cfg(target_os = "none")]
+include!(concat!(env!("OUT_DIR"), "/dictionary.rs"));
+
+#[cfg(target_os = "none")]
+fn source(start: u32, end: u32) -> Cow<'static, str> {
+    let data = include_bytes!(concat!(env!("OUT_DIR"), "/library.bin"));
+    let bytes = &data[start as usize..end as usize];
+    let n = bytes.iter().map(|&x| DICTIONARY[x as usize].len()).sum();
+    let mut text = Vec::with_capacity(n);
+    for &b in bytes {
+        text.extend_from_slice(DICTIONARY[b as usize]);
+    }
+    Cow::Owned(String::from_utf8(text).unwrap())
+}
 
 pub fn header(name: &str) -> Option<&'static str> {
     macro_rules! h {
@@ -54,8 +92,9 @@ pub fn header(name: &str) -> Option<&'static str> {
 
 struct RuntimeFunction {
     name: &'static str,
-    decl: &'static str,
-    body: &'static str,
+    decl: u32,
+    body: u32,
+    end: u32,
     deps: &'static [usize],
 }
 include!(concat!(env!("OUT_DIR"), "/runtime.rs"));
@@ -222,32 +261,37 @@ pub fn select(units: &[Vec<Word>]) -> Result<(Vec<Word>, Vec<Definition>)> {
             || ["thrd_", "mtx_", "cnd_", "tss_"]
                 .iter()
                 .any(|p| f.name.starts_with(p));
-        declarations.push_str(f.decl);
+        declarations.push_str(&source(f.decl, f.body));
         declarations.push_str(";\n");
-        let (body, deps) = if console && f.name == "__rcc_output" {
-            CONSOLE_OUTPUT
+        let variant = if console && f.name == "__rcc_output" {
+            Some(CONSOLE_OUTPUT)
         } else if console && f.name == "__rcc_finish" {
-            CONSOLE_FINISH
+            Some(CONSOLE_FINISH)
         } else if literal && f.name == "printf" {
-            if console { CONSOLE_PRINTF } else { FAST_PRINTF }
+            Some(if console { CONSOLE_PRINTF } else { FAST_PRINTF })
         } else if simple_real && f.name == "snprintf" {
-            if decimal {
+            Some(if decimal {
                 DECIMAL_SNPRINTF
             } else {
                 FAST_SNPRINTF
-            }
-        } else {
-            (f.body, f.deps)
-        };
-        let specialized = if console && identical && f.name == "printf" {
-            format.and_then(|text| printf::specialize(text, body.len()))
+            })
         } else {
             None
         };
-        bodies.push(Definition {
-            name: f.name,
-            body: specialized.map_or(Cow::Borrowed(body), Cow::Owned),
-        });
+        let (body, deps) = if let Some((body, deps)) = variant {
+            let specialized = if console && identical && f.name == "printf" {
+                format.and_then(|text| printf::specialize(text, body.len()))
+            } else {
+                None
+            };
+            (
+                Body::Variant(specialized.map_or(Cow::Borrowed(body), Cow::Owned)),
+                deps,
+            )
+        } else {
+            (Body::Runtime(f.body, f.end), f.deps)
+        };
+        bodies.push(Definition { name: f.name, body });
         // Normal termination runs callbacks first, then closes every
         // open stream. Select this even for indirect calls from libc.
         if matches!(f.name, "__rcc_output" | "__rcc_attach" | "freopen") {

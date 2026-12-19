@@ -65,6 +65,12 @@ done
 step unicode ./scripts/unicode-test
 step corpus ./scripts/c-testsuite
 step libc-functional ./scripts/libc-test
+step libc-math ./scripts/libc-test --math
+if [[ -n ${RUSTCC_MPFR_SAMPLES:-} ]]; then
+    step mpfr ./scripts/mpfr-test "$RUSTCC_MPFR_SAMPLES"
+else
+    record mpfr SKIP
+fi
 step lua ./scripts/lua-test
 step sqlite ./scripts/sqlite-test
 step guest-sqlite ./scripts/guest-test --sqlite

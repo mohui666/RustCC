@@ -847,5 +847,12 @@
 | volatile and nonvolatile compound assignments | 6.5.17.3 | run | PASS |
 | large frame live across nonlocal return | 7.13.2.1 | run | PASS |
 | narrow read after same size cast | 6.3.1.3 | run | PASS |
+| inverse hyperbolic endpoints | 7.12.5.1+7.12.5.2+7.12.5.3 | run | PASS |
+| hyperbolic directed rounding | 7.12.5.4+7.12.5.5+7.12.5.6 | run | PASS |
+| error function series and tails | 7.12.8.1 | run | PASS |
+| complementary error function subnormal | 7.12.8.2 | run | PASS |
+| log gamma near both positive zeros | 7.12.8.3 | run | PASS |
+| gamma recurrence reflection and scaling | 7.12.8.4 | run | PASS |
+| gamma pole and domain exceptions | 7.12.8.3+7.12.8.4 | run | PASS |
 
-845 / 845 matched expectations.
+852 / 852 matched expectations.

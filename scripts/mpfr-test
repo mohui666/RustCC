@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Reference only. The program under test uses RustCC's headers, runtime,
+# generated code, and linker. Keep the two executables separate.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export LC_ALL=C
+samples=${1:-1024}
+if [[ $# -gt 1 || ! $samples =~ ^[1-9][0-9]{0,6}$ ]] || ((samples>1000000)); then
+    echo "usage: scripts/mpfr-test [samples per function and precision, 1..1000000]" >&2
+    exit 2
+fi
+if [[ -z ${RCC:-} ]]; then
+    cargo build --offline --locked --release
+    RCC=target/release/rcc
+fi
+mkdir -p target
+out=$(mktemp -d "$PWD/target/mpfr.XXXXXX")
+src=tests/numerical/elementary.c
+expected="$out/expected.bin"
+echo "target=$("$RCC" --target native --print-target) results=$out"
+if command -v pkg-config >/dev/null && pkg-config --exists 'mpfr >= 4.2'; then
+    read -r -a flags <<<"$(pkg-config --cflags --libs mpfr)"
+elif command -v brew >/dev/null; then
+    mpfr=$(brew --prefix mpfr)
+    gmp=$(brew --prefix gmp)
+    flags=("-I$mpfr/include" "-I$gmp/include" "-L$mpfr/lib" "-L$gmp/lib" -lmpfr -lgmp)
+else
+    flags=(-lmpfr -lgmp)
+fi
+"${CC:-cc}" -O2 -std=c17 -ffp-contract=off -DREFERENCE "$src" "${flags[@]}" -lm -o "$out/oracle"
+"$out/oracle" "$samples" >"$expected"
+for opt in 0 2; do
+    "$RCC" --target native "-O$opt" "$src" -o "$out/check-$opt"
+    if ! "$out/check-$opt" "$samples" <"$expected" >"$out/O$opt.log"; then
+        grep -E '^(FAIL |comparisons=)' "$out/O$opt.log" || :
+        exit 1
+    fi
+    printf 'O%d ' "$opt"
+    tail -n 1 "$out/O$opt.log"
+done
+rm "$expected"

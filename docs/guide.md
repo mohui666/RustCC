@@ -164,7 +164,7 @@ shutdown
 
 预处理器保留 `#pragma STDC FENV_ACCESS`、`#pragma STDC FENV_ROUND` 以及对应的 `_Pragma`。默认按动态环境舍入，默认访问状态为关闭。读取异常标志或切换动态方向的代码应先打开 `FENV_ACCESS`。静态方向作用于当前翻译单元或复合语句中的浮点字面量、算术、转换和标准指定的直接库调用。离开嵌套块会恢复外层方向。通过函数指针调用、给函数名加括号或取消宏定义后调用，使用动态方向。解释器用整数运算模拟 binary32、binary64 的基本运算和异常标志，机器码直接操作目标浮点环境。
 
-[标准库导出表](../src/libc/exports.tsv)按头文件划分作用域。[构建脚本](../scripts/build.rs)生成函数依赖表、位操作函数和泛型数学分派。编译时只选取源文件提到的函数及其传递依赖。
+[标准库导出表](../src/libc/exports.tsv)按头文件划分作用域。[构建脚本](../scripts/build.rs)生成函数依赖表、位操作函数和泛型数学分派。编译时只选取源文件提到的函数及其传递依赖。RustLinux 客体编译器的代码、只读数据和堆共用 2 MiB 的进程空间。[打包脚本](../scripts/pack.rs)按字节对压缩内嵌运行库，在构建时逐段核对原文，编译时只展开正在解析的声明或函数体。桌面宿主直接借用未压缩的源码切片。
 
 [初等函数](../src/libc/elementary.c)用两个双精度数保留主值与修正值。指数和对数先缩小自变量范围，最后按调用者的舍入方向合并并缩放，次正规数使用单独的舍入路径。[常量表生成器](../scripts/math_tables.rs)用整数定点运算生成计算所需的表，不调用宿主数学库。
 
@@ -173,6 +173,7 @@ cargo test --offline --locked
 ./scripts/certify
 ./scripts/libc-test
 ./scripts/libc-test --math
+./scripts/mpfr-test 1024
 ./scripts/sqlite-test
 ./scripts/guest-test --sqlite
 ./scripts/benchmark --sqlite
@@ -194,7 +195,9 @@ cargo test --offline --locked
 | [Lua](../scripts/lua-test) | 运行原始源码构建的解释器，在 Linux、macOS 和 Windows 上联合编译（Windows 选择 Lua 的 `LUA_ANSI` 配置），在 RustLinux 上运行逐文件编译并链接的 Lua 5.1.5。 |
 | [SQLite](../scripts/sqlite-test) | 原版合并源码用 `-O0` 联合编译、`-O2` 分离编译及链接。使用单线程 `SQLITE_OS_OTHER` 与[测试 VFS](../tests/sqlite.c)验证 4096 行内存数据库的查询、回滚、JSON 与完整性。RustLinux 在独立根盘副本上运行。此配置不覆盖磁盘数据库和动态扩展。 |
 
-数学检查单独运行 `./scripts/libc-test --math`，逐个编译和执行 168 个程序。保留上游各项判定阈值，记录退出状态、异常标志差异和以末位单位衡量的数值差异。输出位于 `target/libc-math.*/results.tsv` 和同目录的单项日志。测试有失败时脚本返回非零。依赖 XSI `signgam` 的驱动和非 ISO 函数未纳入。该项暂未计入 `scripts/certify` 的通过条件。
+数学检查由 `./scripts/certify` 调用。也可以运行 `./scripts/libc-test --math`，逐个编译和执行 168 个程序。保留上游各项判定阈值，记录退出状态、异常标志差异和以末位单位衡量的数值差异。输出位于 `target/libc-math.*/results.tsv` 和同目录的单项日志。测试有失败时脚本返回非零。依赖 XSI `signgam` 的驱动和非 ISO 函数未纳入。
+
+[`mpfr-test`](../scripts/mpfr-test) 使用 [GNU MPFR](https://www.mpfr.org/) 4.2 及以上版本生成独立参考结果。宿主需有 C 编译器、MPFR 和 GMP 开发文件。RustCC 分别以 `-O0`、`-O2` 编译[对照程序](../tests/numerical/elementary.c)，在四种舍入模式下检查 44 组函数的 `float` 和 `double` 返回值。比较时保留零的符号，NaN 只核对类别。参数指定每种函数和精度的输入数。设置 `RUSTCC_MPFR_SAMPLES` 可将此项加入认证，Linux x86-64 持续集成使用 1024。不同输入的逐位对照用于发现回归，覆盖范围受抽样限制。
 
 性能对照默认测试八个小型负载。`--sqlite` 增加同一配置的数据库负载，包含编译 SQLite 源码和测试主程序的成本。这个负载的运行时间与可执行文件体积仍有差距，需要独立核对。
 

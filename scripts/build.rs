@@ -1,4 +1,5 @@
 mod math_tables;
+mod pack;
 fn main() {
     // Generate the 70 addressable functions from the same operation table
     // used by the type-generic macros. Keep on-demand runtime selection.
@@ -340,14 +341,20 @@ fn main() {
     // Precompute the transitive callers so a reference from any runtime
     // body also keeps the general formatter, regardless of traversal order.
     let mut callers = vec![Vec::new(); indices.len()];
-    for (name, (decl, body)) in functions {
+    let parts = functions
+        .values()
+        .flat_map(|&(decl, body)| [decl, &body[decl.len()..]])
+        .collect::<Vec<_>>();
+    let offsets = pack::runtime(&dest, &parts);
+    for (name, (_, body)) in functions {
         let deps = dependencies(body, name);
-        let body = &body[decl.len()..];
+        let i = 2 * indices[name];
+        let (decl, body, end) = (offsets[i], offsets[i + 1], offsets[i + 2]);
         for &dep in &deps {
             callers[dep].push(indices[name]);
         }
         table.push_str(&format!(
-            "RuntimeFunction{{name:{name:?},decl:{decl:?},body:{body:?},deps:&{deps:?}}},\n"
+            "RuntimeFunction{{name:{name:?},decl:{decl},body:{body},end:{end},deps:&{deps:?}}},\n"
         ));
     }
     table.push_str("];");

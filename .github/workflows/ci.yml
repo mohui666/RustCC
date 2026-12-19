@@ -105,8 +105,10 @@ jobs:
         run: |
           rustup show
           sudo apt-get update -qq
-          sudo apt-get install -y clang llvm lld qemu-system-x86 expect time
+          sudo apt-get install -y clang llvm lld qemu-system-x86 expect time libmpfr-dev
       - name: Check Linux and RustLinux
+        env:
+          RUSTCC_MPFR_SAMPLES: 1024
         run: ./scripts/certify
       - run: tar -czf target/rcc.tar.gz -C target/release rcc
       - name: Compare verified executables on Linux

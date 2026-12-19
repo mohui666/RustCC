@@ -1703,30 +1703,6 @@ double __rcc_ipow(double x,double dx,long long n){
     return __rcc_finish_scaled(copysign(r,sign),sign<0?-dr:dr,re,env);
 }
 /*@*/
-double cosh(double x){
-    double a=fabs(x),t;
-    if(a>20)return __rcc_exp_scaled(a,-1);
-    if(a<0x1p-27)return 1;
-    t=expm1(a);
-    return 1+t*(t/(2*(1+t)));
-}
-/*@*/
-double sinh(double x){
-    double a=fabs(x),t;
-    if(a>20)return copysign(__rcc_exp_scaled(a,-1),x);
-    if(a<0x1p-27)return x;
-    t=expm1(a);
-    return copysign(0.5*(t+t/(1+t)),x);
-}
-/*@*/
-double tanh(double x){
-    double a=fabs(x),t;
-    if(a>20)return copysign(1,x);
-    if(a<0x1p-28)return x;
-    t=expm1(2*a);
-    return copysign(t/(t+2),x);
-}
-/*@*/
 time_t time(time_t *out){time_t v=__time();if(out)*out=v;return v;}
 /*@*/
 clock_t clock(void){return __clock();}
@@ -2507,12 +2483,6 @@ double scalbn(double x,int n){return ldexp(x,n);}
 /*@*/
 double scalbln(double x,long n){return ldexp(x,n>2100?2101:n< -2100?-2101:n);}
 /*@*/
-double asinh(double x){double a=fabs(x);return copysign(a>1e150?log(a)+0.6931471805599453:log1p(a+a*a/(1+hypot(1,a))),x);}
-/*@*/
-double acosh(double x){return x>1e150?log(x)+0.6931471805599453:log(x+sqrt(x-1)*sqrt(x+1));}
-/*@*/
-double atanh(double x){return 0.5*(log1p(x)-log1p(-x));}
-/*@*/
 double pown(double x,long long n){return __rcc_ipow(x,0,n);}
 /*@*/
 double powr(double x,double y){
@@ -3159,65 +3129,6 @@ float fmul(double x,double y){return ffma(x,y,__rcc_signbit(x)!=__rcc_signbit(y)
 float fdiv(double x,double y){return (float)(x/y);}
 /*@*/
 float fsqrt(double x){return (float)sqrt(x);}
-/*@*/
-double __rcc_erf(double x,int complement){
-    double a=fabs(x),s=1,t=1,v;
-    int n;
-    if(x!=x)return x;
-    if(a<1.5){
-        v=2*a*a;
-        for(n=3;n<101;n+=2){
-            t*=v/n;s+=t;
-            if(t<0x1p-56)break;
-        }
-        v=1.1283791670955125739*x*exp(-a*a)*s;
-        return complement?1-v:v;
-    }
-    if(a>=28)v=0;
-    else{
-        s=0;
-        for(n=a>5?30:128;n>0;n--)s=(0.5*n)/(a+s);
-        v=0.56418958354775628695*exp(-a*a)/(a+s);
-    }
-    return complement?(x<0?2-v:v):copysign(1-v,x);
-}
-/*@*/
-double erf(double x){return __rcc_erf(x,0);}
-/*@*/
-double erfc(double x){return __rcc_erf(x,1);}
-/*@*/
-double lgamma(double x){
-    double t,u,s,prod=1;
-    if(x!=x||fabs(x)==__rcc_inf)return fabs(x);
-    if(x==1||x==2)return 0;
-    if(x<=0){
-        if(x==floor(x)){__rcc_errno=34;return __rcc_inf;}
-        return 1.1447298858494001741-log(fabs(sinpi(x)))-lgamma(1-x);
-    }
-    while(x<10){prod*=x;x++;}
-    t=1/x;u=t*t;
-    s=-3617.0/122400;
-    s=1.0/156+s*u;s=-691.0/360360+s*u;s=1.0/1188+s*u;
-    s=-1.0/1680+s*u;s=1.0/1260+s*u;s=-1.0/360+s*u;s=1.0/12+s*u;
-    return (x-0.5)*log(x)-x+0.9189385332046727418+t*s-log(prod);
-}
-/*@*/
-double tgamma(double x){
-    double r=1;
-    if(x!=x||x==__rcc_inf)return x;
-    if(!x){__rcc_errno=34;return copysign(__rcc_inf,x);}
-    if(x==floor(x)){
-        if(x<0){__rcc_errno=33;return __rcc_nan;}
-        if(x>171){__rcc_errno=34;return __rcc_inf;}
-        while(x>1)r*=--x;
-        return r;
-    }
-    if(x==0.5)return 1.7724538509055160273;
-    if(x==-0.5)return -3.5449077018110320546;
-    r=exp(lgamma(x));
-    return x<0&&sinpi(x)<0?-r:r;
-}
-
 /*@*/
 void atomic_thread_fence(memory_order order){__rcc_atomic_fence();}
 /*@*/

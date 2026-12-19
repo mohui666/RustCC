@@ -69,15 +69,10 @@ double __rcc_small_product(double x,double a,double b,int env){
 /*@*/
 // x + dx = n*log(2) + j*log(2)/64 + r + dr, |r| <= log(2)/128.
 // The table stores 2^(j/64) as a leading value and a signed correction.
-double __rcc_exp_core(double x,double dx,int scale,int sub,int neg,int env){
+double __rcc_exp_pair(double x,double dx,int sub,double *low,int *exponent){
     const double *grid=__rcc_exp_grid;
     double p,r,dr,d,a,da,b,s,q,t,v,u;
     int k,n,j;
-    if(x>711||x< -746||(sub&&x< -40)){
-        __rcc_setfp(env);
-        if(sub&&x<0)return __rcc_tiny_step(-1,1);
-        return ldexp(1,x>0?2200:-2200);
-    }
     k=(int)(x*0x1.71547652b82fep+6+(x<0?-0.5:0.5));
     n=k>>6;j=2*(k&63);
     p=k*0x1.62e42fefa39efp-7;
@@ -104,6 +99,17 @@ double __rcc_exp_core(double x,double dx,int scale,int sub,int neg,int env){
     s=a+p;
     d+=__rcc_sum_error(a,p,s);
     v=s+d;d=__rcc_sum_error(s,d,v);
+    *low=d;*exponent=n;return v;
+}
+/*@*/
+double __rcc_exp_core(double x,double dx,int scale,int sub,int neg,int env){
+    double v,d;int n;
+    if(x>711||x< -746||(sub&&x< -40)){
+        __rcc_setfp(env);
+        if(sub&&x<0)return __rcc_tiny_step(-1,1);
+        return ldexp(neg?-1:1,x>0?2200:-2200);
+    }
+    v=__rcc_exp_pair(x,dx,sub,&d,&n);
     return __rcc_finish_scaled(neg?-v:v,neg?-d:d,n+scale,env);
 }
 /*@*/
@@ -595,3 +601,256 @@ double sinpi(double x){return __rcc_trig(x,0,1);}
 double cospi(double x){return __rcc_trig(x,1,1);}
 /*@*/
 double tanpi(double x){return __rcc_trig(x,2,1);}
+/*@*/
+double __rcc_hyperbolic(double x,int mode){
+    double a=fabs(x),t,dt,b,db,u,du,h,l;
+    int env,n,neg=x<0&&mode!=1;
+    if(x!=x)return x;
+    if(!a)return mode==1?1:x;
+    if(a==__rcc_inf)return mode==2?copysign(1,x):mode==1?a:x;
+    if(a<0x1p-29){
+        if(mode==1)return __rcc_tiny_step(1,1);
+        return __rcc_tiny_step(x,mode==2?x<0:x>0);
+    }
+    if(mode==2&&a>20)return __rcc_tiny_step(copysign(1,x),neg);
+    env=__rcc_eval_begin();
+    if(a>40)return __rcc_exp_core(a,0,-1,0,neg,env);
+    // Keep expm1 separate from its constant term to avoid cancellation
+    // near zero and avoid overflow from squaring exp(x).
+    t=__rcc_exp_pair(mode==2?2*a:a,0,1,&dt,&n);
+    t=ldexp(t,n);dt=ldexp(dt,n);
+    b=__rcc_add_pair(t,dt,mode==2?2:1,0,&db);
+    u=__rcc_div_pair(t,dt,b,db,&du);
+    if(mode==2){h=u;l=du;n=0;}
+    else if(mode==1){
+        h=__rcc_times_pair(t,dt,u,du,&l);
+        h=__rcc_add_pair(2,0,h,l,&l);n=-1;
+    }else{
+        h=__rcc_add_pair(t,dt,u,du,&l);n=-1;
+    }
+    return __rcc_finish_scaled(neg?-h:h,neg?-l:l,n,env);
+}
+/*@*/
+double sinh(double x){return __rcc_hyperbolic(x,0);}
+/*@*/
+double cosh(double x){return __rcc_hyperbolic(x,1);}
+/*@*/
+double tanh(double x){return __rcc_hyperbolic(x,2);}
+/*@*/
+double __rcc_log_extended(double x,double dx,double *lo){
+    double h,l;
+    h=__rcc_log_pair(x,&l);
+    return __rcc_add_pair(h,l,dx/x,0,lo);
+}
+/*@*/
+double __rcc_inverse_hyperbolic(double x,int mode){
+    double a=fabs(x),p,dp,s,ds,v,dv,h,l;
+    int env,neg=x<0;
+    if(x!=x)return x;
+    if((mode==1&&x<1)||(mode==2&&a>1))return __rcc_domain();
+    if(mode==2&&a==1){__rcc_errno=34;feraiseexcept(4);return copysign(__rcc_inf,x);}
+    if(mode==1&&x==1)return 0;
+    if(!a||a==__rcc_inf)return x;
+    if(a<0x1p-29)return __rcc_tiny_step(x,mode==2?x>0:x<0);
+    env=__rcc_eval_begin();
+    if(mode==2){
+        p=1+a;s=1-a;
+        v=__rcc_log_extended(p,__rcc_sum_error(1,a,p),&dv);
+        h=__rcc_log_extended(s,__rcc_sum_error(1,-a,s),&l);
+        h=__rcc_add_pair(v,dv,-h,-l,&l);
+    }else if(a>0x1p56){
+        h=__rcc_log_pair(a,&l);
+        h=__rcc_add_pair(h,l,0x1.62e42fefa39efp-1,0x1.abc9e3b39803fp-56,&l);
+    }else{
+        // When a is close to one, renormalize a*a-1 before the square
+        // root, so its correction is small relative to the difference.
+        p=a*a;dp=__rcc_product_error(a,a,p);
+        s=__rcc_add_pair(p,dp,mode?-1:1,0,&ds);
+        v=__rcc_sqrt_pair(s,ds,&dv);
+        h=__rcc_add_pair(a,0,v,dv,&l);
+        h=__rcc_log_extended(h,l,&l);
+    }
+    return __rcc_finish_scaled(neg?-h:h,neg?-l:l,mode==2?-1:0,env);
+}
+/*@*/
+double asinh(double x){return __rcc_inverse_hyperbolic(x,0);}
+/*@*/
+double acosh(double x){return __rcc_inverse_hyperbolic(x,1);}
+/*@*/
+double atanh(double x){return __rcc_inverse_hyperbolic(x,2);}
+/*@*/
+// The scaled complementary function E(x) = exp(x*x)*erfc(x) stays
+// well conditioned up to the last subnormal. Taylor terms at c=k/8
+// follow from E' = 2*x*E - 2/sqrt(pi).
+double __rcc_erf(double x,int complement){
+    const double *grid=__rcc_erfc_grid;
+    double c0=0x1.20dd750429b6dp+0,c1=0x1.1ae3a914fed8p-56;
+    double a=fabs(x),p,dp,s,ds,t,dt,u,du,v,dv,w,dw,z,r,h,l;
+    int mode,k,j,scale;
+    if(x!=x)return x+x;
+    if(!a)return complement?1:x;
+    if(a==__rcc_inf)return complement?(x<0?2:0):copysign(1,x);
+    if(a>=6){
+        if(!complement)return __rcc_tiny_step(copysign(1,x),x<0);
+        if(x<0)return __rcc_tiny_step(2,0);
+        if(a>27.5)return ldexp(1,-2200);
+    }
+    if(a<0x1p-56&&complement)return __rcc_tiny_step(1,x<0);
+    mode=__rcc_eval_begin();
+    if(a<0x1p-56)return __rcc_small_product(x,c0,c1,mode);
+    p=a*a;dp=__rcc_product_error(a,a,p);
+    if(a<0.0625){
+        // Integrate the series of exp(-x*x) directly near zero.
+        h=1;l=0;u=1;du=0;
+        for(j=1;j<=9;j++){
+            t=__rcc_times_pair(u,du,-p,-dp,&dt);
+            u=__rcc_div_pair(t,dt,j,0,&du);
+            t=__rcc_div_pair(u,du,2*j+1,0,&dt);
+            h=__rcc_add_pair(h,l,t,dt,&l);
+        }
+        t=__rcc_times_pair(x,0,c0,c1,&dt);
+        h=__rcc_times_pair(h,l,t,dt,&l);
+        if(complement)h=__rcc_add_pair(1,0,-h,-l,&l);
+        return __rcc_finish_scaled(h,l,0,mode);
+    }
+    k=(int)(a*8+0.5);r=a-k*0.125;
+    u=grid[2*k];du=grid[2*k+1];w=u;dw=du;
+    if(r){
+        s=2*r*r;ds=__rcc_product_error(2*r,r,s);
+        z=0.25*k*r;
+        t=__rcc_times_pair(z,0,u,du,&dt);
+        v=__rcc_times_pair(-r,0,c0,c1,&dv);
+        v=__rcc_add_pair(t,dt,v,dv,&dv);
+        w=__rcc_add_pair(w,dw,v,dv,&dw);
+        for(j=2;j<=18;j++){
+            t=__rcc_times_pair(s,ds,u,du,&dt);
+            h=__rcc_times_pair(z,0,v,dv,&l);
+            t=__rcc_add_pair(t,dt,h,l,&dt);
+            u=v;du=dv;
+            v=__rcc_div_pair(t,dt,j,0,&dv);
+            v=__rcc_add_pair(v,dv,0,0,&dv);
+            w=__rcc_add_pair(w,dw,v,dv,&dw);
+        }
+    }
+    h=__rcc_exp_pair(-p,-dp,0,&l,&scale);
+    h=__rcc_times_pair(h,l,w,dw,&l);
+    if(complement&&x>0)return __rcc_finish_scaled(h,l,scale,mode);
+    h=__rcc_add_pair(complement?2:1,0,-ldexp(h,scale),-ldexp(l,scale),&l);
+    if(!complement&&x<0){h=-h;l=-l;}
+    return __rcc_finish_scaled(h,l,0,mode);
+}
+/*@*/
+double erf(double x){return __rcc_erf(x,0);}
+/*@*/
+double erfc(double x){return __rcc_erf(x,1);}
+/*@*/
+// Keep the zero of ln Gamma at 1 or 2 explicit when the leading
+// digits of the Stirling approximation would otherwise cancel.
+double __rcc_gamma_near(double u,double *low){
+    const double *grid=__rcc_gamma_grid;
+    double h=grid[22],l=grid[23];
+    int i;
+    for(i=20;i>=0;i-=2){
+        h=__rcc_times_pair(h,l,u,0,&l);
+        h=__rcc_add_pair(h,l,grid[i],grid[i+1],&l);
+    }
+    return __rcc_times_pair(h,l,u,0,low);
+}
+/*@*/
+// Shift the positive argument to [16,+inf), carrying the product of
+// the recurrence factors and the exact fractional part of every shift.
+double __rcc_gamma_pos(double x,double dx,double *low){
+    const double *grid=__rcc_gamma_grid;
+    double h,l,p=1,dp=0,t,dt,w,dw,u,du,y,dy;
+    int i;
+    while(x<16){
+        p=__rcc_times_pair(p,dp,x,dx,&dp);
+        p=__rcc_add_pair(p,dp,0,0,&dp);
+        x=__rcc_add_pair(x,dx,1,0,&dx);
+    }
+    w=__rcc_log_extended(x,dx,&dw);
+    y=__rcc_add_pair(x,dx,-0.5,0,&dy);
+    h=__rcc_times_pair(y,dy,w,dw,&l);
+    h=__rcc_add_pair(h,l,-x,-dx,&l);
+    h=__rcc_add_pair(h,l,0x1.d67f1c864beb5p-1,-0x1.65b5a1b7ff5dfp-55,&l);
+    u=__rcc_div_pair(1,0,x,dx,&du);
+    t=__rcc_times_pair(u,du,u,du,&dt);
+    w=grid[50];dw=grid[51];
+    for(i=48;i>=24;i-=2){
+        w=__rcc_times_pair(w,dw,t,dt,&dw);
+        w=__rcc_add_pair(w,dw,grid[i],grid[i+1],&dw);
+    }
+    w=__rcc_times_pair(w,dw,u,du,&dw);
+    h=__rcc_add_pair(h,l,w,dw,&l);
+    if(p!=1||dp){
+        w=__rcc_log_extended(p,dp,&dw);
+        h=__rcc_add_pair(h,l,-w,-dw,&l);
+    }
+    *low=l;return h;
+}
+/*@*/
+double __rcc_gamma(double x,int logarithm){
+    double a=fabs(x),h,l,t,dt,r,dr,s,ds,c,dc;
+    int env,neg=0,k;
+    if(x!=x)return x+x;
+    if(a==__rcc_inf)return logarithm||x>0?a:__rcc_domain();
+    if(!a||(x<0&&x==trunc(x))){
+        if(!logarithm&&a)return __rcc_domain();
+        __rcc_errno=34;feraiseexcept(4);
+        return logarithm?__rcc_inf:copysign(__rcc_inf,x);
+    }
+    if(x==1||x==2)return logarithm?0:1;
+    if(!logarithm){
+        if(x>=172)return ldexp(1,2200);
+        if(x< -185)return ldexp(fmod(a,2)<1?-1:1,-2200);
+        if(x>0&&x<=23&&x==trunc(x)){
+            h=1;while(x>1)h*=--x;
+            return h;
+        }
+    }
+    env=__rcc_eval_begin();
+    if(x>=0x1p100){
+        t=__rcc_log_pair(x,&dt);
+        t=__rcc_add_pair(t,dt,-1,0,&dt);
+        h=__rcc_times_pair(frexp(x,&k),0,t,dt,&l);
+        return __rcc_finish_scaled(h,l,k,env);
+    }
+    if(!logarithm&&a<0x1p-70){
+        // For tiny x the constant term -gamma can still decide the
+        // rounding direction of an exact reciprocal.
+        h=__rcc_div_pair(1,0,frexp(x,&k),0,&l);
+        if(k>=-105)l-=ldexp(0x1.2788cfc6fb619p-1,k);
+        else if(!l)l=-0x1p-110;
+        return __rcc_finish_scaled(h,l,-k,env);
+    }
+    if(a<0x1p-8){
+        neg=x<0;
+        t=__rcc_log_pair(a,&dt);
+        h=__rcc_gamma_near(x,&l);
+        h=__rcc_add_pair(h,l,-t,-dt,&l);
+    }else if(fabs(x-1)<0x1p-8)h=__rcc_gamma_near(x-1,&l);
+    else if(fabs(x-2)<0x1p-8){
+        h=__rcc_gamma_near(x-2,&l);
+        t=__rcc_log_pair(x-1,&dt);
+        h=__rcc_add_pair(h,l,t,dt,&l);
+    }else if(x>0)h=__rcc_gamma_pos(x,0,&l);
+    else{
+        // Reflection about 1/2. Reduce in half turns for a precise
+        // log(abs(sin(pi*x))) even one ulp from a negative integer.
+        r=fmod(a,2);neg=r<1;
+        k=(int)(2*r+0.5);r-=0.5*k;
+        r=__rcc_times_pair(fabs(r),0,0x1.921fb54442d18p+1,0x1.1a62633145c07p-53,&dr);
+        __rcc_sincos(r,dr,&s,&ds,&c,&dc);
+        t=k&1?__rcc_log_extended(c,dc,&dt):__rcc_log_extended(s,ds,&dt);
+        h=__rcc_add_pair(0x1.250d048e7a1bdp+0,0x1.7abf2ad8d5088p-57,-t,-dt,&l);
+        r=a+1;dr=__rcc_sum_error(a,1,r);
+        t=__rcc_gamma_pos(r,dr,&dt);
+        h=__rcc_add_pair(h,l,-t,-dt,&l);
+    }
+    if(logarithm)return __rcc_finish_scaled(h,l,0,env);
+    return __rcc_exp_core(h,l,0,0,neg,env);
+}
+/*@*/
+double lgamma(double x){return __rcc_gamma(x,1);}
+/*@*/
+double tgamma(double x){return __rcc_gamma(x,0);}

@@ -1476,7 +1476,12 @@ impl Compiler {
         if self.runtime
             && matches!(
                 name.as_str(),
-                "__rcc_exp_grid" | "__rcc_log_grid" | "__rcc_atan_grid" | "__rcc_trig_grid"
+                "__rcc_exp_grid"
+                    | "__rcc_log_grid"
+                    | "__rcc_atan_grid"
+                    | "__rcc_trig_grid"
+                    | "__rcc_erfc_grid"
+                    | "__rcc_gamma_grid"
             )
         {
             let data: &[u8] = match name.as_str() {
@@ -1484,6 +1489,8 @@ impl Compiler {
                 "__rcc_log_grid" => include_bytes!(concat!(env!("OUT_DIR"), "/log-grid.bin")),
                 "__rcc_atan_grid" => include_bytes!(concat!(env!("OUT_DIR"), "/atan-grid.bin")),
                 "__rcc_trig_grid" => include_bytes!(concat!(env!("OUT_DIR"), "/trig-grid.bin")),
+                "__rcc_erfc_grid" => include_bytes!(concat!(env!("OUT_DIR"), "/erfc-grid.bin")),
+                "__rcc_gamma_grid" => include_bytes!(concat!(env!("OUT_DIR"), "/gamma-grid.bin")),
                 _ => unreachable!(),
             };
             let p = self.module.data(data);

@@ -165,7 +165,9 @@ fn encode<F: core::borrow::Borrow<Function>>(
         if !live[id] {
             continue;
         }
-        if e.target == Target::RustLinux && e.bytes.len() >= 16 * 1024 {
+        // Vec doubles when it grows. End a chunk after two pages so
+        // the next small function rarely needs a contiguous 32 KiB.
+        if e.target == Target::RustLinux && e.bytes.len() >= 2 * e.target.page() {
             chunks.push(&mut e);
         }
         starts[id] = chunks.offset + e.bytes.len();
