@@ -114,7 +114,7 @@ impl Program {
             .map(|(id, func)| {
                 let n = func.params;
                 let end = func.ops.iter().position(|x| matches!(x, Ret))?;
-                if func.volatile || end < n || end > 12 {
+                if func.volatile || func.returns_record || end < n || end > 14 {
                     return None;
                 }
                 let (args, body) = func.ops[..end].split_at(n);
@@ -130,10 +130,20 @@ impl Program {
                 if func.runtime && uses[id] == 1 && matches!(body, [Memory(_)]) {
                     return Some((n, body.to_vec()));
                 }
-                if !body
-                    .iter()
-                    .all(|op| matches!(op, Kst(_) | Bin(..) | Immediate(..) | Cast(..)))
-                {
+                if !body.iter().all(|op| {
+                    matches!(
+                        op,
+                        Kst(_)
+                            | Bin(..)
+                            | Immediate(..)
+                            | Cast(..)
+                            | Load(_)
+                            | Offset(_)
+                            | Global(_)
+                            | LeadingZeros
+                            | SquareRoot
+                    )
+                }) {
                     return None;
                 }
                 Some((n, body.to_vec()))

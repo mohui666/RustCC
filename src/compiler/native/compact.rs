@@ -92,7 +92,7 @@ use crate::compiler::ir::Op;
 // x86 condition codes for a true comparison. Inverting bit zero branches
 // on the false result, matching Jz. The floating-point path also needs
 // unordered handling and stays in the general encoder.
-fn condition(op: B, unsigned: bool) -> Option<u8> {
+pub(super) fn condition(op: B, unsigned: bool) -> Option<u8> {
     Some(match op {
         B::Eq => 0x84,
         B::Ne => 0x85,
@@ -107,7 +107,7 @@ fn condition(op: B, unsigned: bool) -> Option<u8> {
         _ => return None,
     })
 }
-fn target(ops: &[Op], cc: u8) -> Option<(usize, usize, u8)> {
+pub(super) fn target(ops: &[Op], cc: u8) -> Option<(usize, usize, u8)> {
     match *ops {
         [Jz(label), ..] => Some((1, label, cc ^ 1)),
         [Kst(0), Bin(B::Eq, K::UL), Jz(label), ..] => Some((3, label, cc)),
@@ -146,6 +146,12 @@ impl Encoder {
         ops: &[Op],
         branches: &mut Vec<(usize, usize)>,
     ) -> Option<usize> {
+        // These forms read the backing frame directly.
+        if matches!(ops.first(),Some(Local(s,_)) if self.homes.get(*s).is_some())
+            || matches!(ops.get(1),Some(Local(s,_)) if self.homes.get(*s).is_some())
+        {
+            return None;
+        }
         let (n, label, cc) = match *ops {
             [Local(slot, k), Kst(x), Bin(b, t), ref rest @ ..]
                 if !k.real()
@@ -192,7 +198,7 @@ impl Encoder {
         let [Addr(slot), Kst(x), Store(k), Pop, ..] = *ops else {
             return false;
         };
-        if k.size() == 8 && i32::try_from(x).is_err() {
+        if self.homes.get(slot).is_some() || k.size() == 8 && i32::try_from(x).is_err() {
             return false;
         }
         self.width_prefix(k);
@@ -225,6 +231,12 @@ impl Encoder {
             self.bytes.pop();
         } else {
             self.raw(&[0x58]);
+        }
+        if let Addr(slot) = address
+            && let Some(r) = self.homes.get(slot)
+        {
+            self.set_home(r, k);
+            return;
         }
         self.width_prefix(k);
         self.raw(&[if k.size() == 1 { 0x88 } else { 0x89 }]);
@@ -270,31 +282,11 @@ impl Encoder {
         self.raw(&[0x50]);
         true
     }
-    pub(super) fn postfix_update(&mut self, ops: &[Op]) -> bool {
-        let [
-            Addr(slot),
-            Dup,
-            Load(k),
-            Dup,
-            Rot,
-            Swap,
-            Immediate(b, t, x),
-            Store(to),
-            Pop,
-            ..,
-        ] = *ops
-        else {
-            return false;
-        };
-        if k != t || k != to || !matches!(b, B::Add | B::Sub) || b == B::Sub && x == i32::MIN {
-            return false;
-        }
-        self.load(k, Some(slot));
-        self.update(slot, k, if b == B::Add { x } else { -x });
-        self.raw(&[0x50]);
-        true
-    }
     pub(super) fn update(&mut self, slot: usize, k: K, delta: i32) {
+        if let Some(r) = self.homes.get(slot) {
+            self.update_home(r, k, delta);
+            return;
+        }
         self.width_prefix(k);
         if matches!(delta, 1 | -1) {
             self.raw(&[if k.size() == 1 { 0xfe } else { 0xff }]);
@@ -341,7 +333,8 @@ impl Encoder {
             _ => return None,
         };
         match rhs {
-            Local(_, s) if s.size() >= t.size() && !s.real() => {}
+            Local(slot, s)
+                if self.homes.get(slot).is_none() && s.size() >= t.size() && !s.real() => {}
             Kst(x) if t.size() == 4 || i32::try_from(x).is_ok() => {}
             _ => return None,
         }

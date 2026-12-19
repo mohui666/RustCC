@@ -18,6 +18,25 @@ impl Encoder {
                     && id != m.main
                     && Some(id) != m.finish
                     && f.params <= 6
+                    && (self.target.arch != Architecture::X86_64
+                        || (f.params <= 4
+                            && !self.cooperative
+                            && !f.volatile
+                            && !f.ops.iter().any(|op| {
+                                matches!(
+                                    op,
+                                    Direct(..)
+                                        | Call(..)
+                                        | Trap(_)
+                                        | Atomic(_)
+                                        | ThreadLocal
+                                        | StackAlloc(_)
+                                        | StackFree(_)
+                                        | ZeroVla(_)
+                                        | Va
+                                        | Pair(..)
+                                )
+                            })))
                     && !f.returns_record
                     && !self.variadic[id]
             })

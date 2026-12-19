@@ -459,8 +459,14 @@ impl Function {
                 }
                 // A same-width signedness change can use the extending
                 // load itself. Volatile accesses must keep their width.
+                // Inlining consumes the parameter loads themselves, so an
+                // explicit conversion of an argument must stay in its body.
                 (Cast(a, b), [.., Local(slot, k)])
-                    if *k == a && !a.real() && !b.real() && a.size() == b.size() =>
+                    if *slot > self.params * 8
+                        && *k == a
+                        && !a.real()
+                        && !b.real()
+                        && a.size() == b.size() =>
                 {
                     let v = Local(*slot, b);
                     out.pop();
@@ -553,6 +559,55 @@ impl Function {
                     }) =>
                 {
                     code.push(Update(*n, *k, delta));
+                    input = rest;
+                }
+                [
+                    Addr(n),
+                    Dup,
+                    Load(k),
+                    Dup,
+                    Rot,
+                    Swap,
+                    Kst(step),
+                    Bin(b, t),
+                    Store(dst),
+                    Pop,
+                    rest @ ..,
+                ] if !self.volatile
+                    && k == t
+                    && t == dst
+                    && !k.real()
+                    && matches!(b, B::Add | B::Sub)
+                    && let Ok(delta) = i32::try_from(if *b == B::Add {
+                        *step
+                    } else {
+                        step.wrapping_neg()
+                    }) =>
+                {
+                    // Postfix use keeps the old value. Use the same update
+                    // instruction as a discarded prefix expression.
+                    code.push(Local(*n, *k));
+                    code.push(Update(*n, *k, delta));
+                    input = rest;
+                }
+                [
+                    Dup,
+                    Rot,
+                    Swap,
+                    Kst(step),
+                    Bin(b, t),
+                    Store(dst),
+                    Pop,
+                    Pop,
+                    rest @ ..,
+                ] if t == dst
+                    && !t.real()
+                    && matches!(b, B::Add | B::Sub)
+                    && let Ok(delta) = i32::try_from(*step) =>
+                {
+                    // A discarded postfix on an indirect lvalue needs
+                    // exactly one read and one write, with no rotated copy.
+                    code.extend([Immediate(*b, *t, delta), Store(*t), Pop]);
                     input = rest;
                 }
                 // The duplicated address in a compound assignment is

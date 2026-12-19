@@ -7,6 +7,8 @@ mod atomic;
 mod bytes;
 mod compact;
 mod darwin;
+mod expression;
+mod homes;
 mod loops;
 mod mach;
 #[cfg(not(target_os = "none"))]
@@ -49,6 +51,8 @@ struct Encoder {
     register_params: bool,
     incoming: usize,
     result_slot: usize,
+    homes: homes::Homes,
+    spare: bool,
 }
 pub fn emit(m: &Module, target: Target) -> Result<Vec<u8>> {
     let (encoder, live) = prepare(m, target)?;
@@ -84,6 +88,8 @@ fn prepare(m: &Module, target: Target) -> Result<(Encoder, Vec<bool>)> {
             .collect(),
         incoming: 0,
         result_slot: 0,
+        homes: homes::Homes::default(),
+        spare: false,
     };
     // A final image has no external callers. Startup, the finalizer
     // and every address taken by a live function are roots. Relocatable
@@ -114,8 +120,9 @@ fn prepare(m: &Module, target: Target) -> Result<(Encoder, Vec<bool>)> {
             }
         }
     }
-    if target.arch != Architecture::X86_64 {
-        e.select_calls(m, &live);
+    e.select_calls(m, &live);
+    if target.arch == Architecture::X86_64 {
+        e.spare = homes::Homes::available(m, &live);
     }
     Ok((e, live))
 }
@@ -405,10 +412,21 @@ impl Encoder {
         if self.target.arch == Architecture::Aarch64 {
             return aarch64::function(self, f);
         }
+        if self.register_params && f.runtime {
+            let bytes = match f.ops.as_slice() {
+                [Local(8, _), Memory(Bytes::Length), Ret] => Some(Bytes::Length),
+                [Local(8, _), Local(16, _), Local(24, _), Memory(op), Ret] => Some(*op),
+                _ => None,
+            };
+            if let Some(op) = bytes {
+                self.byte_entry(op);
+                return Ok(());
+            }
+        }
         let varargs = f.ops.iter().any(|op| matches!(op, Va));
         // Fixed-arity calls already own writable argument slots above RBP.
         // Only variadic calls need the runtime count to find those slots.
-        self.incoming = if f.variadic || varargs {
+        self.incoming = if f.variadic || varargs || self.register_params {
             0
         } else {
             f.params * 8
@@ -416,14 +434,20 @@ impl Encoder {
         self.result_slot = usize::from(f.returns_record) * 8;
         let frame = f.frame - self.incoming + if varargs { 8 } else { 0 };
         let va = -(frame as i32);
-        self.raw(&[0x55, 0x48, 0x89, 0xe5]);
-        if frame > 0 && frame <= 127 {
-            self.raw(&[0x48, 0x83, 0xec, frame as u8]);
-        } else if frame > 0 {
-            self.raw(&[0x48, 0x81, 0xec]);
-            self.int(frame as i32);
+        self.prepare_homes(f, frame);
+        if !self.homes.frameless {
+            self.raw(&[0x55, 0x48, 0x89, 0xe5]);
+            if frame > 0 && frame <= 127 {
+                self.raw(&[0x48, 0x83, 0xec, frame as u8]);
+            } else if frame > 0 {
+                self.raw(&[0x48, 0x81, 0xec]);
+                self.int(frame as i32);
+            }
         }
-        if self.incoming == 0 && (f.params != 0 || varargs) {
+        self.enter_homes(f);
+        if self.register_params {
+            self.register_inputs(f.params);
+        } else if self.incoming == 0 && (f.params != 0 || varargs) {
             // R10 carries argc. RCX addresses the first actual argument.
             self.raw(&[0x4a, 0x8d, 0x4c, 0xd5, 8]);
             for i in 0..f.params {
@@ -477,10 +501,9 @@ impl Encoder {
                 continue;
             }
             if let Local(slot, K::L | K::UL | K::D) = op
-                && let [_, next, rest @ ..] = &f.ops[pc..]
-                && (matches!(next, Direct(..) | Call(..) | Dup | Jump(_) | Label(_))
-                    || matches!(next, Addr(_) | Global(_) | Kst(_) | Local(..) | Func(_))
-                        && !matches!(rest.first(), Some(Bin(..))))
+                && self.homes.get(slot).is_none()
+                && let [_, next, ..] = &f.ops[pc..]
+                && (matches!(next, Direct(..) | Call(..) | Jump(_) | Label(_)))
             {
                 // PUSH qword ptr [rbp + disp] when the next instruction
                 // requires an actual stack operand instead of RAX.
@@ -488,21 +511,6 @@ impl Encoder {
                 self.frame_operand(slot, 6);
                 pc += 1;
                 top_in_rax = false;
-                continue;
-            }
-            if matches!(op, Addr(_)) && self.postfix_update(&f.ops[pc..]) {
-                pc += 9;
-                top_in_rax = true;
-                continue;
-            }
-            if let Global(base) = op
-                && let Some(&Load(k)) = f.ops.get(pc + 1)
-            {
-                self.load_opcode(k);
-                self.rip_operand(base);
-                self.raw(&[0x50]);
-                top_in_rax = true;
-                pc += 2;
                 continue;
             }
             if matches!(op, Addr(_) | Global(_)) && destination.is_none() {
@@ -535,6 +543,12 @@ impl Encoder {
                 top_in_rax = false;
                 continue;
             }
+            let end = destination.map_or(f.ops.len(), |(stop, _, _)| stop);
+            if let Some((n, top)) = self.expression(&f.ops[pc..end], top_in_rax, &mut branches) {
+                pc += n;
+                top_in_rax = top;
+                continue;
+            }
             pc += 1;
             // Eliminate adjacent push/pop pairs without moving values across
             // labels or other control-flow boundaries.
@@ -556,18 +570,7 @@ impl Encoder {
             }
             top_in_rax = matches!(
                 op,
-                Local(..)
-                    | Addr(_)
-                    | Global(_)
-                    | Func(_)
-                    | Load(_)
-                    | Store(_)
-                    | Cast(..)
-                    | Offset(_)
-                    | Bin(..)
-                    | Immediate(..)
-                    | Call(..)
-                    | Direct(..)
+                Load(_) | Store(_) | Cast(..) | Offset(_) | Bin(..) | Immediate(..) | Call(..)
             );
             if !cached
                 && matches!(
@@ -616,36 +619,8 @@ impl Encoder {
                         0xf0, 63, 0x50,
                     ]);
                 }
-                Kst(x) => {
-                    if let Ok(n) = i8::try_from(x) {
-                        self.raw(&[0x6a, n as u8]);
-                    } else if let Ok(n) = i32::try_from(x) {
-                        self.raw(&[0x68]);
-                        self.int(n);
-                    } else {
-                        self.raw(&[0x48, 0xb8]);
-                        self.raw(&x.to_le_bytes());
-                        self.raw(&[0x50]);
-                    }
-                }
-                Addr(n) | Local(n, _) => {
-                    if let Local(_, k) = op {
-                        self.load(k, Some(n));
-                    } else {
-                        self.raw(&[0x48, 0x8d]);
-                        self.frame_offset(n);
-                    }
-                    self.raw(&[0x50]);
-                }
-                Global(n) => {
-                    self.global(n);
-                    self.raw(&[0x50]);
-                }
-                Func(n) => {
-                    self.raw(&[0x48, 0x8d, 0x05]);
-                    let at = self.hole();
-                    self.functions.push((at, n));
-                    self.raw(&[0x50]);
+                Kst(_) | Addr(_) | Local(..) | Func(_) | Global(_) | Direct(..) | Update(..) => {
+                    unreachable!("handled in x86 expression lowering")
                 }
                 Va => {
                     self.raw(&[0xff, 0xb5]);
@@ -785,7 +760,6 @@ impl Encoder {
                     }
                     self.raw(&[0x50]);
                 }
-                Update(slot, k, delta) => self.update(slot, k, delta),
                 Immediate(b, k, n) => {
                     if k.size() != 4 {
                         self.raw(&[0x48]);
@@ -868,11 +842,6 @@ impl Encoder {
                     branches.push((self.hole(), n));
                 }
                 Label(n) => dest[n] = self.bytes.len(),
-                Direct(id, n, _) => {
-                    self.direct(id, n as usize);
-                    self.pop_args(n);
-                    self.raw(&[0x50]);
-                }
                 Call(n, _) => {
                     self.raw(&[0x41, 0xba]);
                     self.int(n as i32);
@@ -885,7 +854,7 @@ impl Encoder {
                     self.pop_args(n + 1);
                     self.raw(&[0x50]);
                 }
-                Ret => self.raw(&[0xc9, 0xc3]),
+                Ret => self.xreturn(),
                 Trap(s) => self.trap(s),
             }
         }

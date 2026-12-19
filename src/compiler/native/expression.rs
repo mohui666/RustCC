@@ -1,0 +1,663 @@
+//! Straight-line x86-64 evaluation. Only the private ABI's scratch
+//! registers are live inside an expression. Delayed constants and frame
+//! addresses have no side effects. Loads always retain their ordering.
+use super::compact::{condition, target};
+use super::*;
+use crate::compiler::ir::Op;
+
+pub(super) const REGS: [u8; 5] = [0, 1, 2, 6, 7];
+#[derive(Clone, Copy)]
+enum Value {
+    Literal(i64),
+    Frame(usize),
+    Static(usize),
+    Register,
+    Saved(u8),
+}
+use Value::*;
+
+#[derive(Clone, Copy)]
+struct Operand {
+    base: u8,
+    scale: u8,
+    index: Option<u8>,
+    offset: i32,
+}
+
+impl Operand {
+    fn reg(base: u8) -> Self {
+        Self {
+            base,
+            scale: 0,
+            index: None,
+            offset: 0,
+        }
+    }
+    fn rex(self) -> u8 {
+        (self.base >> 3) | ((self.index.unwrap_or(0) >> 3) << 1)
+    }
+    fn load(self, e: &mut Encoder, k: K, r: u8) {
+        let extra = self.rex();
+        e.load_ext(k, extra);
+        self.encode(e, r);
+    }
+    fn encode(self, e: &mut Encoder, d: u8) {
+        let base = self.base & 7;
+        let short = i8::try_from(self.offset).ok();
+        let disp = if self.offset == 0 && base != 5 {
+            0
+        } else if short.is_some() {
+            0x40
+        } else {
+            0x80
+        };
+        if self.index.is_some() || base == 4 {
+            let index = self.index.unwrap_or(4) & 7;
+            e.raw(&[disp | (d << 3) | 4, self.scale << 6 | index << 3 | base]);
+        } else {
+            e.raw(&[disp | (d << 3) | base]);
+        }
+        if disp == 0x40 {
+            e.raw(&[self.offset as u8]);
+        }
+        if disp == 0x80 {
+            e.int(self.offset);
+        }
+    }
+}
+
+fn alu(b: B) -> Option<u8> {
+    match b {
+        B::Add => Some(0),
+        B::Or => Some(1),
+        B::And => Some(4),
+        B::Sub => Some(5),
+        B::Xor => Some(6),
+        b if b.comparison() => Some(7),
+        _ => None,
+    }
+}
+fn offset(op: Op) -> Option<i32> {
+    match op {
+        Offset(n) => i32::try_from(n).ok(),
+        Immediate(B::Add, K::L | K::UL, x) => Some(x),
+        Immediate(B::Sub, K::L | K::UL, x) => x.checked_neg(),
+        _ => None,
+    }
+}
+
+// Defer sign extension only when the next operation consumes the
+// low word in this register group. In particular, a spilled left
+// operand falls back to the full-width stack comparison.
+fn low_word(ops: &[Op], slot: usize) -> bool {
+    match ops {
+        [Store(k), Pop, ..] => k.size() <= 4,
+        [Cast(K::I, k), ..] => !k.real() && k.size() < 4,
+        [Immediate(_, K::I | K::U, _), ..] => true,
+        [Bin(b, K::I | K::U), ..] if slot > 0 => *b == B::Mul || alu(*b).is_some(),
+        [Local(..) | Kst(_), Bin(b, K::I | K::U), ..] if slot + 1 < REGS.len() => {
+            *b == B::Mul || alu(*b).is_some()
+        }
+        _ => false,
+    }
+}
+impl Encoder {
+    fn spill_arg(&mut self, v: Value, r: u8) -> bool {
+        match v {
+            Saved(s) => {
+                self.raw(&[0x41, 0x50 + (s & 7)]);
+                false
+            }
+            Literal(n) if i8::try_from(n).is_ok() => {
+                self.raw(&[0x6a, n as u8]);
+                false
+            }
+            Literal(n) if i32::try_from(n).is_ok() => {
+                self.raw(&[0x68]);
+                self.int(n as i32);
+                false
+            }
+            _ => {
+                self.materialize(v, r);
+                self.raw(&[0x50 + r]);
+                r == 0
+            }
+        }
+    }
+
+    fn power_division(&mut self, r: u8, t: u8, b: B, k: K, n: i64) {
+        let w = k.size() as u8 * 8;
+        let shift = n.trailing_zeros() as u8;
+        if shift == 0 {
+            if b == B::Rem {
+                self.raw(&[0x31, 0xc0 | (r * 9)]);
+            }
+            return;
+        }
+        if !k.unsigned() {
+            // Bias only negative dividends. Arithmetic right shift then
+            // truncates toward zero, including the minimum signed value.
+            self.width_prefix(k);
+            self.raw(&[0x89, 0xc0 | (r << 3) | t]);
+            if shift > 1 {
+                self.small_imm(t, B::Shr, k, (w - 1) as i32);
+            }
+            self.small_imm(
+                t,
+                B::Shr,
+                if w == 64 { K::UL } else { K::U },
+                (w - shift) as i32,
+            );
+            self.width_prefix(k);
+            self.raw(&[1, 0xc0 | (t << 3) | r]);
+        }
+        if b == B::Div {
+            self.small_imm(r, B::Shr, k, shift as i32);
+        } else {
+            self.small_imm(r, B::And, k, (n - 1) as i32);
+            if !k.unsigned() {
+                self.width_prefix(k);
+                self.raw(&[0x29, 0xc0 | (t << 3) | r]);
+            }
+        }
+    }
+
+    pub(super) fn load_ext(&mut self, k: K, flags: u8) {
+        let i = self.bytes.len();
+        let prefix = matches!(k, K::I8 | K::I16 | K::I | K::L | K::UL | K::D);
+        if flags != 0 && !prefix {
+            self.raw(&[0x40 | flags]);
+        }
+        self.load_opcode(k);
+        if prefix {
+            self.bytes[i] |= flags;
+        }
+    }
+    fn memory_width(&mut self, k: K, r: u8, flags: u8) {
+        if k.size() == 2 {
+            self.raw(&[0x66]);
+        }
+        let rex = flags | (r >> 3) << 2 | if k.size() == 8 { 8 } else { 0 };
+        if rex != 0 || k.size() == 1 && r >= 4 {
+            self.raw(&[0x40 | rex]);
+        }
+    }
+    fn source(&mut self, v: Value, d: u8) -> u8 {
+        if let Saved(s) = v {
+            return s;
+        }
+        self.materialize(v, d);
+        d
+    }
+    fn rip_field(&mut self, n: usize, d: u8) {
+        self.raw(&[5 | (d << 3)]);
+        let at = self.hole();
+        self.globals.push((at, n));
+    }
+
+    fn materialize(&mut self, v: Value, r: u8) {
+        match v {
+            Register => {}
+            Saved(s) => self.raw(&[0x4c, 0x89, 0xc0 | ((s & 7) << 3) | r]),
+            Frame(slot) => {
+                self.raw(&[0x48, 0x8d]);
+                self.frame_operand(slot, r);
+            }
+            Static(n) => {
+                self.raw(&[0x48, 0x8d]);
+                self.rip_field(n, r);
+            }
+            Literal(0) => self.raw(&[0x31, 0xc0 | (r * 9)]),
+            Literal(n) if u32::try_from(n).is_ok() => {
+                self.raw(&[0xb8 + r]);
+                self.int(n as i32);
+            }
+            Literal(n) if i32::try_from(n).is_ok() => {
+                self.raw(&[0x48, 0xc7, 0xc0 | r]);
+                self.int(n as i32);
+            }
+            Literal(n) => {
+                self.raw(&[0x48, 0xb8 + r]);
+                self.raw(&n.to_le_bytes());
+            }
+        }
+    }
+
+    fn extend_reg(&mut self, r: u8, k: K) {
+        if k.size() == 8 {
+            return;
+        }
+        if r == 0 {
+            self.normalize(k);
+            return;
+        }
+        if matches!(k, K::I8 | K::U8) && r >= 4 {
+            self.raw(&[
+                if k == K::I8 { 0x48 } else { 0x40 },
+                0x0f,
+                if k == K::I8 { 0xbe } else { 0xb6 },
+            ]);
+        } else if k == K::U {
+            self.raw(&[0x89]);
+        } else {
+            self.load_opcode(k);
+        }
+        self.raw(&[0xc0 | (r * 9)]);
+    }
+
+    fn small_imm(&mut self, r: u8, b: B, k: K, n: i32) {
+        if k.size() == 8 {
+            self.raw(&[0x48]);
+        }
+        let rr = 0xc0 | (r * 9);
+        match b {
+            B::Mul if i8::try_from(n).is_ok() => self.raw(&[0x6b, rr, n as u8]),
+            B::Mul => {
+                self.raw(&[0x69, rr]);
+                self.int(n);
+            }
+            B::Shl | B::Shr => self.raw(&[
+                0xc1,
+                r | if b == B::Shl {
+                    0xe0
+                } else if k.unsigned() {
+                    0xe8
+                } else {
+                    0xf8
+                },
+                n as u8,
+            ]),
+            _ if b.comparison() && n == 0 => self.raw(&[0x85, rr]),
+            _ => {
+                let op = alu(b).unwrap() << 3;
+                if let Ok(byte) = i8::try_from(n) {
+                    self.raw(&[0x83, 0xc0 | op | r, byte as u8]);
+                } else {
+                    if r == 0 {
+                        self.raw(&[5 | op]);
+                    } else {
+                        self.raw(&[0x81, 0xc0 | op | r]);
+                    }
+                    self.int(n);
+                }
+            }
+        }
+    }
+
+    fn reg_alu(&mut self, b: B, k: K) {
+        self.width_prefix(k);
+        if b == B::Mul {
+            self.raw(&[0x0f, 0xaf]);
+        } else {
+            self.raw(&[3 | (alu(b).unwrap() << 3)]);
+        }
+    }
+
+    fn finish_alu(
+        &mut self,
+        d: usize,
+        b: B,
+        k: K,
+        rest: &[Op],
+        branches: &mut Vec<(usize, usize)>,
+    ) -> Option<usize> {
+        let r = REGS[d];
+        if let Some(cc) = condition(b, k.unsigned()) {
+            if d == 0
+                && let Some((n, label, jump)) = target(rest, cc)
+            {
+                self.raw(&[0x0f, jump]);
+                branches.push((self.hole(), label));
+                return Some(n);
+            }
+            if r >= 4 {
+                self.raw(&[0x40]);
+            }
+            self.raw(&[0x0f, cc + 16, 0xc0 | r]);
+            self.extend_reg(r, K::U8);
+        } else if k == K::I && !low_word(rest, d) {
+            self.extend_reg(r, K::I);
+        }
+        None
+    }
+
+    fn read_operand(&mut self, v: Value, r: u8, off: i32) -> Operand {
+        if let Frame(n) = v {
+            let mut mem = Operand::reg(5);
+            mem.offset = self.displacement(n).wrapping_add(off);
+            return mem;
+        }
+        let base = self.source(v, r);
+        Operand {
+            offset: off,
+            ..Operand::reg(base)
+        }
+    }
+
+    fn write_value(&mut self, addr: Value, a: u8, v: Value, r: u8, k: K) {
+        let mem = if matches!(addr, Static(_)) {
+            None
+        } else {
+            Some(self.read_operand(addr, a, 0))
+        };
+        if let (Some(dest), Literal(n)) = (mem, v)
+            && (k.size() != 8 || i32::try_from(n).is_ok())
+        {
+            self.memory_width(k, 0, dest.rex());
+            self.raw(&[if k.size() == 1 { 0xc6 } else { 0xc7 }]);
+            dest.encode(self, 0);
+            self.raw(&n.to_le_bytes()[..k.size().min(4)]);
+            return;
+        }
+        let r = self.source(v, r);
+        self.memory_width(k, r, mem.map_or(0, Operand::rex));
+        let r = r & 7;
+        self.raw(&[if k.size() == 1 { 0x88 } else { 0x89 }]);
+        if let Some(dest) = mem {
+            dest.encode(self, r);
+        } else if let Static(n) = addr {
+            self.rip_field(n, r);
+        }
+    }
+
+    // Consume a straight-line prefix. Non-scalar instructions, calls and
+    // control-flow joins continue to use the private stack convention.
+    pub(super) fn expression(
+        &mut self,
+        ops: &[Op],
+        cached: bool,
+        branches: &mut Vec<(usize, usize)>,
+    ) -> Option<(usize, bool)> {
+        let mut live = [Register; REGS.len()];
+        let mut depth = usize::from(cached);
+        if cached {
+            let pushed = self.bytes.pop();
+            debug_assert_eq!(pushed, Some(0x50));
+        }
+        let mut i = 0;
+        while let Some(&op) = ops.get(i) {
+            let d = depth.saturating_sub(1);
+            let top = REGS[d];
+            let tail = &ops[i + 1..];
+            match op {
+                Addr(slot) if self.homes.get(slot).is_some() => break,
+                Kst(_) | Local(_, _) | Addr(_) | Global(_) | Func(_) if depth < REGS.len() => {
+                    let r = REGS[depth];
+                    if let Local(slot, kind) = op
+                        && depth != 0
+                        && let [Bin(b, k), rest @ ..] = tail
+                        && !k.real()
+                        && !kind.real()
+                        && k.size() >= 4
+                        && kind.size() >= k.size()
+                        && (alu(*b).is_some() || *b == B::Mul)
+                    {
+                        self.materialize(live[d], top);
+                        if let Some(s) = self.homes.get(slot) {
+                            self.raw(&[if k.size() == 8 { 0x49 } else { 0x41 }]);
+                            if *b == B::Mul {
+                                self.raw(&[0x0f, 0xaf]);
+                            } else {
+                                self.raw(&[3 | (alu(*b).unwrap() << 3)]);
+                            }
+                            self.raw(&[0xc0 | top << 3 | (s & 7)]);
+                        } else {
+                            self.reg_alu(*b, *k);
+                            self.frame_operand(slot, top);
+                        }
+                        if let Some(n) = self.finish_alu(d, *b, *k, rest, branches) {
+                            return Some((i + 2 + n, false));
+                        }
+                        live[d] = Register;
+                        i += 2;
+                        continue;
+                    }
+                    live[depth] = match op {
+                        Kst(x) => Literal(x),
+                        Addr(n) => Frame(n),
+                        Global(n) => Static(n),
+                        Func(id) => {
+                            self.raw(&[0x48, 0x8d, 5 | (r << 3)]);
+                            let at = self.hole();
+                            self.functions.push((at, id));
+                            Register
+                        }
+                        Local(slot, _) if let Some(s) = self.homes.get(slot) => Saved(s),
+                        Local(slot, k) => {
+                            self.load_opcode(if k == K::I && low_word(tail, depth) {
+                                K::U
+                            } else {
+                                k
+                            });
+                            self.frame_operand(slot, r);
+                            Register
+                        }
+                        _ => unreachable!(),
+                    };
+                    depth += 1;
+                }
+                Dup if depth > 0 && depth < REGS.len() => {
+                    if matches!(live[d], Register) {
+                        self.raw(&[0x48, 0x89, 0xc0 | (top << 3) | REGS[depth]]);
+                    }
+                    live[depth] = live[d];
+                    depth += 1;
+                }
+                Pop if depth != 0 => depth -= 1,
+                Store(k) if depth >= 2 => {
+                    let a = REGS[d - 1];
+                    self.write_value(live[d - 1], a, live[d], top, k);
+                    if matches!(tail.first(), Some(Pop)) {
+                        i += 1;
+                        depth -= 2;
+                    } else {
+                        if matches!(live[d], Register) {
+                            self.raw(&[0x48, 0x89, 0xc0 | (top << 3) | a]);
+                        }
+                        live[d - 1] = live[d];
+                        depth -= 1;
+                    }
+                }
+                Load(k) if depth != 0 => {
+                    if let Static(base) = live[d] {
+                        self.load_opcode(k);
+                        self.rip_field(base, top);
+                    } else {
+                        let mem = self.read_operand(live[d], top, 0);
+                        mem.load(self, k, top);
+                    }
+                    live[d] = Register;
+                }
+                Cast(a, b) if depth != 0 && !a.real() && !b.real() => {
+                    if !Self::trivial_cast(a, b) {
+                        if let Literal(n) = live[d] {
+                            live[d] = Literal(b.normalize(n));
+                        } else {
+                            self.materialize(live[d], top);
+                            self.extend_reg(top, b);
+                            live[d] = Register;
+                        }
+                    }
+                }
+                Immediate(B::Mul, K::L | K::UL, 1 | 2 | 4 | 8) | Bin(B::Add, K::UL)
+                    if depth >= 2
+                        && (matches!(op, Bin(..))
+                            || matches!(tail.first(), Some(Bin(B::Add, K::UL)))) =>
+                {
+                    let (skip, scale) = match op {
+                        Immediate(_, _, x) => (1, x.trailing_zeros() as u8),
+                        _ => (0, 0),
+                    };
+                    let rest = &tail[skip..];
+                    let disp = rest.first().and_then(|&op| offset(op));
+                    let advance = usize::from(disp.is_some());
+                    let r = REGS[d - 1];
+                    let mut mem = self.read_operand(live[d - 1], r, disp.unwrap_or(0));
+                    mem.index = Some(self.source(live[d], top));
+                    mem.scale = scale;
+                    i += skip + advance;
+                    if let Some(&Load(k)) = rest.get(advance) {
+                        mem.load(self, k, r);
+                        i += 1;
+                    } else {
+                        self.raw(&[0x48 | mem.rex(), 0x8d]);
+                        mem.encode(self, r);
+                    }
+                    live[d - 1] = Register;
+                    depth -= 1;
+                }
+                op if depth != 0
+                    && offset(op).is_some()
+                    && matches!(tail.first(), Some(Load(_))) =>
+                {
+                    let mem = self.read_operand(live[d], top, offset(op).unwrap());
+                    if let Load(k) = tail[0] {
+                        mem.load(self, k, top);
+                    }
+                    live[d] = Register;
+                    i += 1;
+                }
+                Offset(n) if depth != 0 && i32::try_from(n).is_ok() => {
+                    self.materialize(live[d], top);
+                    self.small_imm(top, B::Add, K::UL, n as i32);
+                    live[d] = Register;
+                }
+                Immediate(b, k, n)
+                    if depth != 0
+                        && !k.real()
+                        && k.size() >= 4
+                        && (matches!(b, B::Mul | B::Shl | B::Shr) || alu(b).is_some()) =>
+                {
+                    self.materialize(live[d], top);
+                    self.small_imm(top, b, k, n);
+                    if let Some(n) = self.finish_alu(d, b, k, tail, branches) {
+                        return Some((i + 1 + n, false));
+                    }
+                    live[d] = Register;
+                }
+                Bin(b, k)
+                    if depth >= 2
+                        && !k.real()
+                        && k.size() >= 4
+                        && (b == B::Mul || alu(b).is_some()) =>
+                {
+                    let r = REGS[d - 1];
+                    if let Literal(n) = live[d]
+                        && (k.size() == 4 || i32::try_from(n).is_ok())
+                    {
+                        self.materialize(live[d - 1], r);
+                        self.small_imm(r, b, k, n as i32);
+                    } else {
+                        self.materialize(live[d - 1], r);
+                        self.materialize(live[d], top);
+                        self.reg_alu(b, k);
+                        self.raw(&[0xc0 | (r << 3) | top]);
+                    }
+                    if let Some(n) = self.finish_alu(d - 1, b, k, tail, branches) {
+                        return Some((i + 1 + n, false));
+                    }
+                    live[d - 1] = Register;
+                    depth -= 1;
+                }
+                Update(slot, k, delta) => {
+                    if let Some(reg) = self.homes.get(slot) {
+                        for j in 0..depth {
+                            if matches!(live[j], Saved(r) if r==reg) {
+                                self.materialize(live[j], REGS[j]);
+                                live[j] = Register;
+                            }
+                        }
+                    }
+                    self.update(slot, k, delta);
+                }
+                Direct(id, n, _) if n > 0 || depth < REGS.len() => {
+                    let prefix = depth.saturating_sub(n as usize);
+                    let reg_call = self.uses_registers(id);
+                    for j in 0..prefix {
+                        if matches!(live[j], Register) {
+                            self.spill_arg(live[j], REGS[j]);
+                        }
+                    }
+                    if reg_call {
+                        let missing = (n as usize).saturating_sub(depth);
+                        for j in 0..depth - prefix {
+                            let i = if missing == 0 { j } else { depth - 1 - j };
+                            let reg = REGS[missing + i];
+                            let src = REGS[prefix + i];
+                            let v = live[prefix + i];
+                            if matches!(v, Register) && src != reg {
+                                self.raw(&[0x48, 0x89, 0xc0 | (src << 3) | reg]);
+                            } else {
+                                self.materialize(v, reg);
+                            }
+                        }
+                        for i in (0..missing).rev() {
+                            self.raw(&[0x58 + REGS[i]]);
+                        }
+                    } else {
+                        for j in prefix..depth {
+                            self.spill_arg(live[j], REGS[j]);
+                        }
+                    }
+                    self.direct(id, n as usize);
+                    if !reg_call {
+                        self.pop_args(n);
+                    }
+                    if prefix > 0 {
+                        self.raw(&[0x48, 0x89, 0xc0 | REGS[prefix]]);
+                    }
+                    for j in (0..prefix).rev() {
+                        if matches!(live[j], Register) {
+                            self.raw(&[0x58 + REGS[j]]);
+                        }
+                    }
+                    live[prefix] = Register;
+                    depth = prefix + 1;
+                }
+                Bin(b @ (B::Div | B::Rem), k)
+                    if depth >= 2
+                        && !k.real()
+                        && k.size() >= 4
+                        && let Literal(n) = live[d]
+                        && n > 0
+                        && (n as u64).is_power_of_two()
+                        && n <= 1i64 << 31
+                        && k.normalize(n) == n =>
+                {
+                    let r = REGS[d - 1];
+                    self.materialize(live[d - 1], r);
+                    self.power_division(r, top, b, k, n);
+                    if k == K::I {
+                        self.extend_reg(r, k);
+                    }
+                    live[d - 1] = Register;
+                    depth -= 1;
+                }
+                Jz(label) if depth == 1 => {
+                    let r = self.source(live[0], 0);
+                    self.raw(&[
+                        if r >= 8 { 0x4d } else { 0x48 },
+                        0x85,
+                        0xc0 | ((r & 7) * 9),
+                        0x0f,
+                        0x84,
+                    ]);
+                    branches.push((self.hole(), label));
+                    return Some((i + 1, false));
+                }
+                Ret if depth == 1 => {
+                    self.materialize(live[0], 0);
+                    self.xreturn();
+                    return Some((i + 1, false));
+                }
+                _ => break,
+            }
+            i += 1;
+        }
+        let mut in_rax = false;
+        for (j, &v) in live[..depth].iter().enumerate() {
+            in_rax = self.spill_arg(v, REGS[j]);
+        }
+        (i != 0).then_some((i, in_rax))
+    }
+}

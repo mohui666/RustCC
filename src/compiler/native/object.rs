@@ -65,6 +65,8 @@ fn encoder(target: Target, heap: usize) -> Encoder {
         register_params: false,
         incoming: 0,
         result_slot: 0,
+        homes: Default::default(),
+        spare: false,
     }
 }
 fn compile(

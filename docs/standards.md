@@ -854,5 +854,14 @@
 | log gamma near both positive zeros | 7.12.8.3 | run | PASS |
 | gamma recurrence reflection and scaling | 7.12.8.4 | run | PASS |
 | gamma pole and domain exceptions | 7.12.8.3+7.12.8.4 | run | PASS |
+| same size signed conversions survive inlining | 6.3.1.3 | run | PASS |
+| negative right operand across atomic load | 7.17.7.2+6.5.10 | run | PASS |
+| mixed direct calls with spilled arguments | 6.5.3.3 | run | PASS |
+| nested argument order and indirect callbacks | 6.5.3.3 | run | PASS |
+| signed power of two division remainders | 6.5.6 | run | PASS |
+| preserve assigned negative value on widening | 6.5.17+6.3.1.3 | run | PASS |
+| postfix result survives local update and store | 6.5.3.5 | run | PASS |
+| index scaling and signed byte fields | 6.5.3.2+6.5.3.4 | run | PASS |
+| temporary address across conditional call | 6.5.16+6.5.3.3 | run | PASS |
 
-852 / 852 matched expectations.
+861 / 861 matched expectations.

@@ -23,13 +23,44 @@ impl Encoder {
     }
     pub(super) fn byte_operation(&mut self, op: Bytes) {
         match op {
-            Bytes::Copy | Bytes::Move | Bytes::Fill => self.copy_blocks(op),
-            Bytes::Compare | Bytes::Find | Bytes::Length => self.search_blocks(op),
+            Bytes::Copy | Bytes::Move | Bytes::Fill => self.copy_blocks(op, false),
+            Bytes::Compare | Bytes::Find | Bytes::Length => self.search_blocks(op, false),
         }
     }
-    fn copy_blocks(&mut self, op: Bytes) {
+    pub(super) fn byte_entry(&mut self, op: Bytes) {
+        // Arguments arrive in RAX,RCX,RDX. Place them in the same
+        // registers used by the stack form without a call frame.
+        if op == Bytes::Compare {
+            self.raw(&[0x48, 0x89, 0xc6, 0x48, 0x89, 0xcf]);
+        } else {
+            self.raw(&[0x48, 0x89, 0xc7]);
+            if op != Bytes::Length {
+                self.raw(&[
+                    0x48,
+                    0x89,
+                    if matches!(op, Bytes::Fill | Bytes::Find) {
+                        0xc8
+                    } else {
+                        0xce
+                    },
+                ]);
+            }
+        }
+        if op != Bytes::Length {
+            self.raw(&[0x48, 0x89, 0xd1]);
+        }
+        match op {
+            Bytes::Copy | Bytes::Move | Bytes::Fill => self.copy_blocks(op, true),
+            _ => self.search_blocks(op, true),
+        }
+        self.raw(&[0x58, 0xc3]);
+    }
+    fn copy_blocks(&mut self, op: Bytes, regs: bool) {
         let fill = op == Bytes::Fill;
-        self.raw(&[0x59, if fill { 0x58 } else { 0x5e }, 0x5f, 0x57]);
+        if !regs {
+            self.raw(&[0x59, if fill { 0x58 } else { 0x5e }, 0x5f]);
+        }
+        self.raw(&[0x57]);
         let fast = (self.target != Target::RustLinux)
             .then(|| [self.avx_copy(op, true), self.avx_copy(op, false)]);
         let done = if op == Bytes::Move {
@@ -88,19 +119,26 @@ impl Encoder {
             }
         }
     }
-    fn search_blocks(&mut self, op: Bytes) {
+    fn search_blocks(&mut self, op: Bytes, regs: bool) {
         let cmp = op == Bytes::Compare;
         let length = op == Bytes::Length;
         if cmp {
-            self.raw(&[0x59, 0x5f, 0x5e]);
+            if !regs {
+                self.raw(&[0x59, 0x5f, 0x5e]);
+            }
         } else if length {
             // R8 saves the initial address, AL and XMM0 are zero.
+            if !regs {
+                self.raw(&[0x5f]);
+            }
             self.raw(&[
-                0x5f, 0x49, 0x89, 0xf8, 0x31, 0xc0, 0x66, 0x0f, 0xef, 0xc0, 0x48, 0xc7, 0xc1, 0xff,
-                0xff, 0xff, 0xff,
+                0x49, 0x89, 0xf8, 0x31, 0xc0, 0x66, 0x0f, 0xef, 0xc0, 0x48, 0xc7, 0xc1, 0xff, 0xff,
+                0xff, 0xff,
             ]);
         } else {
-            self.raw(&[0x59, 0x58, 0x5f]);
+            if !regs {
+                self.raw(&[0x59, 0x58, 0x5f]);
+            }
         }
         let fast = (!length && self.target != Target::RustLinux)
             .then(|| [self.avx_search(cmp, true), self.avx_search(cmp, false)]);
