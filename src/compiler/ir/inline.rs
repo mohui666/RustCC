@@ -87,6 +87,7 @@ impl Body {
 // sites. A separate slot for each position and type avoids bit reinterpretation.
 #[derive(Default)]
 struct Context {
+    original_frame: usize,
     args: Vec<Op>,
     slots: Vec<(usize, K, usize)>,
 }
@@ -103,7 +104,14 @@ impl Context {
                 let simple = match f.ops.last().copied() {
                     Some(Kst(x)) => Some(Kst(k.normalize(x))),
                     Some(op @ (Global(_) | Addr(_) | Func(_))) if k.size() == 8 => Some(op),
-                    Some(op @ Local(_, ty)) if body.read_only && ty == k => Some(op),
+                    // The preceding expansion can end in a read of its
+                    // argument temporary. Capturing an earlier operand of
+                    // this call may reuse that slot before the read.
+                    Some(op @ Local(slot, ty))
+                        if body.read_only && ty == k && slot <= self.original_frame =>
+                    {
+                        Some(op)
+                    }
                     _ => None,
                 };
                 if let Some(op) = simple {
@@ -266,7 +274,10 @@ impl Module {
                 .sum::<usize>();
             f.ops.reserve_exact(old.len() + extra);
             f.ops.extend_from_slice(&old[..first]);
-            let mut context = Context::default();
+            let mut context = Context {
+                original_frame: f.frame,
+                ..Context::default()
+            };
             for &op in &old[first..] {
                 if let Some(body) = replacement(&op) {
                     context.expand(f, body);

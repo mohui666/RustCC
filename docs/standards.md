@@ -949,5 +949,8 @@
 | escaped bound can change through the destination | 6.5.17, 6.8.6.4 | run | PASS |
 | floating product rounded before the next operator | 6.5.6, 6.5.7 | run | PASS |
 | floating reduction preserves the sequence of additions | 6.5.7, 6.8.6.4 | run | PASS |
+| nested calls keep the evaluated result of an earlier expansion | 6.5.3.3 | run | PASS |
+| independent argument captures at multiple positions | 6.5.3.3 | run | PASS |
+| captured values survive a write through a different parameter | 6.5.3.3, 6.5.17 | run | PASS |
 
-947 / 947 matched expectations.
+950 / 950 matched expectations.
