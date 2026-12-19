@@ -79,6 +79,7 @@ impl Compiler {
             .module
             .funcs
             .iter_mut()
+            .chain(self.inline.pending())
             .chain([&mut self.init, &mut self.f])
         {
             for op in &mut f.ops {

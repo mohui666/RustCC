@@ -218,7 +218,13 @@ impl Compiler {
                     } else {
                         let pos = self.f.ops.len();
                         let value = self.expr(0)?;
-                        self.f.ops.truncate(pos);
+                        // A variably modified operand is evaluated once,
+                        // including a pointer to a variable length array.
+                        if self.types.variable(value.ty) {
+                            self.discard_value(value)?;
+                        } else {
+                            self.f.ops.truncate(pos);
+                        }
                         if value.bits.is_some() {
                             return Err(self.err("typeof on bit-field"));
                         }
@@ -1082,7 +1088,7 @@ impl Compiler {
         Ok(id)
     }
     fn function(&mut self, id: usize, ty: T) -> Result<()> {
-        if !self.module.funcs[id].ops.is_empty() {
+        if !self.parsing_inline() && !self.module.funcs[id].ops.is_empty() {
             return Err(self.err("duplicate function definition"));
         }
         let Type::Function {
@@ -1094,7 +1100,11 @@ impl Compiler {
             return Err(self.err("expected function"));
         };
         self.need("{")?;
-        self.f = core::mem::take(&mut self.module.funcs[id]);
+        if self.parsing_inline() {
+            self.f.name = self.module.funcs[id].name.clone();
+        } else {
+            self.f = core::mem::take(&mut self.module.funcs[id]);
+        }
         self.func_name = None;
         self.ret = ret;
         self.f.params = params.len();
@@ -1165,7 +1175,7 @@ impl Compiler {
             ));
         }
         self.f.ops.extend([Kst(0), Ret]);
-        self.module.funcs[id] = core::mem::take(&mut self.f);
+        self.publish_function(id);
         self.scopes.pop();
         Ok(())
     }
@@ -1467,12 +1477,22 @@ impl Compiler {
                 }
                 let earlier = self.statics.names.contains_key(&name);
                 let id = self.prototype(&name, ty, storage == Storage::Internal)?;
+                self.declare_function_linkage(
+                    id,
+                    &name,
+                    file,
+                    attrs.has(INLINE),
+                    storage == Storage::External,
+                )?;
                 let marks = self.function_attrs(id, attrs, earlier)?;
                 if file && self.s() == "{" {
                     self.marks.deprecated_context |= marks.deprecated != 0;
                     return self.function(id, ty);
                 }
             } else {
+                if !file && storage == Storage::Internal {
+                    self.inline_static(qualifiers.readonly());
+                }
                 let mut initialized = inferred || self.eat("=");
                 if initialized && storage == Storage::External && !file {
                     return Err(self.err("block extern declaration cannot have an initializer"));

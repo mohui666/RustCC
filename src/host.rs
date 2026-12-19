@@ -239,8 +239,7 @@ pub fn entry() -> Result<u8> {
     match mode.as_deref() {
         Some("--run") => {
             argv.insert(0, inputs[0].clone());
-            let (code, stdout) = program.run_with_args(&argv).map_err(diagnostic)?;
-            io::stdout().write_all(&stdout)?;
+            let code = program.run_interactive(&argv).map_err(diagnostic)?;
             return Ok(code as u8);
         }
         Some("--emit-ir") => writeln!(io::stdout().lock(), "{}", program.ir())?,

@@ -375,7 +375,7 @@ impl Types {
         }
     }
     pub fn variable(&self, mut t: T) -> bool {
-        while let Type::Array(x, _) | Type::Ptr(x, _) = self[t] {
+        while let Type::Array(x, _) | Type::Ptr(x, _) | Type::Atomic(x) = self[t] {
             t = x;
         }
         matches!(self[t], Type::Vla(..))

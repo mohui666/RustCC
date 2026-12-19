@@ -599,6 +599,28 @@ fn allocation_and_fragmentation() -> Result {
 }
 
 #[test]
+fn external_inline_linkage() -> Result {
+    let a = r#"
+        inline int increment(int a) {return a+1;}
+        int (*address(void))(int){return increment;}
+        int use_it(void) {return increment(6);}
+    "#;
+    let b = r#"
+        int increment(int a){return a+1;}
+        int (*address(void))(int);
+        int use_it(void);
+        int main(void){return address()!=increment || use_it()!=7 || increment(8)!=9;}
+    "#;
+    cross_unit_test("inline-first", a, b)?;
+    cross_unit_test("inline-last", b, a)?;
+    cross_unit_test(
+        "inline-export",
+        a,
+        &b.replace("int increment(int a)", "extern inline int increment(int a)"),
+    )
+}
+
+#[test]
 fn compatible_tags_across_units() -> Result {
     cross_unit_test("tags",
         "enum E{A,B};union U{int v;long n;};typedef struct{int a;} T;struct S{struct S *p;T x;};
@@ -1058,6 +1080,43 @@ fn windows_image_and_objects() -> Result {
         corrupt[offset + 8] = 0;
         assert!(rustcc::link(&[corrupt], vec![], target, true).is_err());
     }
+    Ok(())
+}
+
+#[test]
+fn assertion_reports_function_and_preserves_stderr() -> Result {
+    let dir = std::env::temp_dir().join(format!("rustcc-assert-{}", std::process::id()));
+    fs::create_dir(&dir)?;
+    let compiler =
+        std::env::var_os("RUSTCC_TEST_BIN").unwrap_or_else(|| env!("CARGO_BIN_EXE_rcc").into());
+    let src = "#include <assert.h>\nvoid check_answer(void){ assert(6 * 7 == 43); }\nint main(void){check_answer();}";
+    fs::write(dir.join("answer.c"), src)?;
+    let check = |out: std::process::Output| {
+        let text = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success() && out.stdout.is_empty(), "{out:?}");
+        for field in ["answer.c:2", "check_answer", "6 * 7 == 43"] {
+            assert!(text.contains(field), "{text}");
+        }
+    };
+    check(
+        Command::new(&compiler)
+            .current_dir(&dir)
+            .args(["--run", "answer.c"])
+            .output()?,
+    );
+    if Target::NATIVE.is_some() {
+        let result = Command::new(&compiler)
+            .current_dir(&dir)
+            .args(["-O2", "answer.c", "-o", "answer.exe"])
+            .output()?;
+        assert!(result.status.success(), "{result:?}");
+        check(
+            Command::new(dir.join("answer.exe"))
+                .current_dir(&dir)
+                .output()?,
+        );
+    }
+    fs::remove_dir_all(dir)?;
     Ok(())
 }
 

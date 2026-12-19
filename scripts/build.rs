@@ -148,7 +148,8 @@ fn main() {
                                 "i" => "int",
                                 "d" => "long double",
                                 "w" => "unsigned",
-                                "n" => "long",
+                                "n" if name == "scalbln" => "long",
+                                "n" => "long long",
                                 "p" => "int *",
                                 _ => ty,
                             }
@@ -156,8 +157,14 @@ fn main() {
                     })
                     .collect::<Vec<_>>()
                     .join(",");
+                let call = format!("{name}({args})");
+                let result = if ret == "float" {
+                    format!("__rcc_math_float({call})")
+                } else {
+                    call
+                };
                 runtime.push_str(&format!(
-                    "/*@*/\n{ret} {name}{suffix}({params}){{return {name}({args});}}\n"
+                    "/*@*/\n{ret} {name}{suffix}({params}){{return {result};}}\n"
                 ));
             }
         }
@@ -187,6 +194,13 @@ fn main() {
     std::fs::write(dest.join("tgmath.h"), generic).unwrap();
     // Resolve lexical runtime dependencies once, outside the compilation
     // hot path. Neither target needs a filesystem or a C compiler for libc.
+    // The embedded runtime bypasses preprocessing. Remove full-line
+    // comments here without changing slashes inside character or string literals.
+    let runtime = runtime
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("//"))
+        .collect::<Vec<_>>()
+        .join("\n");
     let mut chunks = runtime.split("/*@*/");
     let globals = chunks.next().unwrap().split_once("*/").unwrap().1;
     let (globals, threads) = globals.split_once("/* threads.h */").unwrap();

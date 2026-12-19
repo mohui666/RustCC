@@ -33,7 +33,7 @@ struct Vm<'a> {
     tasks: BTreeMap<usize, Task>,
     stack: Vec<i64>,
     calls: Vec<Frame>,
-    out: Vec<u8>,
+    capture: Option<&'a mut Vec<u8>>,
     heap: usize,
     fds: BTreeMap<i64, file::File>,
     files: BTreeMap<Vec<u8>, file::Entry>,
@@ -65,7 +65,7 @@ fn strings(mem: &mut Vec<u8>, values: impl Iterator<Item = String>) -> i64 {
     }
     base as i64
 }
-pub fn run(m: &Module, argv: &[String]) -> Result<(i32, Vec<u8>)> {
+pub fn run(m: &Module, argv: &[String], capture: Option<&mut Vec<u8>>) -> Result<i32> {
     let labels = m
         .funcs
         .iter()
@@ -111,7 +111,7 @@ pub fn run(m: &Module, argv: &[String]) -> Result<(i32, Vec<u8>)> {
         stack: Vec::new(),
         calls: Vec::new(),
         heap,
-        out: Vec::new(),
+        capture,
         fds: BTreeMap::new(),
         files: BTreeMap::new(),
         jumps: BTreeMap::new(),
@@ -134,7 +134,7 @@ pub fn run(m: &Module, argv: &[String]) -> Result<(i32, Vec<u8>)> {
             break;
         }
     }
-    Ok((status, vm.out))
+    Ok(status)
 }
 impl Vm<'_> {
     fn pop(&mut self) -> Result<i64> {
@@ -626,12 +626,15 @@ impl Vm<'_> {
                 let mut shell = std::process::Command::new("/bin/sh");
                 #[cfg(not(windows))]
                 shell.arg("-c");
-                let result = shell
-                    .arg(String::from_utf8_lossy(&args).as_ref())
-                    .output()
-                    .map_err(|_| fault())?;
-                self.out.extend(result.stdout);
-                Ok(i64::from(result.status.code().unwrap_or(1)) << 8)
+                shell.arg(String::from_utf8_lossy(&args).as_ref());
+                let status = if let Some(out) = self.capture.as_mut() {
+                    let result = shell.output().map_err(|_| fault())?;
+                    out.extend(result.stdout);
+                    result.status
+                } else {
+                    shell.status().map_err(|_| fault())?
+                };
+                Ok(i64::from(status.code().unwrap_or(1)) << 8)
             }
             Sys::Open => {
                 self.pop()?;
@@ -664,10 +667,28 @@ impl Vm<'_> {
                 let fd = self.pop()?;
                 let r = self.range(p, n)?;
                 if matches!(sys, Sys::Write) && matches!(fd, 1 | 2) {
-                    if self.out.try_reserve(n).is_err() {
-                        return Ok(-1);
+                    if let Some(out) = self.capture.as_mut() {
+                        if out.try_reserve(n).is_err() {
+                            return Ok(-1);
+                        }
+                        out.extend_from_slice(&self.mem[r]);
+                    } else {
+                        // libc has already applied its buffering policy. A
+                        // completed fflush must be visible before the next read.
+                        use std::io::{self, Write};
+                        let writer: &mut dyn Write = if fd == 1 {
+                            &mut io::stdout().lock()
+                        } else {
+                            &mut io::stderr().lock()
+                        };
+                        if writer
+                            .write_all(&self.mem[r])
+                            .and_then(|()| writer.flush())
+                            .is_err()
+                        {
+                            return Ok(-1);
+                        }
                     }
-                    self.out.extend_from_slice(&self.mem[r]);
                     return Ok(n as i64);
                 }
                 if fd == 0 {
@@ -689,12 +710,13 @@ impl Vm<'_> {
                 use std::io::IsTerminal;
                 self.pop()?;
                 let fd = self.pop()?;
-                // VM output is captured. Only stdin can be interactive.
-                Ok(if fd == 0 && std::io::stdin().is_terminal() {
-                    0
-                } else {
-                    -1
-                })
+                let tty = match fd {
+                    0 => std::io::stdin().is_terminal(),
+                    1 if self.capture.is_none() => std::io::stdout().is_terminal(),
+                    2 if self.capture.is_none() => std::io::stderr().is_terminal(),
+                    _ => false,
+                };
+                Ok(if tty { 0 } else { -1 })
             }
             Sys::Seek => {
                 let how = self.pop()?;

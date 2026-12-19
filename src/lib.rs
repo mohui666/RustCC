@@ -147,7 +147,15 @@ impl Program {
     }
     #[cfg(not(target_os = "none"))]
     pub fn run_with_args(&self, argv: &[String]) -> Result<(i32, Vec<u8>)> {
-        compiler::vm::run(&self.0, argv)
+        let mut output = Vec::new();
+        let code = compiler::vm::run(&self.0, argv, Some(&mut output))?;
+        Ok((code, output))
+    }
+    /// Interpret using the host's stdin, stdout and stderr. Unlike
+    /// run_with_args, this preserves stream identity and flush timing.
+    #[cfg(not(target_os = "none"))]
+    pub fn run_interactive(&self, argv: &[String]) -> Result<i32> {
+        compiler::vm::run(&self.0, argv, None)
     }
     #[cfg(not(target_os = "none"))]
     pub fn ir(&self) -> String {

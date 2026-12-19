@@ -29,6 +29,7 @@ mod decl;
 mod enumeration;
 mod expr;
 mod init;
+mod inline;
 mod integer;
 mod objects;
 use integer::Integer;
@@ -118,6 +119,7 @@ struct VariableScope {
 #[derive(Default)]
 pub struct Compiler {
     marks: Marks,
+    inline: inline::Inline,
     builtin_count: usize,
     variable_scopes: Vec<VariableScope>,
     func_name: Option<usize>,
@@ -372,6 +374,7 @@ impl Compiler {
         while self.i < self.ts.len() {
             self.declare(true)?;
         }
+        self.finish_inlines()?;
         self.ts.clear();
         self.complete_objects()
     }

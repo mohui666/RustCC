@@ -724,6 +724,9 @@ impl Compiler {
         let mut t = cast.ty;
         let start = self.f.ops.len();
         let hoist = cast.persistent && !self.f.name.is_empty();
+        if cast.persistent {
+            self.inline_static(qualifiers.readonly());
+        }
         if hoist {
             core::mem::swap(&mut self.f, &mut self.init);
         }
@@ -1110,6 +1113,7 @@ impl Compiler {
                     let ty = self.type_name()?;
                     if ty == VOID
                         || self.types.function(ty)
+                        || self.types.variable(ty)
                         || self.types.size(ty) == 0
                         || seen.iter().any(|&(other, q)| {
                             q == self.qualifiers && self.types.compatible(ty, other)
@@ -1518,6 +1522,7 @@ impl Compiler {
         } else {
             return Err(error(at, format!("undeclared variable '{name}'")));
         };
+        self.inline_reference(&name, sym.loc, at);
         match sym.loc {
             Loc::Inferring => return Err(self.err("inferred name used in its own initializer")),
             Loc::Alias => return Err(self.err("type used as expression")),

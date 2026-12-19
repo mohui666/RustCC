@@ -601,5 +601,32 @@
 | string in elided list | 6.7.11 | run | PASS |
 | overridden aggregate omits members | 6.7.11 | run | PASS |
 | overridden constant character array | 6.7.11 | run | PASS |
+| evaluate typeof VLA expression | 6.7.3.6 | run | PASS |
+| evaluate variably modified typeof pointer | 6.7.3.6 | run | PASS |
+| reject generic pointer to VLA | 6.5.2.1 | reject `invalid or duplicate generic association` | PASS |
+| C23 integer exponents | 7.12.7 | run | PASS |
+| C calendar conversions | 7.29.3.5, 7.31.5.1 | run | PASS |
+| C calendar modifier fallback | 7.29.3.5, 7.31.5.1 | run | PASS |
+| ISO week year boundaries | 7.29.3.5 | run | PASS |
+| time conversion capacity | 7.29.3.5, 7.31.5.1 | run | PASS |
+| UTC zone and seconds | 7.29.3.5 | run | PASS |
+| external inline mutable static | 6.7.5 | reject `modifiable static or thread object` | PASS |
+| external inline mutable thread | 6.7.5 | reject `modifiable static or thread object` | PASS |
+| external inline internal object | 6.7.5 | reject `internal linkage reference` | PASS |
+| external inline internal function | 6.7.5 | reject `internal linkage reference` | PASS |
+| inline declaration missing definition | 6.7.5 | reject `needs a definition` | PASS |
+| inline external local const and shadowing | 6.7.5 | run | PASS |
+| extern after inline definition | 6.7.5 | run | PASS |
+| extern before inline definition | 6.7.5 | run | PASS |
+| inline body static relocation | 6.7.5, 6.9 | run | PASS |
+| static inline local state | 6.7.5 | run | PASS |
+| power domain errors | 7.12.7 | run | PASS |
+| integer power extremes | 7.12.7 | run | PASS |
+| power error ranges | 7.12.7 | run | PASS |
+| power signed zero | 7.12.7 | run | PASS |
+| power infinity and NaN | 7.12.7 | run | PASS |
+| compensated growth powers | 7.12.7 | run | PASS |
+| finite hyperbolic range | 7.12.5 | run | PASS |
+| nonfinite exponential | 7.12.6 | run | PASS |
 
-599 / 599 matched expectations.
+626 / 626 matched expectations.

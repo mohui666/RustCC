@@ -758,7 +758,7 @@ int raise(int n){
 /*@*/
 [[noreturn]] void longjmp(jmp_buf buf,int val){__restore(buf,val);}
 /*@*/
-void __assert_fail(char *text,char *file,int line){fprintf(&__err,"%s:%d: assertion failed: %s\n",file,line,text);fflush(&__err);abort();}
+void __assert_fail(const char *text,const char *file,int line,const char *function){fprintf(&__err,"%s:%d: %s: assertion failed: %s\n",file,line,function,text);fflush(&__err);abort();}
 /*@*/
 int __rcc_ftry(FILE *f){
     unsigned long id=__rcc_thread_id(),zero=0;
@@ -1606,13 +1606,18 @@ double sqrt(double x){
     return __rcc_sqrt(x);
 }
 /*@*/
-double exp(double x){
+double __rcc_exp_scaled(double x,int scale){
     int n,i;double a,r=1;
-    if(x>709.782712893384){__rcc_errno=34;return __rcc_inf;}if(x< -745.14){__rcc_errno=34;return 0;}
+    if(x!=x||x==__rcc_inf)return x;
+    if(x==-__rcc_inf)return 0;
+    if(x>711||x< -746)return ldexp(1,x>0?2200:-2200);
     n=(int)(x*1.4426950408889634+(x>=0?0.5:-0.5));
     a=(x-n*0.6931471803691238)-n*1.9082149292705877e-10;
-    for(i=18;i>0;i--)r=1+a*r/i;return ldexp(r,n);
+    for(i=18;i>0;i--)r=1+a*r/i;
+    return ldexp(r,n+scale);
 }
+/*@*/
+double exp(double x){return __rcc_exp_scaled(x,0);}
 /*@*/
 double log(double x){
     int n,i;double z,t,r,a;
@@ -1625,14 +1630,72 @@ double log(double x){
 /*@*/
 double log10(double v){return log(v)*0.4342944819032518;}
 /*@*/
-double pow(double x,double y){
-    double r=1;long n;
-    if(!y)return 1;
-    if(!x){if(y<0){__rcc_errno=34;return __rcc_inf;}return 0;}
-    if(fabs(y)<2147483648.0&&y==(long)y){
-        n=(long)fabs(y);while(n){if(n&1)r*=x;x*=x;n>>=1;}return y<0?1/r:r;
+double __rcc_domain(void){__rcc_errno=33;return __rcc_nan;}
+/*@*/
+// Return the rounding residual of a product of two normalized mantissas.
+double __rcc_product_error(double a,double b,double p){
+    double u=a*134217729.0,v=b*134217729.0;
+    double ah=u-(u-a),bh=v-(v-b),al=a-ah,bl=b-bh;
+    return (((ah*bh-p)+ah*bl)+al*bh)+al*bl;
+}
+/*@*/
+// Keep the exponent separate. Compensate the products before each squaring
+// so rounding near one is not magnified by a 64-bit exponent.
+int __rcc_pow_mul(double *m,double *d,double b,double db){
+    double a=*m,p=a*b,err=__rcc_product_error(a,b,p)+(a*db+*d*b);
+    double s=p+err,r=(p-s)+err;
+    if(s<0.5){*m=s*2;*d=r*2;return -1;}
+    *m=s;*d=r;return 0;
+}
+/*@*/
+double __rcc_ipow(double x,double dx,long long n){
+    unsigned long k=n<0?0UL-(unsigned long)n:(unsigned long)n;
+    double a=fabs(x),r=1,dr=0,t,inv,err,sign=(n&1)?x:1.0;
+    int e,re=0;
+    if(!n)return 1;
+    if(x!=x)return x;
+    if(!a){
+        if(n<0){__rcc_errno=34;return copysign(__rcc_inf,sign);}
+        return copysign(0,sign);
     }
-    if(x<0){__rcc_errno=33;return 0;}return exp(y*log(x));
+    if(a==__rcc_inf)return copysign(n<0?0.0:a,sign);
+    if(n==1)return x;
+    if(!dx&&(n==2||n==-1)){
+        t=n==2?x*x:1/x;
+        if(!t||fabs(t)==__rcc_inf)__rcc_errno=34;
+        return t;
+    }
+    a=frexp(a,&e);
+    if(dx)dx=ldexp(dx,-e);
+    for(;;){
+        if(k&1)re+=e+__rcc_pow_mul(&r,&dr,a,dx);
+        k>>=1;
+        if(!k)break;
+        e=e*2+__rcc_pow_mul(&a,&dx,a,dx);
+        if(e>2200||e< -2200){re=e;break;}
+    }
+    if(n<0){
+        inv=1/r;t=inv*r;
+        err=((1-t)-__rcc_product_error(inv,r,t))-inv*dr;
+        r=inv+inv*err;
+        re=-re;
+    }
+    return ldexp(copysign(r,sign),re);
+}
+/*@*/
+double pow(double x,double y){
+    double a=fabs(x),b=fabs(y);
+    if(!y||x==1)return 1;
+    if(x!=x||y!=y)return x+y;
+    if(b==__rcc_inf)return a==1?1:(a>1)==(y>0)?__rcc_inf:0;
+    if(b<0x1p63&&y==(long long)y)return __rcc_ipow(x,0,(long long)y);
+    if(!a){if(y<0){__rcc_errno=34;return __rcc_inf;}return 0;}
+    if(a==__rcc_inf)return y>0?a:0;
+    if(b>=0x1p63)return a==1?1:ldexp(1,(a>1)==(y>0)?2200:-2200);
+    if(x<0)return __rcc_domain();
+    if(y==0.5)return sqrt(x);
+    if(y==-0.5)return 1/sqrt(x);
+    return exp(y*log(x));
 }
 /*@*/
 double __rcc_reduce(double x,int *quadrant){
@@ -1730,15 +1793,33 @@ double atan2(double y,double x){
     return atan(y/x)+copysign(pi,y);
 }
 /*@*/
-double asin(double x){if(fabs(x)>1){__rcc_errno=33;return 0;}return atan2(x,sqrt((1-x)*(1+x)));}
+double asin(double x){if(fabs(x)>1)return __rcc_domain();return atan2(x,sqrt((1-x)*(1+x)));}
 /*@*/
-double acos(double x){if(fabs(x)>1){__rcc_errno=33;return 0;}return atan2(sqrt((1-x)*(1+x)),x);}
+double acos(double x){if(fabs(x)>1)return __rcc_domain();return atan2(sqrt((1-x)*(1+x)),x);}
 /*@*/
-double cosh(double x){return 0.5*(exp(x)+exp(-x));}
+double cosh(double x){
+    double a=fabs(x),t;
+    if(a>20)return __rcc_exp_scaled(a,-1);
+    if(a<0x1p-27)return 1;
+    t=expm1(a);
+    return 1+t*(t/(2*(1+t)));
+}
 /*@*/
-double sinh(double x){if(fabs(x)<1e-7)return x;return 0.5*(exp(x)-exp(-x));}
+double sinh(double x){
+    double a=fabs(x),t;
+    if(a>20)return copysign(__rcc_exp_scaled(a,-1),x);
+    if(a<0x1p-27)return x;
+    t=expm1(a);
+    return copysign(0.5*(t+t/(1+t)),x);
+}
 /*@*/
-double tanh(double x){if(x>20)return 1;if(x< -20)return -1;return sinh(x)/cosh(x);}
+double tanh(double x){
+    double a=fabs(x),t;
+    if(a>20)return copysign(1,x);
+    if(a<0x1p-28)return x;
+    t=expm1(2*a);
+    return copysign(t/(t+2),x);
+}
 /*@*/
 time_t time(time_t *out){time_t v=__time();if(out)*out=v;return v;}
 /*@*/
@@ -1791,43 +1872,93 @@ time_t mktime(struct tm *p){
 /*@*/
 time_t timegm(struct tm *p){return mktime(p);}
 /*@*/
-size_t strftime(char *s,size_t cap,const char *fmt,const struct tm *p){
-    char *days[]={"Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"};
-    char *months[]={"January","February","March","April","May","June","July","August","September","October","November","December"};
-    char b[80];
-    size_t n=0,len;
-    int c;
-    while((c=*fmt++)!=0){
-        if(c!='%'){if(n>=cap)return 0;s[n++]=c;continue;}
-        c=*fmt++;
-        switch(c){
-            case 'a':sprintf(b,"%.3s",days[p->tm_wday]);break;
-            case 'A':strcpy(b,days[p->tm_wday]);break;
-            case 'b':sprintf(b,"%.3s",months[p->tm_mon]);break;
-            case 'B':strcpy(b,months[p->tm_mon]);break;
-            case 'c':strftime(b,80,"%a %b %d %X %Y",p);break;
-            case 'd':sprintf(b,"%02d",p->tm_mday);break;
-            case 'H':sprintf(b,"%02d",p->tm_hour);break;
-            case 'I':sprintf(b,"%02d",(p->tm_hour+11)%12+1);break;
-            case 'j':sprintf(b,"%03d",p->tm_yday+1);break;
-            case 'm':sprintf(b,"%02d",p->tm_mon+1);break;
-            case 'M':sprintf(b,"%02d",p->tm_min);break;
-            case 'p':strcpy(b,p->tm_hour<12?"AM":"PM");break;
-            case 'S':sprintf(b,"%02d",p->tm_sec);break;
-            case 'U':sprintf(b,"%02d",(p->tm_yday+7-p->tm_wday)/7);break;
-            case 'w':sprintf(b,"%d",p->tm_wday);break;
-            case 'W':sprintf(b,"%02d",(p->tm_yday+7-(p->tm_wday+6)%7)/7);break;
-            case 'x':strftime(b,80,"%m/%d/%y",p);break;
-            case 'X':strftime(b,80,"%H:%M:%S",p);break;
-            case 'y':sprintf(b,"%02d",(p->tm_year%100+100)%100);break;
-            case 'Y':sprintf(b,"%04ld",p->tm_year+1900L);break;
-            case 'Z':strcpy(b,"UTC");break;
-            case '%':strcpy(b,"%");break;
-            default:return 0;
-        }
-        len=strlen(b);if(n+len>=cap)return 0;memcpy(s+n,b,len);n+=len;
+size_t __rcc_date_number(char *out,long value,int width,int pad){
+    char digits[24];
+    unsigned long u=value<0?0UL-(unsigned long)value:(unsigned long)value;
+    int i=0,n=0;
+    if(value<0)out[n++]='-';
+    do{digits[i++]='0'+u%10;u/=10;}while(u);
+    while(n+i<width)out[n++]=pad;
+    while(i)out[n++]=digits[--i];
+    return n;
+}
+/*@*/
+// Both supported locales use C time formats. The caller has room for
+// 64 ASCII characters, including a year near the limits of int.
+size_t __rcc_date_field(char *s,int c,const struct tm *p){
+    static const char *const days[]={"Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"};
+    static const char *const months[]={"January","February","March","April","May","June","July","August","September","October","November","December"};
+    const char *text=0;
+    long v=0,y;
+    size_t len;
+    int width=2,pad='0',thursday;
+    switch(c){
+        case 'a':case 'A':
+            if((unsigned)p->tm_wday>6)return 0;
+            text=days[p->tm_wday];break;
+        case 'b':case 'h':case 'B':
+            if((unsigned)p->tm_mon>11)return 0;
+            text=months[p->tm_mon];break;
+        case 'c':return strftime(s,64,"%a %b %e %T %Y",p);
+        case 'C':v=(p->tm_year+1900L)/100;break;
+        case 'D':case 'x':return strftime(s,64,"%m/%d/%y",p);
+        case 'd':case 'e':v=p->tm_mday;if(c=='e')pad=' ';break;
+        case 'F':return strftime(s,64,"%Y-%m-%d",p);
+        case 'g':case 'G':case 'V':
+            // The ISO week belongs to the year containing its Thursday.
+            y=p->tm_year+1900L;
+            thursday=p->tm_yday+3-(p->tm_wday+6)%7;
+            if(thursday<0){y--;thursday+=337+__monthlen(y,1);}
+            else if(thursday>=337+__monthlen(y,1)){y++;thursday=0;}
+            if(c=='V')v=thursday/7+1;
+            else if(c=='g')v=(y%100+100)%100;
+            else{v=y;width=4;}
+            break;
+        case 'H':v=p->tm_hour;break;
+        case 'I':v=(p->tm_hour+11)%12+1;break;
+        case 'j':v=p->tm_yday+1;width=3;break;
+        case 'm':v=p->tm_mon+1;break;
+        case 'M':v=p->tm_min;break;
+        case 'n':s[0]='\n';return 1;
+        case 'p':text=p->tm_hour<12?"AM":"PM";break;
+        case 'r':return strftime(s,64,"%I:%M:%S %p",p);
+        case 'R':return strftime(s,64,"%H:%M",p);
+        case 'S':v=p->tm_sec;break;
+        case 't':s[0]='\t';return 1;
+        case 'T':case 'X':return strftime(s,64,"%H:%M:%S",p);
+        case 'u':v=p->tm_wday?p->tm_wday:7;width=1;break;
+        case 'U':v=(p->tm_yday+7-p->tm_wday)/7;break;
+        case 'w':v=p->tm_wday;width=1;break;
+        case 'W':v=(p->tm_yday+7-(p->tm_wday+6)%7)/7;break;
+        case 'y':v=(p->tm_year%100+100)%100;break;
+        case 'Y':v=p->tm_year+1900L;width=4;break;
+        case 'z':text="+0000";break;
+        case 'Z':text="UTC";break;
+        case '%':*s='%';return 1;
+        default:return 0;
     }
-    if(n>=cap)return 0;s[n]=0;return n;
+    if(!text)return __rcc_date_number(s,v,width,pad);
+    len=c=='a'||c=='b'||c=='h'?3:strlen(text);
+    memcpy(s,text,len);
+    return len;
+}
+/*@*/
+size_t strftime(char *s,size_t cap,const char *fmt,const struct tm *p){
+    char buf[64];
+    size_t n=0,k;
+    if(!cap)return 0;
+    while(*fmt){
+        if(*fmt!='%'){
+            if(n+1>=cap)return 0;
+            s[n++]=*fmt++;
+        }else{
+            fmt++;if(*fmt=='E'||*fmt=='O')fmt++;
+            k=__rcc_date_field(buf,*fmt++,p);
+            if(!k||k>=cap-n)return 0;
+            memcpy(s+n,buf,k);n+=k;
+        }
+    }
+    s[n]=0;return n;
 }
 /*@*/
 char *asctime(const struct tm *p){
@@ -1887,6 +2018,12 @@ double round(double x){double y=trunc(x);if(x-y>=0.5)return y+1;if(y-x>=0.5)retu
 double fmin(double x,double y){return x<y||y!=y?x:y;}
 /*@*/
 double fmax(double x,double y){return x>y||y!=y?x:y;}
+/*@*/
+float __rcc_math_float(double x){
+    float result=x;
+    if((!result&&x)||(fabsf(result)==__rcc_inf&&fabs(x)!=__rcc_inf))__rcc_errno=34;
+    return result;
+}
 /*@*/
 float sqrtf(float x){return sqrt(x);}
 /*@*/
@@ -2439,7 +2576,8 @@ double scalbln(double x,long n){return ldexp(x,n>2100?2101:n< -2100?-2101:n);}
 double hypot(double x,double y){
     double a=fabs(x),b=fabs(y),r;
     if(a==__rcc_inf||b==__rcc_inf)return __rcc_inf;
-    if(a<b){r=a;a=b;b=r;}if(!a)return b;r=b/a;return a*sqrt(1+r*r);
+    if(a<b){r=a;a=b;b=r;}if(!a)return b;r=b/a;r=a*sqrt(1+r*r);
+    if(r==__rcc_inf)__rcc_errno=34;return r;
 }
 /*@*/
 double cbrt(double x){
@@ -2468,21 +2606,35 @@ double atanpi(double x){return atan(x)/3.141592653589793;}
 /*@*/
 double atan2pi(double y,double x){return atan2(y,x)/3.141592653589793;}
 /*@*/
-double rsqrt(double x){return 1.0/sqrt(x);}
+double rsqrt(double x){if(!x)__rcc_errno=34;return 1.0/sqrt(x);}
 /*@*/
-double pown(double x,long n){
-    unsigned long k=n<0?0UL-(unsigned long)n:(unsigned long)n;double r=1;
-    if(n<0)x=1/x;while(k){if(k&1)r*=x;k>>=1;if(k)x*=x;}return r;
+double pown(double x,long long n){return __rcc_ipow(x,0,n);}
+/*@*/
+double powr(double x,double y){
+    if(x<0||(!y&&(!x||x==__rcc_inf))||(x==1&&fabs(y)==__rcc_inf))return __rcc_domain();
+    if(x!=x||y!=y)return x+y;
+    return pow(fabs(x),y);
 }
 /*@*/
-double powr(double x,double y){return x<0||(!x&&!y)?__rcc_nan:pow(x,y);}
-/*@*/
-double rootn(double x,long n){
-    if(!n||(x<0&&!(n&1)))return __rcc_nan;
-    if(n==2)return sqrt(x);if(n==3)return cbrt(x);return copysign(pow(fabs(x),1.0/n),x);
+double rootn(double x,long long n){
+    double a=fabs(x),r;
+    if(!n||(x<0&&!(n&1)))return __rcc_domain();
+    if(n==1||n==-1)return pown(x,n);
+    if(!a||a==__rcc_inf)return pown((n&1)?x:a,n);
+    if(n==2||n==-2)r=sqrt(a);
+    else if(n==3||n==-3)r=cbrt(a);
+    else r=exp(log(a)/fabs((double)n));
+    return copysign(n<0?1/r:r,x);
 }
 /*@*/
-double compoundn(double x,long n){if(x< -1)return __rcc_nan;if(fabs(x)<1e-8)return exp(n*log1p(x));return pown(1+x,n);}
+double compoundn(double x,long long n){
+    double a,d;
+    if(x< -1)return __rcc_domain();
+    if(x==__rcc_inf)return pown(x,n);
+    a=1+x;
+    d=fabs(x)>1?1-(a-x):x-(a-1);
+    return __rcc_ipow(a,d,n);
+}
 
 /*@*/
 int __rcc_unlocked_fwide(FILE *f,int mode){
@@ -2591,19 +2743,16 @@ char *__rcc_numeric_prefix(const wchar_t *s){
 }
 /*@*/
 size_t wcsftime(wchar_t *dst,size_t cap,const wchar_t *fmt,const struct tm *t){
-    char spec[4],tmp[128];size_t n=0,i,k;
+    char tmp[64];size_t n=0,i,k;
     if(!cap)return 0;
     while(*fmt){
         if(*fmt!='%'){
             if(n+1>=cap)return 0;
             dst[n++]=*fmt++;
         }else{
-            fmt++;spec[0]='%';k=1;
-            if(*fmt=='E'||*fmt=='O')spec[k++]=*fmt++;
-            if(!*fmt||(unsigned)*fmt>127)return 0;
-            spec[k++]=*fmt++;spec[k]=0;
-            k=strftime(tmp,sizeof tmp,spec,t);
-            if(k>=cap-n)return 0;
+            fmt++;if(*fmt=='E'||*fmt=='O')fmt++;
+            k=__rcc_date_field(tmp,*fmt++,t);
+            if(!k||k>=cap-n)return 0;
             for(i=0;i<k;i++)dst[n++]=(unsigned char)tmp[i];
         }
     }
