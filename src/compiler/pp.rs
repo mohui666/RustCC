@@ -9,16 +9,18 @@ use alloc::{
     vec::Vec,
 };
 
+mod spelling;
+use spelling::Spelling;
 #[derive(Debug, Clone)]
 pub struct Word {
-    pub s: String,
+    pub s: Spelling,
     pub at: usize,
     space: bool,
     hidden: bool,
     pub(super) suppressed: bool,
 }
 impl Word {
-    fn new(s: impl Into<String>, at: usize) -> Self {
+    fn new(s: impl Into<Spelling>, at: usize) -> Self {
         Self {
             s: s.into(),
             at,
@@ -84,18 +86,37 @@ impl Translated {
             at + self.splices[i - 1].1
         }
     }
-    fn lex(&self, line: &str, at: usize) -> Result<Vec<Word>> {
-        if self.splices.is_empty() {
-            return tokens(line, at);
+    fn lex(
+        &self,
+        line: &str,
+        at: usize,
+        first_splice: usize,
+        last_splice: usize,
+        out: &mut Vec<Word>,
+    ) -> Result<()> {
+        if last_splice == first_splice {
+            let delta = if first_splice == 0 {
+                0
+            } else {
+                self.splices[first_splice - 1].1
+            };
+            return tokenize(line, at + delta, out);
         }
-        let mut words = tokens(line, at).map_err(|mut e| {
+        let start = out.len();
+        tokenize(line, at, out).map_err(|mut e| {
             e.offset = self.original(e.offset);
             e
         })?;
-        for word in &mut words {
-            word.at = self.original(word.at);
+        let mut i = first_splice;
+        for word in &mut out[start..] {
+            while i < last_splice && self.splices[i].0 <= word.at {
+                i += 1
+            }
+            if i != 0 {
+                word.at += self.splices[i - 1].1
+            }
         }
-        Ok(words)
+        Ok(())
     }
 }
 fn translate(src: &str) -> Result<Translated> {
@@ -124,53 +145,67 @@ fn translate(src: &str) -> Result<Translated> {
         });
         i += 1;
     }
-    let mut out = String::from_utf8(bytes).map_err(|_| error(0, "invalid source encoding"))?;
+    // Replace comment bytes in place. Keep the physical span and newlines
+    // so every following diagnostic still maps to the original source.
     let mut i = 0;
     let mut quote = 0;
-    while i < out.len() {
-        let c = out.as_bytes()[i];
+    while i < bytes.len() {
+        let c = bytes[i];
         if quote != 0 {
-            if c == quote {
-                quote = 0;
+            if c == quote || c == b'\n' {
+                quote = 0
             } else if c == b'\\' {
-                i += 1;
+                i += 1
             }
         } else if c == b'\''
             && i > 0
-            && out.as_bytes()[i - 1].is_ascii_hexdigit()
-            && out.as_bytes().get(i + 1).is_some_and(u8::is_ascii_hexdigit)
+            && bytes[i - 1].is_ascii_hexdigit()
+            && bytes.get(i + 1).is_some_and(u8::is_ascii_hexdigit)
+            && !bytes[..i].ends_with(b"u8")
         {
             // A digit separator inside a preprocessing number is not a quote.
         } else if c == b'\'' || c == b'"' {
-            quote = c;
-        } else if out.as_bytes()[i..].starts_with(b"//") {
-            let end = out[i..].find('\n').map_or(out.len(), |p| p + i);
-            out.replace_range(i..end, &" ".repeat(end - i));
-            i = end;
+            quote = c
+        } else if c == b'/' && bytes.get(i + 1) == Some(&b'/') {
+            while i < bytes.len() && bytes[i] != b'\n' {
+                bytes[i] = b' ';
+                i += 1
+            }
             continue;
-        } else if out.as_bytes()[i..].starts_with(b"/*") {
-            let end = out[i + 2..].find("*/").ok_or_else(|| {
-                error(
-                    i + splices.iter().rev().find(|p| p.0 <= i).map_or(0, |p| p.1),
-                    "unterminated comment",
-                )
-            })? + i
-                + 4;
-            let fill: String = out.as_bytes()[i..end]
-                .iter()
-                .map(|&b| if b == 10 { '\n' } else { ' ' })
-                .collect();
-            out.replace_range(i..end, &fill);
-            i = end;
+        } else if c == b'/' && bytes.get(i + 1) == Some(&b'*') {
+            let start = i;
+            i += 2;
+            while i + 1 < bytes.len() && (bytes[i] != b'*' || bytes[i + 1] != b'/') {
+                i += 1
+            }
+            if i + 1 >= bytes.len() {
+                let delta = splices
+                    .iter()
+                    .rev()
+                    .find(|p| p.0 <= start)
+                    .map_or(0, |p| p.1);
+                return Err(error(start + delta, "unterminated comment"));
+            }
+            i += 2;
+            for b in &mut bytes[start..i] {
+                if *b != b'\n' {
+                    *b = b' '
+                }
+            }
             continue;
         }
         i += 1;
     }
-    Ok(Translated { text: out, splices })
+    let text = String::from_utf8(bytes).map_err(|_| error(0, "invalid source encoding"))?;
+    Ok(Translated { text, splices })
 }
 pub fn tokens(line: &str, offset: usize) -> Result<Vec<Word>> {
-    let b = line.as_bytes();
     let mut out = Vec::new();
+    tokenize(line, offset, &mut out)?;
+    Ok(out)
+}
+fn tokenize(line: &str, offset: usize, out: &mut Vec<Word>) -> Result<()> {
+    let b = line.as_bytes();
     let mut i = 0;
     let mut space = false;
     while i < b.len() {
@@ -181,11 +216,14 @@ pub fn tokens(line: &str, offset: usize) -> Result<Vec<Word>> {
         }
         let start = i;
         let rest = &line[i..];
-        if let Some(prefix) = ["", "L", "u8", "u", "U"].iter().find(|p| {
-            rest.strip_prefix(**p)
-                .is_some_and(|s| s.starts_with(['"', '\'']))
-        }) {
-            i += prefix.len();
+        let prefix = match &b[i..] {
+            [b'"' | b'\'', ..] => Some(0),
+            [b'L' | b'u' | b'U', b'"' | b'\'', ..] => Some(1),
+            [b'u', b'8', b'"' | b'\'', ..] => Some(2),
+            _ => None,
+        };
+        if let Some(width) = prefix {
+            i += width;
             let q = b[i];
             i += 1;
             loop {
@@ -225,17 +263,27 @@ pub fn tokens(line: &str, offset: usize) -> Result<Vec<Word>> {
             {
                 i += 1;
             }
-        } else if let Some(op) = [
-            "%:%:", "<:", ":>", "<%", "%>", "%:", "...", "<<=", ">>=", "##", "->", "++", "--",
-            "<<", ">>", "<=", ">=", "==", "!=", "&&", "||", "+=", "-=", "*=", "/=", "%=", "^=",
-            "&=", "|=",
-        ]
-        .iter()
-        .find(|op| rest.starts_with(**op))
-        {
-            i += op.len();
         } else if b[i].is_ascii() {
-            i += 1;
+            i += match &b[i..] {
+                [b'%', b':', b'%', b':', ..] => 4,
+                [b'.', b'.', b'.', ..] | [b'<', b'<', b'=', ..] | [b'>', b'>', b'=', ..] => 3,
+                [
+                    b'<' | b'>' | b'!' | b'=' | b'+' | b'-' | b'*' | b'/' | b'%' | b'^' | b'&'
+                    | b'|',
+                    b'=',
+                    ..,
+                ]
+                | [b'<', b':' | b'%' | b'<', ..]
+                | [b'%', b'>' | b':', ..]
+                | [b':', b'>', ..]
+                | [b'-', b'>' | b'-', ..]
+                | [b'>', b'>', ..]
+                | [b'+', b'+', ..]
+                | [b'#', b'#', ..]
+                | [b'&', b'&', ..]
+                | [b'|', b'|', ..] => 2,
+                _ => 1,
+            };
         } else {
             return Err(error(offset + start, "invalid identifier character"));
         }
@@ -259,7 +307,7 @@ pub fn tokens(line: &str, offset: usize) -> Result<Vec<Word>> {
         });
         space = false;
     }
-    Ok(out)
+    Ok(())
 }
 mod escape;
 pub(crate) use escape::{append_literal, character};
@@ -267,7 +315,7 @@ pub(crate) use escape::{append_literal, character};
 #[derive(Clone)]
 struct Definition {
     variadic: bool,
-    args: Option<Vec<String>>,
+    args: Option<Vec<Spelling>>,
     body: Vec<Word>,
 }
 // Save line mappings and conditional inclusion separately for each file.
@@ -447,7 +495,7 @@ impl Preprocessor {
                         return Err(error(w.at + i, "invalid digit separator"));
                     }
                 }
-                w.s.retain(|c| c != '\'');
+                w.s = w.s.replace('\'', "").into();
             }
         }
         Ok(())
@@ -492,7 +540,7 @@ impl Preprocessor {
             self.numbers(&mut words)?;
             if !self.suppressed.is_empty() {
                 for w in &mut words {
-                    w.suppressed = self.suppressed.contains(&w.s);
+                    w.suppressed = self.suppressed.contains(w.s.as_str());
                 }
             }
             if words.iter().any(|w| w.s == "_Pragma") {
@@ -583,7 +631,8 @@ impl Preprocessor {
                 .or_else(|| line.trim_start().strip_prefix("%:"))
             {
                 self.flush(&mut pending, &mut out)?;
-                let words = text.lex(s, offset - s.len())?;
+                let mut words = Vec::new();
+                text.lex(s, offset - s.len(), first_splice, source.splice, &mut words)?;
                 let Some((first, t)) = words.split_first() else {
                     continue;
                 };
@@ -684,7 +733,7 @@ impl Preprocessor {
                                 if params.contains(&w.s) {
                                     return Err(error(pos, "duplicate macro parameter"));
                                 }
-                                params.push(w.s.to_owned());
+                                params.push(w.s.clone());
                                 i += 1;
                                 if t.get(i).is_some_and(|w| w.s == ",") {
                                     i += 1;
@@ -792,8 +841,7 @@ impl Preprocessor {
                 {
                     self.lines.push((at + removed, first_line + i + 1));
                 }
-                let words = text.lex(line, start)?;
-                pending.extend(words);
+                text.lex(line, start, first_splice, source.splice, &mut pending)?;
             }
         }
     }

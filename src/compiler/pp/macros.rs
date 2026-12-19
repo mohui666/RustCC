@@ -2,7 +2,12 @@
 //! Preserve empty arguments until all surrounding pastes have been performed.
 use super::*;
 
-fn validate(body: &[Word], params: Option<&[String]>, variadic: bool, nested: bool) -> Result<()> {
+fn validate(
+    body: &[Word],
+    params: Option<&[Spelling]>,
+    variadic: bool,
+    nested: bool,
+) -> Result<()> {
     if let Some(w) = body
         .first()
         .filter(|w| w.s == "##")
@@ -69,6 +74,7 @@ impl<'a> Scan<'a> {
     fn new(mut input: Vec<Word>) -> Self {
         input.reverse();
         Self {
+            out: Vec::with_capacity(input.len()),
             input,
             ..Self::default()
         }
@@ -249,8 +255,8 @@ impl Call<'_> {
                 if left.s.is_empty() {
                     *left = right;
                 } else if !right.s.is_empty() {
-                    left.s.push_str(&right.s);
-                    let mut joined = tokens(&left.s, self.at)?;
+                    let text = format!("{}{}", left.s, right.s);
+                    let mut joined = tokens(&text, self.at)?;
                     if joined.len() != 1 {
                         return Err(error(self.at, "invalid pasted token"));
                     }
@@ -313,7 +319,7 @@ impl Preprocessor {
                     _ => None,
                 };
                 if let Some(value) = builtin {
-                    word.s = value;
+                    word.s = value.into();
                     scan.out.push(word);
                     continue;
                 }

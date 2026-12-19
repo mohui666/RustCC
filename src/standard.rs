@@ -15,33 +15,72 @@ pub fn standard_option(arg: &str) -> Result<bool> {
     }
     Ok(false)
 }
-pub(crate) fn keyword(s: &str) -> bool {
-    matches!(
-        s,
-        "inline"
-            | "restrict"
-            | "_Bool"
-            | "_Complex"
-            | "_Imaginary"
-            | "_Static_assert"
-            | "_Alignof"
-            | "_Alignas"
-            | "_Noreturn"
-            | "_Generic"
-            | "_Thread_local"
-            | "_Atomic"
-            | "static_assert"
-            | "alignof"
-            | "alignas"
-            | "bool"
-            | "true"
-            | "false"
-            | "nullptr"
-            | "constexpr"
-            | "thread_local"
-            | "typeof"
-            | "typeof_unqual"
-            | "_BitInt"
+pub(crate) fn keyword(s: &str) -> Option<&'static &'static str> {
+    // Shared spellings let the lexer reuse the same immutable string for
+    // every occurrence while retaining the original preprocessing token.
+    macro_rules! names {
+        ($($name:literal),*)=>{match s{$($name=>Some(&$name),)*_=>None}}
+    }
+    names!(
+        "alignas",
+        "alignof",
+        "auto",
+        "bool",
+        "break",
+        "case",
+        "char",
+        "const",
+        "constexpr",
+        "continue",
+        "default",
+        "do",
+        "double",
+        "else",
+        "enum",
+        "extern",
+        "false",
+        "float",
+        "for",
+        "goto",
+        "if",
+        "inline",
+        "int",
+        "long",
+        "nullptr",
+        "register",
+        "restrict",
+        "return",
+        "short",
+        "signed",
+        "sizeof",
+        "static",
+        "static_assert",
+        "struct",
+        "switch",
+        "thread_local",
+        "true",
+        "typedef",
+        "typeof",
+        "typeof_unqual",
+        "union",
+        "unsigned",
+        "void",
+        "volatile",
+        "while",
+        "_Atomic",
+        "_BitInt",
+        "_Complex",
+        "_Decimal128",
+        "_Decimal32",
+        "_Decimal64",
+        "_Generic",
+        "_Imaginary",
+        "_Noreturn",
+        "_Alignas",
+        "_Alignof",
+        "_Bool",
+        "_Static_assert",
+        "_Thread_local"
     )
 }
 

@@ -101,7 +101,7 @@ fn normalized(s: &str) -> bool {
     s.chars().map(u32::from).eq(buf[..out].iter().copied())
 }
 
-pub(super) fn identifier(s: &str, at: usize) -> Result<(String, usize)> {
+pub(super) fn identifier(s: &str, at: usize) -> Result<(Spelling, usize)> {
     let mut n = 0;
     let mut value = String::new();
     let mut copied = 0;
@@ -132,7 +132,12 @@ pub(super) fn identifier(s: &str, at: usize) -> Result<(String, usize)> {
             break;
         }
     }
-    value.push_str(&s[copied..n]);
+    let value: Spelling = if copied == 0 {
+        s[..n].into()
+    } else {
+        value.push_str(&s[copied..n]);
+        value.into()
+    };
     if !value.is_ascii() && !normalized(&value) {
         return Err(error(at, "identifier is not in NFC"));
     }

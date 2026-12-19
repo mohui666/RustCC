@@ -191,47 +191,11 @@ impl Compiler {
         }
     }
     fn id(&mut self) -> Result<String> {
-        if !pp::ident(self.s())
-            || crate::standard::keyword(self.s())
-            || matches!(
-                self.s(),
-                "int"
-                    | "char"
-                    | "short"
-                    | "long"
-                    | "float"
-                    | "double"
-                    | "void"
-                    | "return"
-                    | "if"
-                    | "else"
-                    | "switch"
-                    | "case"
-                    | "default"
-                    | "break"
-                    | "continue"
-                    | "for"
-                    | "while"
-                    | "do"
-                    | "struct"
-                    | "enum"
-                    | "union"
-                    | "typedef"
-                    | "register"
-                    | "auto"
-                    | "static"
-                    | "extern"
-                    | "const"
-                    | "volatile"
-                    | "signed"
-                    | "unsigned"
-                    | "goto"
-                    | "sizeof"
-            )
-        {
+        let name = self.s();
+        if !pp::ident(name) || crate::standard::keyword(name).is_some() {
             return Err(self.err("expected identifier"));
         }
-        let name = self.s().to_string();
+        let name = name.to_string();
         self.i += 1;
         Ok(name)
     }

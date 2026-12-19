@@ -646,5 +646,12 @@
 | constant direction wide conversion | 6.3.1.4, 7.6.2 | run | PASS |
 | directed complex addition | 6.5.7, 7.6.2 | run | PASS |
 | floating environment across jumps | 7.6.2 | run | PASS |
+| decimal type keyword | 6.4.1 | reject `expected identifier` | PASS |
+| decimal type keyword tag | 6.4.1 | reject `expected identifier` | PASS |
+| decimal type keyword label | 6.4.1 | reject `expected identifier` | PASS |
+| keyword preprocessing token | 6.4.1, 6.10.5 | run | PASS |
+| UTF-8 character and comments | 5.1.1.2, 6.4.4.5 | run | PASS |
+| digraph lexer precedence | 6.4.6, 6.10.5 | run | PASS |
+| macro long and inline names | 6.10.5 | run | PASS |
 
-644 / 644 matched expectations.
+651 / 651 matched expectations.

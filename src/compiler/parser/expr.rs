@@ -693,7 +693,7 @@ impl Compiler {
             let mut e = self.expr(13)?;
             while i > begin {
                 i -= 1;
-                let op = PREFIX.into_iter().find(|&x| x == self.ts[i].s).unwrap();
+                let op = PREFIX.into_iter().find(|&x| self.ts[i].s == x).unwrap();
                 if op == "!" {
                     let end = i;
                     while i > begin && self.ts[i - 1].s == "!" {
