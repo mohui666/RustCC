@@ -24,19 +24,49 @@ fn exp(x: u128) -> u128 {
     sum
 }
 
-// atanh(x) = x + x^3/3 + ... . Here x <= 1/3.
-fn atanh(num: u128, den: u128) -> u128 {
+// Folding the angle by the tangent subtraction identity keeps x <= 1/2.
+// The two odd-power series differ only in their alternating signs.
+fn odd_series(num: u128, den: u128, alternating: bool) -> u128 {
     let x = ONE * num / den;
     let square = product(x, x);
     let mut term = x;
     let mut res = 0;
     let mut k = 1;
     while term != 0 {
-        res += term / k;
+        if alternating && k & 2 != 0 {
+            res -= term / k;
+        } else {
+            res += term / k;
+        }
         term = product(term, square);
         k += 2;
     }
     res
+}
+
+fn atan(num: u128, den: u128) -> u128 {
+    odd_series(num, den, true)
+}
+
+fn atanh(num: u128, den: u128) -> u128 {
+    odd_series(num, den, false)
+}
+
+fn sincos(x: u128, cosine: bool) -> u128 {
+    let square = product(x, x);
+    let mut term = if cosine { ONE } else { x };
+    let mut sum = term;
+    let mut k = if cosine { 2 } else { 3 };
+    while term != 0 {
+        term = product(term, square) / (k * (k - 1));
+        if k & 2 == 0 {
+            sum += term;
+        } else {
+            sum -= term;
+        }
+        k += 2;
+    }
+    sum
 }
 
 fn pair(x: i128) -> [u8; 16] {
@@ -61,6 +91,27 @@ pub fn build(dir: &Path) {
             pair(k.signum() * 2 * t as i128)
         })
         .collect();
+    // atan(i/32) = atan(1/2) + atan((2i-32)/(64+i)) above 1/2.
+    let angles: Vec<_> = (0..=32)
+        .flat_map(|i| {
+            let x = if i <= 16 {
+                atan(i, 32)
+            } else {
+                atan(1, 2) + atan(2 * i - 32, 64 + i)
+            };
+            pair(x as i128)
+        })
+        .collect();
+    std::fs::write(dir.join("atan-grid.bin"), angles).unwrap();
+    let trig: Vec<_> = (0..=50)
+        .flat_map(|i| {
+            let x = i * ONE / 64;
+            [false, true]
+                .into_iter()
+                .flat_map(move |cosine| pair(sincos(x, cosine) as i128))
+        })
+        .collect();
+    std::fs::write(dir.join("trig-grid.bin"), trig).unwrap();
     std::fs::write(dir.join("exp-grid.bin"), power).unwrap();
     std::fs::write(dir.join("log-grid.bin"), log).unwrap();
 }

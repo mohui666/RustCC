@@ -827,5 +827,18 @@
 | reciprocal square root single rounding | 7.12.7.9 | run | PASS |
 | hypotenuse avoids intermediate overflow | 7.12.7.4 | run | PASS |
 | hypotenuse separated operands | 7.12.7.4 | run | PASS |
+| sine large binary argument reduction | 7.12.4.6 | run | PASS |
+| cosine final rounding | 7.12.4.5 | run | PASS |
+| tangent quadrants and poles | 7.12.4.7 | run | PASS |
+| sine of pi near a large integer | 7.12.4.13 | run | PASS |
+| cosine of pi near a half integer | 7.12.4.12 | run | PASS |
+| exact tangent of pi quadrants | 7.12.4.14 | run | PASS |
+| tangent of pi alternating singularities | 7.12.4.14 | run | PASS |
+| inverse cosine near endpoints | 7.12.4.1 | run | PASS |
+| inverse sine directed tiny arguments | 7.12.4.2 | run | PASS |
+| inverse tangent branch cut and tiny ratio | 7.12.4.4 | run | PASS |
+| float inverse tangent underflow correction | 7.12.4.4 | run | PASS |
+| inverse angle exact fractions of pi | 7.12.4.11 | run | PASS |
+| inverse angles just below a quarter turn | 7.12.4.10 | run | PASS |
 
-825 / 825 matched expectations.
+838 / 838 matched expectations.

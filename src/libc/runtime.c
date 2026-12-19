@@ -1703,105 +1703,6 @@ double __rcc_ipow(double x,double dx,long long n){
     return __rcc_finish_scaled(copysign(r,sign),sign<0?-dr:dr,re,env);
 }
 /*@*/
-double __rcc_reduce(double x,int *quadrant){
-    const unsigned long *inv=__rcc_two_over_pi;
-    unsigned long m,p[22],w[4],carry=0,t;
-    int i,e,pos,shift,up;
-    double f;
-    if(x<=0x1.921fb54442d18p-1){*quadrant=0;return x;}
-    if(x<0x1p18){
-        i=(int)(x*0x1.45f306dc9c883p-1+0.5);
-        *quadrant=i&3;
-        return ((x-i*0xc90fdaa2p-31)-i*0x85a308d3p-65)-i*0x13198a2e037073p-121;
-    }
-    m=__rcc_sig(x,&e);
-    for(i=0;i<20;i++){
-        t=m*inv[i];p[i]=t+carry;
-        carry=__rcc_mul_high(m,inv[i])+(p[i]<t);
-    }
-    p[20]=carry;p[21]=0;
-    pos=(1280-e)/64;shift=(1280-e)%64;
-    for(i=0;i<4;i++){
-        w[i]=p[pos-i]>>shift;
-        if(shift)w[i]|=p[pos-i+1]<<(64-shift);
-    }
-    up=w[1]>>63;
-    *quadrant=(w[0]+up)&3;
-    if(up){w[1]=~w[1];w[2]=~w[2];w[3]=~w[3];}
-    f=(double)w[1]*0x1p-64+((double)w[2]*0x1p-128+(double)w[3]*0x1p-192);
-    return (up?-f:f)*0x1.921fb54442d18p0;
-}
-/*@*/
-double __rcc_trig(double x,int mode){
-    int q;
-    double t=fabs(x),z,s,c;
-    if(!x)return mode==1?1.0:x;
-    if(x!=x)return x+x;
-    if(t==__rcc_inf){__rcc_errno=33;return x-x;}
-    t=__rcc_reduce(t,&q);
-    if(x<0){q=-q;t=-t;}
-    if(mode==1)q++;
-    z=t*t;
-    if(!(q&1)||mode==2){
-        s=t+t*z*(-1.66666666666666657e-1
-            +z*(8.33333333333333322e-3
-            +z*(-1.98412698412698413e-4
-            +z*(2.75573192239858925e-6
-            +z*(-2.50521083854417202e-8
-            +z*(1.60590438368216133e-10
-            +z*(-7.64716373181981641e-13
-            +z*(2.81145725434552060e-15
-            +z*(-8.22063524662432950e-18)))))))));
-        if(mode!=2)return q&2?-s:s;
-    }
-    c=1.0+z*(-5.00000000000000000e-1
-        +z*(4.16666666666666644e-2
-        +z*(-1.38888888888888894e-3
-        +z*(2.48015873015873016e-5
-        +z*(-2.75573192239858883e-7
-        +z*(2.08767569878681002e-9
-        +z*(-1.14707455977297245e-11
-        +z*(4.77947733238738525e-14
-        +z*(-1.56192069685862253e-16
-        +z*(4.11031762331216484e-19))))))))));
-    if(mode==2)return q&1?-c/s:s/c;
-    return q&2?-c:c;
-}
-/*@*/
-double sin(double x){return __rcc_trig(x,0);}
-/*@*/
-double cos(double x){return __rcc_trig(x,1);}
-/*@*/
-double tan(double x){return __rcc_trig(x,2);}
-/*@*/
-double atan(double x){
-    int i,neg=x<0,recip,shift;double v,t,r;
-    if(!x)return x;
-    v=fabs(x);recip=v>1;if(recip)v=1/v;
-    shift=v>0.414213562373095;if(shift)v=(v-1)/(v+1);
-    t=r=v;for(i=3;i<=49;i+=2){t*= -v*v;r+=t/i;}
-    if(shift)r+=0.7853981633974483;
-    if(recip)r=1.5707963267948966-r;
-    return neg?-r:r;
-}
-/*@*/
-double atan2(double y,double x){
-    double pi=3.141592653589793;
-    if(x!=x||y!=y)return x+y;
-    if(!y)return copysign(__rcc_signbit(x)?pi:0.0,y);
-    if(!x)return copysign(pi*0.5,y);
-    if(fabs(y)==__rcc_inf){
-        if(fabs(x)==__rcc_inf)return copysign(x<0?pi*0.75:pi*0.25,y);
-        return copysign(pi*0.5,y);
-    }
-    if(x>0)return atan(y/x);
-    return atan(y/x)+copysign(pi,y);
-}
-/*@*/
-double asin(double x){if(fabs(x)>1)return __rcc_domain();return atan2(x,sqrt((1-x)*(1+x)));}
-/*@*/
-double acos(double x){if(fabs(x)>1)return __rcc_domain();return atan2(sqrt((1-x)*(1+x)),x);}
-/*@*/
 double cosh(double x){
     double a=fabs(x),t;
     if(a>20)return __rcc_exp_scaled(a,-1);
@@ -2611,20 +2512,6 @@ double asinh(double x){double a=fabs(x);return copysign(a>1e150?log(a)+0.6931471
 double acosh(double x){return x>1e150?log(x)+0.6931471805599453:log(x+sqrt(x-1)*sqrt(x+1));}
 /*@*/
 double atanh(double x){return 0.5*(log1p(x)-log1p(-x));}
-/*@*/
-double sinpi(double x){double y=fmod(x,2);if(y==0||fabs(y)==1)return copysign(0,x);return sin(y*3.141592653589793);}
-/*@*/
-double cospi(double x){return sinpi(0.5-fmod(x,2));}
-/*@*/
-double tanpi(double x){return sinpi(x)/cospi(x);}
-/*@*/
-double asinpi(double x){return asin(x)/3.141592653589793;}
-/*@*/
-double acospi(double x){return acos(x)/3.141592653589793;}
-/*@*/
-double atanpi(double x){return atan(x)/3.141592653589793;}
-/*@*/
-double atan2pi(double y,double x){return atan2(y,x)/3.141592653589793;}
 /*@*/
 double pown(double x,long long n){return __rcc_ipow(x,0,n);}
 /*@*/
