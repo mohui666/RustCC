@@ -8,7 +8,8 @@ case $(uname -sm) in
     'Linux riscv64') triple=riscv64gc-unknown-none-elf;;
     *) echo 'requires Linux x86_64, aarch64 or riscv64' >&2; exit 1;;
 esac
-workloads=(hash sieve mix branch matrix recursion decimal bytes)
+array_args=(7927 40131 9031)
+workloads=(hash sieve mix branch matrix recursion decimal bytes arrays)
 sqlite=false
 lua=false
 for option in "$@"; do
@@ -55,6 +56,7 @@ printf 'Benchmark details in %s\n' "$report" >&2
         git rev-parse HEAD
     fi
     echo 'RustCC -O2 (self-contained), GCC and Clang -O2 -s (system default linkage)'
+    echo "Arrays length, seed and rounds ${array_args[*]}"
     echo 'Process startup to exit, wait4 peak RSS, five rounds in rotating order'
     echo 'Separate untimed execution for smaps_rollup RSS at exit (NA if unavailable)'
     echo 'Zero wait4 RSS means below accounting resolution'
@@ -86,6 +88,10 @@ for workload in "${workloads[@]}"; do
         recursion) expected=832040 ;;
         decimal) expected=1977196504 ;;
         bytes) expected=1401292642 ;;
+        arrays)
+            args=("${array_args[@]}")
+            expected=1276844521
+            ;;
         lua)
             input=("${lua_flags[@]}" "${lua_units[@]}")
             args=("${lua_args[@]}")

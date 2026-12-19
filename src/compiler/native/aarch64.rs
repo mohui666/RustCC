@@ -4,6 +4,7 @@
 use super::stack::{Machine, Reach};
 use super::*;
 mod darwin;
+mod lanes;
 mod locals;
 mod loops;
 mod memory;
@@ -992,6 +993,11 @@ impl Machine for Arm<'_> {
         self.mem(true, k, d, p, 0);
         if big {
             self.emit(reverse(k) | d << 5 | d);
+        }
+    }
+    fn lane_prefix(&mut self, f: &Function, pc: usize) {
+        if let Some(p) = super::lanes::Lanes::parse(f, pc) {
+            self.neon_prefix(&p);
         }
     }
     fn counted(&mut self, ops: &[super::super::ir::Op]) -> Option<usize> {

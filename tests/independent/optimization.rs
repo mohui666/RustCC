@@ -437,3 +437,86 @@ fn tail_calls_across_private_functions() -> Result {
     }
     Ok(())
 }
+
+// Addresses, lengths, and initial values vary after compilation. Hash the
+// entire allocation to catch overwrites on both sides of a partial block.
+#[test]
+fn vector_prefix_aliases_and_scalar_tails() -> Result {
+    let Some(target) = Target::NATIVE else {
+        return Ok(());
+    };
+    let name = "lane-offsets";
+    let source = r#"
+        #include <stdlib.h>
+        #include <stdio.h>
+        typedef unsigned U;
+        void transform(U*out,U*a,U*b,U k,int start,int n){
+            for(int i=start;i<n;++i)
+                out[i]=((a[i]+b[i]*k)^(a[i]>>7))+(b[i]&17);
+        }
+        U sum(U*a,U*b,int start,int n,U h){
+            for(int i=start;i<n;++i)h+=a[i]*b[i];
+            return h;
+        }
+        int main(int argc,char **argv){
+            if(argc!=2)return 1;
+            U h=(U)strtoul(argv[1],nullptr,10),data[224];
+            for(int n=0;n<=81;n++){
+                for(int offset=-18;offset<=18;offset++){
+                    for(int j=0;j<224;j++){
+                        h=h*1664525u+1013904223u;
+                        data[j]=h^(h>>13);
+                    }
+                    int first=h%9;
+                    U *a=data+24+offset;
+                    U *b=data+((n%3)?128:24-offset);
+                    transform(data+24,a,b,h,first,n);
+                    h=sum(a,b,first,n,h);
+                    for(int j=0;j<224;j++)h=(h^data[j])*1000033u;
+                }
+            }
+            printf("%u\n",h);
+            return 0;
+        }
+    "#;
+    let mut program =
+        rustcc::analyze_for_target(source, target).map_err(|e| e.render(name, source))?;
+    program.optimize_size_and_calls();
+    let whole = program.executable(target).map_err(|e| e.message)?;
+    let mut pp = rustcc::Preprocessor::for_target(target).map_err(|e| e.message)?;
+    let tokens = pp.process(source, name).map_err(|e| e.message)?;
+    let obj = rustcc::relocatable(vec![tokens], target, true, false).map_err(|e| e.message)?;
+    let linked = rustcc::link(&[obj], vec![], target, true).map_err(|e| e.message)?;
+    for seed in [0u32, 59047, u32::MAX] {
+        let mut h = seed;
+        let mut data = [0u32; 224];
+        for n in 0..=81 {
+            for a in 6..=42 {
+                for v in &mut data {
+                    h = h.wrapping_mul(1664525).wrapping_add(1013904223);
+                    *v = h ^ (h >> 13);
+                }
+                let first = (h % 9) as usize;
+                let b = if n % 3 == 0 { 48 - a } else { 128 };
+                for i in first..n {
+                    let (x, y) = (data[a + i], data[b + i]);
+                    data[24 + i] =
+                        (x.wrapping_add(y.wrapping_mul(h)) ^ (x >> 7)).wrapping_add(y & 17);
+                }
+                for i in first..n {
+                    h = h.wrapping_add(data[a + i].wrapping_mul(data[b + i]));
+                }
+                for &v in &data {
+                    h = (h ^ v).wrapping_mul(1000033);
+                }
+            }
+        }
+        let arg = seed.to_string();
+        for executable in [&whole, &linked] {
+            let out = run_native(name, executable, &[&arg])?;
+            assert!(out.status.success(), "{seed} {out:?}");
+            assert_eq!(out.stdout, format!("{h}\n").as_bytes(), "{seed}");
+        }
+    }
+    Ok(())
+}

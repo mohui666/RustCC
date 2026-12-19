@@ -431,6 +431,23 @@ impl Encoder {
                 .is_some_and(|&op| stack::canonical(op, k) && (k != K::I || low_word(tail, d)))
     }
 
+    pub(super) fn vector_input(&mut self, op: Op, r: u8) {
+        match op {
+            Local(s, k) => {
+                if let Some(h) = self.homes.get(s) {
+                    self.load_ext(k, 1);
+                    self.raw(&[0xc0 | (r << 3) | (h & 7)]);
+                } else {
+                    self.load_opcode(k);
+                    self.frame_operand(s, r);
+                }
+            }
+            Addr(s) => self.materialize(Frame(s), r),
+            Global(s) => self.materialize(Static(s), r),
+            Kst(v) => self.materialize(Literal(v), r),
+            _ => unreachable!(),
+        }
+    }
     fn materialize(&mut self, v: Value, r: u8) {
         match v {
             Register => {}

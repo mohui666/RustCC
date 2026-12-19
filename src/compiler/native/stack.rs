@@ -224,6 +224,7 @@ pub(super) trait Machine {
     fn mem(&mut self, load: bool, k: K, r: u32, base: u32, off: i64);
     fn write_bytes(&mut self, k: K, big: bool, x: u32, p: u32);
     fn read_bytes(&mut self, k: K, big: bool, d: u32, p: u32);
+    fn lane_prefix(&mut self, _f: &Function, _pc: usize) {}
     fn counted(&mut self, _ops: &[Op]) -> Option<usize> {
         None
     }
@@ -840,6 +841,7 @@ pub(super) fn function<M: Machine>(mut a: M, f: &Function, range: Reach) -> Resu
                     branches.push((a.jump_zero(x, near), l));
                 } else {
                     values.flush(&mut a);
+                    a.lane_prefix(f, pc - 1);
                     branches.push((a.jump(), l));
                 }
             }

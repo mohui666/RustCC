@@ -942,5 +942,12 @@
 | function pointer with a hidden result pointer | 6.5.3.3, 6.8.7.5 | run | PASS |
 | narrow integer callback parameters keep their signs | 6.3.1.3, 6.5.3.3 | run | PASS |
 | six-argument callbacks with nested argument evaluation | 6.5.3.3 | run | PASS |
+| overlapping subarrays retain loop-carried updates | 6.5.3.2, 6.8.6.4 | run | PASS |
+| signed array index at entry and after a short tail | 6.5.3.2, 6.8.6.4 | run | PASS |
+| unsigned products and bitwise reductions with partial groups | 6.5.6, 6.5.12, 6.8.6.4 | run | PASS |
+| narrow array elements convert after integer promotions | 6.3.1.1, 6.3.1.3, 6.8.6.4 | run | PASS |
+| escaped bound can change through the destination | 6.5.17, 6.8.6.4 | run | PASS |
+| floating product rounded before the next operator | 6.5.6, 6.5.7 | run | PASS |
+| floating reduction preserves the sequence of additions | 6.5.7, 6.8.6.4 | run | PASS |
 
-940 / 940 matched expectations.
+947 / 947 matched expectations.

@@ -58,14 +58,18 @@ impl Loop {
 fn layout(f: &mut Function) {
     let ops = core::mem::take(&mut f.ops);
     let mut offsets = vec![usize::MAX; f.labels];
+    // Rotating a while-loop can add a new label and initial jump.
+    let mut extra = 0;
     for (i, &op) in ops.iter().enumerate() {
-        if let Label(id) = op {
-            offsets[id] = i;
+        match op {
+            Label(id) => offsets[id] = i,
+            Jump(id) if offsets[id] != usize::MAX => extra += 2,
+            _ => {}
         }
     }
     let mut delayed = Vec::<(Loop, usize)>::new();
     let mut pc = 0;
-    let mut out = Vec::with_capacity(ops.len());
+    let mut out = Vec::with_capacity(ops.len() + extra);
     while pc < ops.len() {
         if delayed.last().is_some_and(|(lp, _)| lp.end == pc) {
             let (lp, body) = delayed.pop().unwrap();
@@ -399,7 +403,12 @@ fn consume_at_edges(f: &mut Function, refs: &[usize]) {
         return;
     }
     let old = core::mem::take(&mut f.ops);
-    f.ops.reserve_exact(old.len());
+    // Each non-return edge can grow by exactly one instruction.
+    let extra = old
+        .iter()
+        .filter(|&&op| matches!(op,Jump(l) if consumers[l].is_some_and(|(action,_)|action!=Ret)))
+        .count();
+    f.ops.reserve_exact(old.len() + extra);
     let mut ops = old.into_iter();
     while let Some(op) = ops.next() {
         match op {

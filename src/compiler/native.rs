@@ -11,6 +11,7 @@ mod darwin;
 mod division;
 mod expression;
 mod homes;
+mod lanes;
 mod loops;
 mod mach;
 #[cfg(not(target_os = "none"))]
@@ -920,6 +921,9 @@ impl Encoder {
                     if matches!(op, Jz(_)) {
                         self.raw(&[0x48, 0x85, 0xc0, 0x0f, 0x84]);
                     } else {
+                        if !self.cooperative {
+                            self.lane_prefix(f, pc - 1);
+                        }
                         if self.cooperative && !f.runtime && dest[n] != 0 {
                             self.schedule_point();
                         }

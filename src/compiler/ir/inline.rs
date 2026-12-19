@@ -250,7 +250,21 @@ impl Module {
                 continue;
             };
             let old = core::mem::take(&mut f.ops);
-            f.ops.reserve_exact(old.len());
+            // Budget one capture per argument and one join for early
+            // returns. Avoid a second full buffer when the first expansion
+            // pushes a long function just past its previous length.
+            let extra = old[first..]
+                .iter()
+                .filter_map(replacement)
+                .map(|body| {
+                    if body.on_stack {
+                        body.code.len().saturating_sub(1)
+                    } else {
+                        body.code.len() + body.params.len()
+                    }
+                })
+                .sum::<usize>();
+            f.ops.reserve_exact(old.len() + extra);
             f.ops.extend_from_slice(&old[..first]);
             let mut context = Context::default();
             for &op in &old[first..] {
