@@ -284,6 +284,14 @@ impl Encoder {
         }
     }
 
+    pub(super) fn reverse_bytes(&mut self, k: K, reg: u8) {
+        match k {
+            K::U16 => self.raw(&[0x66, 0xc1, 0xc0 | reg, 8]),
+            K::U => self.raw(&[0x0f, 0xc8 | reg]),
+            K::UL => self.raw(&[0x48, 0x0f, 0xc8 | reg]),
+            _ => unreachable!(),
+        }
+    }
     pub(super) fn select_pair(&mut self, left: u8, right: u8, b: B, k: K) {
         let cc = condition(b, k.unsigned()).expect("integer comparison");
         let pair = 0xc0 | (left << 3) | right;
@@ -449,6 +457,14 @@ impl Encoder {
                     depth += 1;
                 }
                 Pop if depth != 0 => depth -= 1,
+                WriteBytes(k, big) if depth >= 2 => {
+                    self.materialize(live[d], top);
+                    if big {
+                        self.reverse_bytes(k, top);
+                    }
+                    self.write_value(live[d - 1], REGS[d - 1], Register, top, k);
+                    depth -= 2;
+                }
                 Store(k) if depth >= 2 => {
                     let a = REGS[d - 1];
                     self.write_value(live[d - 1], a, live[d], top, k);
@@ -463,13 +479,16 @@ impl Encoder {
                         depth -= 1;
                     }
                 }
-                Load(k) if depth != 0 => {
+                Load(k) | ReadBytes(k, _) if depth != 0 => {
                     if let Static(base) = live[d] {
                         self.load_opcode(k);
                         self.rip_field(base, top);
                     } else {
                         let mem = self.read_operand(live[d], top, 0);
                         mem.load(self, k, top);
+                    }
+                    if matches!(op, ReadBytes(_, true)) {
+                        self.reverse_bytes(k, top);
                     }
                     live[d] = Register;
                 }

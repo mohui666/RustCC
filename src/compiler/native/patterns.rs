@@ -4,13 +4,58 @@
 use super::*;
 use crate::compiler::ir::Op;
 
+#[derive(Clone, Copy)]
+pub(super) enum Limit {
+    Constant(u32),
+    Local(usize),
+}
+impl Limit {
+    pub(super) fn possible(self, n: u32) -> bool {
+        !matches!(self, Self::Constant(value) if value < n)
+    }
+}
+
+#[derive(Clone, Copy)]
 pub(super) enum Action {
     Fill(u8),
-    CountZero(usize),
+    Count { slot: usize, byte: u8, invert: bool },
+}
+
+// C promotes char to int before comparing. A constant outside the
+// element's range cannot be narrowed to a byte for a packed comparison.
+fn count_byte(ops: &[Op], k: K, slot: usize) -> Option<(Action, &[Op])> {
+    let (value, invert, tail) = match ops {
+        [Kst(0), Bin(b @ (B::Eq | B::Ne), K::UL), tail @ ..] => (0, *b == B::Ne, tail),
+        [
+            Cast(from, K::I),
+            Kst(n),
+            Bin(b @ (B::Eq | B::Ne), K::I),
+            tail @ ..,
+        ] if *from == k && k.normalize(*n) == *n => (*n as u8, *b == B::Ne, tail),
+        _ => return None,
+    };
+    let [
+        Cast(K::I, K::U),
+        Bin(B::Add, K::U),
+        Store(K::U),
+        Pop,
+        tail @ ..,
+    ] = tail
+    else {
+        return None;
+    };
+    Some((
+        Action::Count {
+            slot,
+            byte: value,
+            invert,
+        },
+        tail,
+    ))
 }
 pub(super) struct ByteLoop {
     pub index: usize,
-    pub bound: u32,
+    pub bound: Limit,
     pub base: usize,
     pub stride: Option<usize>,
     pub action: Action,
@@ -21,7 +66,7 @@ impl ByteLoop {
         let [
             Label(head),
             Local(index, K::U),
-            Kst(bound),
+            upper,
             Bin(B::Lt, K::U),
             Jz(end),
             Jump(body),
@@ -31,7 +76,11 @@ impl ByteLoop {
         else {
             return None;
         };
-        let bound = u32::try_from(*bound).ok()?;
+        let bound = match upper {
+            Kst(n) => Limit::Constant(u32::try_from(*n).ok()?),
+            Local(n, K::U) if n != index => Limit::Local(*n),
+            _ => return None,
+        };
         let (stride, code) = match rest {
             [Update(n, K::U, 1), tail @ ..] if n == index => (None, tail),
             [
@@ -67,16 +116,16 @@ impl ByteLoop {
                 Global(base),
                 Local(n, K::U),
                 Bin(B::Add, K::UL),
-                Load(K::U8 | K::I8),
-                Kst(0),
-                Bin(B::Eq, K::UL),
-                Cast(K::I, K::U),
-                Bin(B::Add, K::U),
-                Store(K::U),
-                Pop,
-                tail @ ..,
-            ] if n == index && current == sum && sum != index && Some(*sum) != stride => {
-                (Action::CountZero(*sum), base, tail)
+                Load(k @ (K::U8 | K::I8)),
+                rest @ ..,
+            ] if n == index
+                && current == sum
+                && sum != index
+                && Some(*sum) != stride
+                && !matches!(bound,Limit::Local(slot) if slot==*sum) =>
+            {
+                let (action, tail) = count_byte(rest, *k, *sum)?;
+                (action, base, tail)
             }
             _ => return None,
         };
@@ -318,6 +367,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn byte_limits_must_be_invariant_and_comparisons_exact() {
+        let mut p = crate::analyze(
+            "
+            signed char a[256];
+            unsigned scan(unsigned n, unsigned s) {
+                for(unsigned i=0;i<n;i++)s+=a[i]!=-11;
+                for(unsigned i=0;i<n;i++)s+=a[i]==245;
+                for(unsigned i=0;i<s;i++)s+=a[i]==42;
+                return s;
+            }
+            int main(void){return 0;}
+        ",
+        )
+        .unwrap();
+        p.optimize_size_and_calls();
+        let ops = &p.0.funcs.iter().find(|f| f.name == "scan").unwrap().ops;
+        let mut loops = (0..ops.len()).filter_map(|i| ByteLoop::parse(&ops[i..]));
+        let b = loops.next().unwrap();
+        assert!(matches!(b.bound, Limit::Local(_)));
+        assert!(matches!(
+            b.action,
+            Action::Count {
+                byte: 245,
+                invert: true,
+                ..
+            }
+        ));
+        assert!(loops.next().is_none());
+    }
+
+    #[test]
     fn compound_assignments_reach_loop_lowering() {
         let mut program = crate::analyze(
             "unsigned char a[96]; unsigned b[96];
@@ -341,7 +421,7 @@ mod tests {
         for i in 0..ops.len() {
             if let Some(b) = ByteLoop::parse(&ops[i..]) {
                 stride |= b.stride.is_some() && matches!(b.action, Action::Fill(1));
-                count |= matches!(b.action, Action::CountZero(_));
+                count |= matches!(b.action, Action::Count { .. });
             }
             if let Some(s) = Selection::parse(&ops[i..]) {
                 select |= s.yes == B::Add && s.no == B::Xor;

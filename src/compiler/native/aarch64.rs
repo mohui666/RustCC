@@ -281,6 +281,15 @@ pub(super) fn startup(
     Ok(())
 }
 
+fn reverse(k: K) -> u32 {
+    match k {
+        K::U16 => 0x5ac00400,
+        K::U => 0x5ac00800,
+        K::UL => 0xdac00c00,
+        _ => unreachable!(),
+    }
+}
+
 impl Machine for Arm<'_> {
     const FP: u32 = 29;
     const SP: u32 = 31;
@@ -558,6 +567,20 @@ impl Machine for Arm<'_> {
     }
     fn mem(&mut self, load: bool, k: K, r: u32, base: u32, off: i64) {
         Arm::mem(self, load, k, r, base, off);
+    }
+    fn write_bytes(&mut self, k: K, big: bool, x: u32, p: u32) {
+        if big {
+            self.emit(reverse(k) | x << 5 | 2);
+            self.mem(false, k, 2, p, 0);
+        } else {
+            self.mem(false, k, x, p, 0);
+        }
+    }
+    fn read_bytes(&mut self, k: K, big: bool, d: u32, p: u32) {
+        self.mem(true, k, d, p, 0);
+        if big {
+            self.emit(reverse(k) | d << 5 | d);
+        }
     }
     fn counted(&mut self, ops: &[super::super::ir::Op]) -> Option<usize> {
         Arm::counted(self, ops)

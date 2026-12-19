@@ -14,6 +14,7 @@ mod loops;
 mod mach;
 #[cfg(not(target_os = "none"))]
 pub mod object;
+mod packed;
 mod patterns;
 #[cfg(not(target_os = "none"))]
 mod pe;
@@ -558,6 +559,7 @@ impl Encoder {
                 && matches!(
                     op,
                     Load(_)
+                        | ReadBytes(..)
                         | Store(_)
                         | Pop
                         | Immediate(..)
@@ -572,12 +574,20 @@ impl Encoder {
             }
             top_in_rax = matches!(
                 op,
-                Load(_) | Store(_) | Cast(..) | Offset(_) | Bin(..) | Immediate(..) | Call(..)
+                Load(_)
+                    | ReadBytes(..)
+                    | Store(_)
+                    | Cast(..)
+                    | Offset(_)
+                    | Bin(..)
+                    | Immediate(..)
+                    | Call(..)
             );
             if !cached
                 && matches!(
                     op,
                     Load(_)
+                        | ReadBytes(..)
                         | Store(_)
                         | Pop
                         | Immediate(..)
@@ -592,6 +602,18 @@ impl Encoder {
             }
             match op {
                 Volatile => {}
+                WriteBytes(k, big) => {
+                    self.raw(&[0x58, 0x59]);
+                    if big {
+                        self.reverse_bytes(k, 0);
+                    }
+                    self.raw(match k {
+                        K::U16 => &[0x66, 0x89, 1],
+                        K::U => &[0x89, 1],
+                        K::UL => &[0x48, 0x89, 1],
+                        _ => unreachable!(),
+                    });
+                }
                 Save(n, k) => self.store_to(Addr(n), k, false),
                 Select(b, k) => {
                     self.raw(&[0x59, 0x58]);
@@ -634,8 +656,11 @@ impl Encoder {
                     self.raw(&[0xff, 0xb5]);
                     self.int(va);
                 }
-                Load(k) => {
+                Load(k) | ReadBytes(k, _) => {
                     self.load(k, None);
+                    if matches!(op, ReadBytes(_, true)) {
+                        self.reverse_bytes(k, 0);
+                    }
                     self.raw(&[0x50]);
                 }
                 Store(k) => {

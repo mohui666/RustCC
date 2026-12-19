@@ -877,5 +877,16 @@
 | byte alias preserves other bytes of integer | 6.5.1+6.3.2.3 | run | PASS |
 | mixed width stores to promoted local | 6.5.1+6.3.2.3 | run | PASS |
 | register destination preserves old operands | 6.5.17+6.5.3.3 | run | PASS |
+| unaligned byte loads preserve order and bounds | 6.5.3.2+6.5.8 | run | PASS |
+| byte writes preserve sentinel values | 6.5.17+6.5.8 | run | PASS |
+| byte writes observe modified source | 6.5.1+6.5.17 | run | PASS |
+| truncating cast within byte reconstruction | 6.3.1.3+6.5.8 | run | PASS |
+| adjacent bytes with distinct address computations | 6.5.3.3+6.5.8 | run | PASS |
+| unsigned long round trip from unaligned bytes | 6.5.8+6.5.17 | run | PASS |
+| fill preserves loop end on a short suffix | 6.8.6.4+6.5.17 | run | PASS |
+| byte comparison with changing range and stride | 6.5.10+6.8.6.4 | run | PASS |
+| loop bound aliases running count | 6.8.6.4 | run | PASS |
+| promoted byte comparison keeps constants | 6.5.10+6.3.1.1 | run | PASS |
+| reduction includes dynamic partial blocks | 6.5.10+6.8.6.4 | run | PASS |
 
-875 / 875 matched expectations.
+886 / 886 matched expectations.

@@ -1,3 +1,5 @@
+#[path = "independent/optimization.rs"]
+mod optimization;
 #[path = "independent/translation.rs"]
 mod translation;
 use rustcc::{Target, analyze, compile};

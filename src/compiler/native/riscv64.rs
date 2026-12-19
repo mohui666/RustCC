@@ -247,6 +247,28 @@ impl Machine for Rv<'_> {
             self.sum(d, x, scratch);
         }
     }
+    fn write_bytes(&mut self, k: K, big: bool, x: u32, p: u32) {
+        for j in 0..k.size() {
+            let off = if big { k.size() - 1 - j } else { j };
+            if j != 0 {
+                self.emit(i(0x5013, 5, x, (j * 8) as i64));
+            }
+            self.mem(false, K::U8, if j == 0 { x } else { 5 }, p, off as i64);
+        }
+    }
+    fn read_bytes(&mut self, k: K, big: bool, d: u32, p: u32) {
+        // Keep byte loads on RV64 where unaligned loads can trap.
+        // Accumulate in t0 even if the destination aliases the address.
+        for j in 0..k.size() {
+            let off = if big { j } else { k.size() - 1 - j };
+            self.mem(true, K::U8, if j == 0 { 5 } else { 6 }, p, off as i64);
+            if j != 0 {
+                self.emit(i(0x1013, 5, 5, 8));
+                self.emit(r(0x6033, 5, 5, 6));
+            }
+        }
+        self.mov(d, 5);
+    }
     fn mem(&mut self, load: bool, k: K, d: u32, base: u32, off: i64) {
         let off = if base == FP && off < 0 {
             self.0.stack_offset((-off) as usize)

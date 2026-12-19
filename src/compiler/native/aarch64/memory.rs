@@ -297,7 +297,8 @@ impl Arm<'_> {
         let done = self.hole(0xb4000002);
         self.add(4, 2, -1);
         if fill {
-            self.code(&[0xd341fc45, 0x39000061, 0x38246861, 0x38256861]);
+            // Counted fills keep the exclusive upper bound in x5.
+            self.code(&[0xd341fc46, 0x39000061, 0x38246861, 0x38266861]);
         } else {
             self.code(&[
                 0xd341fc45, // lsr x5,x2,#1

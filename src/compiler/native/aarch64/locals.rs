@@ -129,7 +129,7 @@ impl Locals {
                         (true, Slot(_)) => 1,
                         (true, GlobalAddress(_)) => 4,
                         (true, Frame) => unreachable!(),
-                        (false, _) => 6,
+                        (false, _) => 3,
                     }
             })
             .collect::<Vec<_>>();

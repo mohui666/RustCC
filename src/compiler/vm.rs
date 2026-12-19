@@ -297,9 +297,21 @@ impl Vm<'_> {
                 }
                 Func(n) => self.push(n as i64 + 1),
                 Va => self.push(f.va as i64),
-                Load(k) => {
+                Load(k) | ReadBytes(k, _) => {
                     let p = self.ptr()?;
-                    self.push(self.read(p, k)?);
+                    let mut x = self.read(p, k)?;
+                    if matches!(op, ReadBytes(_, true)) {
+                        x = (x.swap_bytes() as u64 >> (64 - 8 * k.size())) as i64;
+                    }
+                    self.push(x);
+                }
+                WriteBytes(k, big) => {
+                    let mut x = self.pop()?;
+                    let p = self.ptr()?;
+                    if big {
+                        x = (x.swap_bytes() as u64 >> (64 - 8 * k.size())) as i64;
+                    }
+                    self.write(p, k, x)?;
                 }
                 Local(n, k) => self.push(self.read(f.end - n, k)?),
                 Save(slot, k) => {

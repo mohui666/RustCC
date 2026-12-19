@@ -218,6 +218,7 @@ impl Module {
             }
             local_stores(f);
             slots::compact(f);
+            packed::fold(f);
         }
     }
 }

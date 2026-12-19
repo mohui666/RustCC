@@ -120,6 +120,8 @@ pub(super) trait Machine {
     fn prologue(&mut self, f: &Function) -> usize;
     fn ret(&mut self);
     fn mem(&mut self, load: bool, k: K, r: u32, base: u32, off: i64);
+    fn write_bytes(&mut self, k: K, big: bool, x: u32, p: u32);
+    fn read_bytes(&mut self, k: K, big: bool, d: u32, p: u32);
     fn counted(&mut self, _ops: &[Op]) -> Option<usize> {
         None
     }
@@ -364,6 +366,16 @@ pub(super) fn function<M: Machine>(mut a: M, f: &Function, near: bool) -> Result
             Local(slot, k) => {
                 let d = values.destination(&mut a, &f.ops, &mut pc, k);
                 a.mem(true, k, d, M::FP, -(slot as i64));
+            }
+            WriteBytes(k, big) => {
+                let x = values.take(&mut a, r0);
+                let p = values.take(&mut a, r1);
+                a.write_bytes(k, big, x, p);
+            }
+            ReadBytes(k, big) => {
+                let p = values.take(&mut a, r0);
+                let d = values.destination(&mut a, &f.ops, &mut pc, k);
+                a.read_bytes(k, big, d, p);
             }
             Load(k) => {
                 let p = values.take(&mut a, r0);

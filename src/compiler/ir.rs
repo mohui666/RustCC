@@ -323,6 +323,11 @@ pub enum Op {
     Global(usize),
     Func(usize),
     Load(K),
+    // An unaligned, unsigned integer assembled from adjacent bytes.
+    // The second operand selects big-endian order.
+    ReadBytes(K, bool),
+    // Consume an address and value. Write exactly K::size bytes.
+    WriteBytes(K, bool),
     Store(K),
     // Pop a value and write it directly to a frame slot.
     Save(usize, K),
