@@ -1,6 +1,6 @@
 # 维护现行 ISO C 实现
 
-[编译指南](guide.md) · [标准矩阵](standards.md) · [用例源文件](../tests/standards.tsv)
+[编译指南](guide.md) · [实现定义行为](implementation.md) · [标准矩阵](standards.md) · [用例源文件](../tests/standards.tsv)
 
 ## 维护原则
 
@@ -9,6 +9,8 @@
 可对照 [WG14 N3096 工作草案](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n3096.pdf) 和 [WG14 N3220 文本](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n3220.pdf) 定位条款。最终出版文本优先。项目的验证报告只说明指定版本通过了哪些检查。
 
 ## 添加规则或修复问题
+
+涉及实现定义、区域设置或扩展的变更要同步更新[实现选择](implementation.md)。升级标准时先核对附录 J.3、J.4 条目和附录 B 的头文件清单，再更新对应检查。表格首列用 `1`、`2、4` 或 `5 至 8` 标明对应条目。`implementation_index` 独立检查条目数、重号和缺号。认证目录中的 `implementation.tsv` 指向同目录 `implementation.md` 的行号，反映文档完整性。具体语义由运行和诊断用例验证。
 
 1. 在 [tests/standards.tsv](../tests/standards.tsv) 写独立预期。每行按制表符分隔，依次为唯一名称、条款、`run`、`warn` 或 `reject`、源代码。警告和拒绝用例另加第五列，指定预期诊断的关键文字。警告用例还须编译成功并运行，宿主测试会核对恰好一条警告。源代码中的 `\n` 展开为换行。正例应返回零且不产生输出。每个反例尽量配一个相近的正例。
 2. 在[编译核心](../src/compiler/)修改预处理、解析、IR 或后端。优化须保持副作用、限定符、作用域与数值语义。跨翻译单元的测试放在 [independent.rs](../tests/independent.rs)。

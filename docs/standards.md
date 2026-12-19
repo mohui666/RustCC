@@ -653,5 +653,13 @@
 | UTF-8 character and comments | 5.1.1.2, 6.4.4.5 | run | PASS |
 | digraph lexer precedence | 6.4.6, 6.10.5 | run | PASS |
 | macro long and inline names | 6.10.5 | run | PASS |
+| scalar layout and native endian | 6.2.6, 6.5.4.4, 7.18.2 | run | PASS |
+| zero size allocation identities | 7.24.3 | run | PASS |
+| exception flags remain independent | 7.6.4.2, 7.6.4.3 | run | PASS |
+| remainder domain and quotient bits | 7.12.10 | run | PASS |
+| pointer format and scan round trip | 7.23.6.1, 7.23.6.2 | run | PASS |
+| stream preserves spaces and final partial line | 7.23.2, 7.23.3 | run | PASS |
+| clock units and process time | 7.29.1, 7.29.2.1, 7.28.5.7 | run | PASS |
+| locale aliases and C error messages | 7.11.1.1, 7.26.6.3 | run | PASS |
 
-651 / 651 matched expectations.
+659 / 659 matched expectations.

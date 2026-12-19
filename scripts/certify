@@ -51,8 +51,17 @@ step format cargo fmt --all --check
 step helpers rustfmt --check --edition 2024 scripts/install.rs scripts/guest_matrix.rs scripts/measure.rs
 step lint cargo clippy --offline --locked --all-targets -- -D warnings
 step guest-lint cargo clippy --offline --locked --profile guest --target x86_64-unknown-none --bin rcc -- -D warnings
-step compiler env RUST_TEST_THREADS=1 RUSTCC_MATRIX_REPORT="$report/standards.md" cargo test --locked --offline
+step compiler env RUST_TEST_THREADS=1 RUSTCC_MATRIX_REPORT="$report/standards.md" \
+    RUSTCC_IMPLEMENTATION_REPORT="$report/implementation.tsv" cargo test --locked --offline
 step matrix diff -u docs/standards.md "$report/standards.md"
+cp docs/implementation.md "$report/"
+record documented_choices "$(awk -F'\t' '$1~/^J[.]3[.]/{n++} END{print n+0}' "$report/implementation.tsv")"
+record documented_locale "$(awk -F'\t' '$1=="J.4"{n++} END{print n+0}' "$report/implementation.tsv")"
+record headers "$(awk -F'\t' '!/^#/&&!seen[$1]++{n++} END{print n+0}' tests/headers.tsv)"
+record function_signatures "$(awk -F'\t' '$2=="function"{n+=split($3,f," ")} END{print n+0}' tests/headers.tsv)"
+for kind in run warn reject; do
+    record "cases_$kind" "$(awk -F'\t' -v kind="$kind" '$3==kind{n++} END{print n+0}' tests/standards.tsv)"
+done
 step unicode ./scripts/unicode-test
 step corpus ./scripts/c-testsuite
 step lua ./scripts/lua-test

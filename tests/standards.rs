@@ -95,6 +95,73 @@ fn check(case: usize, row: &str, root: &std::path::Path) -> Result<Check> {
     })
 }
 
+// The two annexes enumerate documentation requirements. Check that each
+// number is accounted for once and record a line index, not a pass rate for
+// the semantics of those choices. Keep the counts independent of the guide.
+#[test]
+fn implementation_index() -> Result {
+    use std::collections::BTreeMap;
+    let mut sections = BTreeMap::new();
+    for (i, n) in [2, 12, 2, 14, 4, 13, 2, 2, 7, 1, 11, 55, 6]
+        .into_iter()
+        .enumerate()
+    {
+        sections.insert(format!("J.3.{}", i + 2), n);
+    }
+    sections.insert("J.4".to_owned(), 15);
+    let mut items = BTreeMap::new();
+    let mut section = "";
+    for (i, line) in include_str!("../docs/implementation.md")
+        .lines()
+        .enumerate()
+    {
+        if line.starts_with("## ") || line.starts_with("### ") {
+            section = line.split_whitespace().nth(1).unwrap_or("");
+        }
+        let Some(&last) = sections.get(section) else {
+            continue;
+        };
+        let Some(row) = line.strip_prefix("| ") else {
+            continue;
+        };
+        let Some((ids, choice)) = row.split_once(" | ") else {
+            continue;
+        };
+        if !ids.as_bytes()[0].is_ascii_digit() {
+            continue;
+        }
+        assert!(
+            !choice.trim_end_matches('|').trim().is_empty(),
+            "empty item on line {}",
+            i + 1
+        );
+        for range in ids.split('、') {
+            let (a, b) = range.split_once(" 至 ").unwrap_or((range, range));
+            let (a, b) = (a.parse::<usize>()?, b.parse::<usize>()?);
+            assert!(a >= 1 && a <= b && b <= last, "invalid {section} {range}");
+            for k in a..=b {
+                assert!(
+                    items.insert((section, k), i + 1).is_none(),
+                    "duplicate {section} {k}"
+                );
+            }
+        }
+    }
+    let mut index = String::from("section\titem\tline\n");
+    for (section, last) in sections {
+        for k in 1..=last {
+            let line = items
+                .get(&(section.as_str(), k))
+                .ok_or_else(|| format!("missing {section} {k}"))?;
+            writeln!(index, "{section}\t{k}\t{line}")?;
+        }
+    }
+    if let Some(path) = std::env::var_os("RUSTCC_IMPLEMENTATION_REPORT") {
+        fs::write(path, index)?;
+    }
+    Ok(())
+}
+
 #[test]
 fn language_matrix() -> Result {
     // Executing a newly signed native image can be much slower than

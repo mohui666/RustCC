@@ -65,6 +65,8 @@ AArch64 和 RISC-V 联合编译时，若函数只有直接调用且固定参数�
 
 ## 主线标准
 
+查看[实现定义行为和区域设置](implementation.md)可按标准附录 J.3 与 J.4 逐项核对字符集、对象布局、数值表示、文件和时间等选择。
+
 ```sh
 rcc=target/release/rcc
 "$rcc" --list-features
