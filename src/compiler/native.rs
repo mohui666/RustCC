@@ -51,6 +51,9 @@ enum CallKind {
 }
 struct Encoder {
     bytes: Vec<u8>,
+    // Address of bytes[0] in a fixed-address executable. Relocatable
+    // units and images subject to rebasing keep relative jump tables.
+    x86_fixed_base: Option<usize>,
     functions: Vec<(usize, usize)>,
     globals: Vec<(usize, usize)>,
     imports: Vec<(usize, alloc::string::String)>,
@@ -86,6 +89,7 @@ pub fn emit_owned(m: Module, target: Target) -> Result<Vec<u8>> {
 fn prepare(m: &Module, target: Target) -> Result<(Encoder, Vec<bool>)> {
     let mut e = Encoder {
         bytes: vec![0; entry_offset(target)],
+        x86_fixed_base: None,
         functions: Vec::new(),
         globals: Vec::new(),
         imports: Vec::new(),
@@ -207,6 +211,9 @@ fn encode<F: core::borrow::Borrow<Function>>(
         if e.target == Target::RustLinux && e.bytes.len() >= 2 * e.target.page() {
             chunks.push(&mut e);
         }
+        e.x86_fixed_base = (e.target.arch == Architecture::X86_64
+            && (e.target.is_linux() || e.target == Target::RustLinux))
+            .then_some(BASE + chunks.offset);
         starts[id] = chunks.offset + e.bytes.len();
         e.register_params = e.uses_registers(id);
         e.function(f.borrow())?;
@@ -350,10 +357,20 @@ fn image(mut e: Encoder, data: &[u8]) -> Result<Vec<u8>> {
     }
     Ok(e.bytes)
 }
+// Allow a RIP-relative LEA followed by an indexed jump even if a
+// fixed table does not fit in the signed displacement of a single JMP.
+const X86_DISPATCH: usize = 10;
 impl Encoder {
     fn reserve_table(&mut self, t: &JumpTable) -> usize {
         let at = self.bytes.len();
-        self.bytes.resize(at + t.labels.len() * 4, 0);
+        // x86 short branches can still shrink before final placement.
+        // Leave enough room to align pointers after that pass.
+        let bytes = if self.x86_fixed_base.is_some() {
+            8 * t.labels.len() + 7
+        } else {
+            4 * t.labels.len()
+        };
+        self.bytes.resize(at + bytes, 0);
         at
     }
     fn fill_tables(
@@ -362,9 +379,31 @@ impl Encoder {
         f: &Function,
         labels: &[usize],
     ) -> Result<()> {
-        // Signed offsets from the beginning of each table survive movement
-        // of the complete function in an image or a relocatable object.
         for &(base, id) in tables {
+            if let Some(origin) = self.x86_fixed_base {
+                let aligned = (origin + base).next_multiple_of(8);
+                let start = base - X86_DISPATCH;
+                if let Ok(address) = i32::try_from(aligned) {
+                    // jmp qword ptr [index * 8 + disp32]
+                    self.bytes[start..start + 3].copy_from_slice(&[0xff, 0x24, 0xc5]);
+                    self.bytes[start + 3..start + 7].copy_from_slice(&address.to_le_bytes());
+                } else {
+                    // lea rcx,[rip+padding]; jmp qword ptr [rcx+rax*8]
+                    let padding = (aligned - origin - base) as u8;
+                    self.bytes[start..start + 3].copy_from_slice(&[0x48, 0x8d, 0x0d]);
+                    self.bytes[start + 3..start + 7]
+                        .copy_from_slice(&i32::from(3 + padding).to_le_bytes());
+                    self.bytes[start + 7..base].copy_from_slice(&[0xff, 0x24, 0xc1]);
+                }
+                for (i, &label) in f.tables[id].labels.iter().enumerate() {
+                    let address = (origin + labels[label]) as u64;
+                    let at = aligned - origin + i * 8;
+                    self.bytes[at..at + 8].copy_from_slice(&address.to_le_bytes());
+                }
+                continue;
+            }
+            // Signed table offsets survive movement of a complete
+            // function in a relocatable object or a rebased image.
             for (i, &label) in f.tables[id].labels.iter().enumerate() {
                 let delta = i32::try_from(labels[label] as i64 - base as i64)
                     .map_err(|_| error(0, "jump table out of range"))?;
@@ -910,11 +949,15 @@ impl Encoder {
                         self.raw(&[0x0f, 0x83]); // jae fallback
                         branches.push((self.hole(), t.fallback));
                     }
-                    self.raw(&[
-                        0x48, 0x8d, 0x0d, 9, 0, 0, 0, // lea rcx,[rip+9]
-                        0x48, 0x63, 0x04, 0x81, // movsxd rax,[rcx+rax*4]
-                        0x48, 0x01, 0xc8, 0xff, 0xe0,
-                    ]); // add rax,rcx; jmp rax
+                    if self.x86_fixed_base.is_some() {
+                        self.raw(&[0; X86_DISPATCH]);
+                    } else {
+                        self.raw(&[
+                            0x48, 0x8d, 0x0d, 9, 0, 0, 0, // lea rcx,[rip+9]
+                            0x48, 0x63, 0x04, 0x81, // movsxd rax,[rcx+rax*4]
+                            0x48, 0x01, 0xc8, 0xff, 0xe0,
+                        ]); // add rax,rcx; jmp rax
+                    }
                     tables.push((self.reserve_table(t), id));
                 }
                 Jump(n) | Jz(n) => {

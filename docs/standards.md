@@ -952,5 +952,10 @@
 | nested calls keep the evaluated result of an earlier expansion | 6.5.3.3 | run | PASS |
 | independent argument captures at multiple positions | 6.5.3.3 | run | PASS |
 | captured values survive a write through a different parameter | 6.5.3.3, 6.5.17 | run | PASS |
+| discarded compound field updates preserve widths | 6.5.17.3, 6.3.1.3 | run | PASS |
+| evaluating a field update computes its address once | 6.5.17.3, 6.5.3.3 | run | PASS |
+| branch comparison keeps order and signedness | 6.5.9, 6.3.1.3 | run | PASS |
+| nested conditionals evaluate only the selected calls | 6.5.16, 6.5.17.2 | run | PASS |
+| multiple dense signed switches with holes and fallthrough | 6.8.5.3, 6.7.13.6 | run | PASS |
 
-950 / 950 matched expectations.
+955 / 955 matched expectations.

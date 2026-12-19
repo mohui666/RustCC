@@ -433,43 +433,65 @@ fn consume_at_edges(f: &mut Function, refs: &[usize]) {
     }
 }
 
-// An assignment like x = cond ? f(p) : y normally keeps &x below
-// both arms of the conditional. Verify that each arm computes one value
-// without reading that prefix and that neither label has an outside entry.
-// Calls and loads stay on their original path. Reject nested control flow.
-fn arm(ops: &[Op]) -> Option<usize> {
-    let mut height = 0usize;
+// A local destination can remain below a conditional even after inlining
+// adds nested branches and loops. Count only values above the destination.
+// All paths to a label must agree on their height, all incoming edges must
+// originate here and no instruction may inspect the original stack prefix.
+fn conditional(ops: &[Op], other: usize, refs: &[usize]) -> Option<usize> {
+    if refs.is_empty() {
+        return None;
+    }
+    let mut pending = alloc::collections::BTreeMap::new();
+    pending.insert(other, (0usize, 1usize, false));
+    let mut height = Some(0usize);
     for (i, &op) in ops.iter().enumerate() {
-        let (popped, pushed) = match op {
-            Addr(_) | Kst(_) | Local(..) | Func(_) | Global(_) => (0, 1),
-            Offset(_) | Load(_) | Cast(..) | Immediate(..) | LeadingZeros | SquareRoot => (1, 1),
-            Bin(..) | Select(..) | Store(_) | Copy(_) => (2, 1),
-            Direct(_, n, _) => (n as usize, 1),
-            Call(n, ..) => (n as usize + 1, 1),
-            Pop | Save(..) | Clear(_) => (1, 0),
-            Dup => (1, 2),
-            Update(..) => (0, 0),
-            Jump(_) | Label(_) if height == 1 => return Some(i),
-            _ => return None,
-        };
-        height = height.checked_sub(popped)? + pushed;
+        if let Label(l) | Jump(l) | Jz(l) = op {
+            if matches!(op, Jz(_)) {
+                height = Some(height?.checked_sub(1)?);
+            }
+            let (expected, edges, defined) =
+                pending.entry(l).or_insert((height.unwrap_or(0), 0, false));
+            if height.is_some_and(|v| v != *expected) {
+                return None;
+            }
+            if matches!(op, Label(_)) {
+                if height.is_none() && *edges == 0 {
+                    return None;
+                }
+                *defined = true;
+                height = Some(*expected);
+            } else {
+                height?;
+                *edges += 1;
+                if matches!(op, Jump(_)) {
+                    height = None;
+                }
+            }
+            if *defined && *edges == refs[l] {
+                pending.remove(&l);
+            }
+        } else {
+            let (popped, pushed) = match op {
+                Addr(_) | Kst(_) | Local(..) | Func(_) | Global(_) => (0, 1),
+                Offset(_) | Load(_) | Cast(..) | Immediate(..) | LeadingZeros | SquareRoot
+                | ReadBytes(..) => (1, 1),
+                Bin(..) | Select(..) | Store(_) | Copy(_) => (2, 1),
+                Direct(_, n, _) => (n as usize, 1),
+                Call(n, ..) => (n as usize + 1, 1),
+                Pop | Save(..) | Clear(_) => (1, 0),
+                Dup => (1, 2),
+                Swap => (2, 2),
+                Rot => (3, 3),
+                Update(..) => (0, 0),
+                _ => return None,
+            };
+            height = Some(height?.checked_sub(popped)? + pushed);
+        }
+        if pending.is_empty() && height == Some(1) {
+            return Some(i + 1);
+        }
     }
     None
-}
-
-fn conditional(ops: &[Op], other: usize, refs: &[usize]) -> Option<usize> {
-    if refs.get(other) != Some(&1) {
-        return None;
-    }
-    let n = arm(ops)?;
-    let [Jump(join), Label(alt), rest @ ..] = &ops[n..] else {
-        return None;
-    };
-    if *alt != other || refs[*join] != 1 {
-        return None;
-    }
-    let m = arm(rest)?;
-    (rest[m] == Label(*join)).then_some(n + 2 + m + 1)
 }
 
 // A local address that survives unchanged below an expression is needed
@@ -652,6 +674,33 @@ fn select_values(f: &mut Function) -> Vec<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn conditional_requires_a_closed_subgraph_and_a_single_result() {
+        // Jz(0) has already consumed the original condition.
+        let nested = [
+            Kst(1),
+            Jz(1),
+            Kst(2),
+            Jump(2),
+            Label(1),
+            Kst(3),
+            Label(2),
+            Jump(3),
+            Label(0),
+            Kst(4),
+            Label(3),
+            Store(K::I),
+            Pop,
+        ];
+        assert_eq!(conditional(&nested, 0, &[1, 1, 1, 1]), Some(11));
+        assert_eq!(conditional(&nested, 0, &[1, 1, 2, 1]), None);
+        let mut broken = nested;
+        broken[5] = Pop;
+        assert_eq!(conditional(&broken, 0, &[1, 1, 1, 1]), None);
+        broken[5] = Update(8, K::I, 1);
+        assert_eq!(conditional(&broken, 0, &[1, 1, 1, 1]), None);
+    }
 
     #[test]
     fn reuse_only_unobservable_tail_frames() {

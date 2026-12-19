@@ -460,21 +460,20 @@ impl Function {
     }
     pub fn optimize(&mut self) {
         use Op::*;
-        let mut out = Vec::with_capacity(self.ops.len());
-        for op in core::mem::take(&mut self.ops) {
-            match (op, out.as_slice()) {
+        // Folding never adds instructions. Keep a compact prefix in the
+        // original buffer, even for a large function on a fragmented heap.
+        let mut code = core::mem::take(&mut self.ops);
+        let mut end = 0;
+        for i in 0..code.len() {
+            let op = code[i];
+            let (remove, next) = match (op, &code[..end]) {
                 (Direct(..) | Call(..), prev)
                     if !self.volatile
                         && let Some(n) = op.repeated(prev) =>
                 {
-                    out.truncate(out.len() - n);
-                    out.push(Dup);
+                    (n, Some(Dup))
                 }
-                (LeadingZeros, [.., Kst(x)]) => {
-                    let zeros = x.leading_zeros();
-                    out.pop();
-                    out.push(Kst(i64::from(zeros)));
-                }
+                (LeadingZeros, [.., Kst(x)]) => (1, Some(Kst(i64::from(x.leading_zeros())))),
                 // A same-width signedness change can use the extending
                 // load itself. Volatile accesses must keep their width.
                 // Inlining consumes the parameter loads themselves, so an
@@ -486,69 +485,45 @@ impl Function {
                         && !b.real()
                         && a.size() == b.size() =>
                 {
-                    let v = Local(*slot, b);
-                    out.pop();
-                    out.push(v);
+                    (1, Some(Local(*slot, b)))
                 }
                 (Cast(a, b), [.., Load(k)])
                     if *k == a && !a.real() && !b.real() && a.size() == b.size() =>
                 {
-                    out.pop();
-                    out.push(Load(b));
+                    (1, Some(Load(b)))
                 }
-                (Cast(a, b), [.., Kst(x)]) => {
-                    let v = a.cast(*x, b);
-                    out.pop();
-                    out.push(Kst(v));
-                }
+                (Cast(a, b), [.., Kst(x)]) => (1, Some(Kst(a.cast(*x, b)))),
                 (Bin(b, k), [.., Kst(x), Kst(y)]) if let Some(v) = b.eval(k, *x, *y) => {
-                    out.truncate(out.len() - 2);
-                    out.push(Kst(v));
+                    (2, Some(Kst(v)))
                 }
-                (Bin(test, kind), code @ [.., Bin(..), Kst(_)])
-                    if let Some(op) = combined_order(code, test, kind) =>
+                (Bin(test, kind), prev @ [.., Bin(..), Kst(_)])
+                    if let Some(op) = combined_order(prev, test, kind) =>
                 {
-                    out.truncate(out.len() - 6);
-                    out.push(op);
+                    (6, Some(op))
                 }
-                (Load(k), [.., Addr(n)]) => {
-                    let v = Local(*n, k);
-                    out.pop();
-                    out.push(v);
-                }
-                (Offset(0), _) => {}
-                (Offset(n), [.., Offset(m)]) => {
-                    let d = m.wrapping_add(n);
-                    out.pop();
-                    out.push(Offset(d));
-                }
-                (Pop, [.., Kst(_) | Addr(_) | Global(_) | Func(_)]) => {
-                    out.pop();
-                }
-                (Dispatch(i), [.., Kst(x)]) => {
-                    let dest = self.tables[i].target(*x);
-                    out.pop();
-                    out.push(Jump(dest));
-                }
-                (Jz(l), [.., Kst(x)]) => {
-                    let jump = *x == 0;
-                    out.pop();
-                    if jump {
-                        out.push(Jump(l));
-                    }
-                }
-                _ => out.push(op),
+                (Load(k), [.., Addr(n)]) => (1, Some(Local(*n, k))),
+                (Offset(0), _) => (0, None),
+                (Offset(n), [.., Offset(m)]) => (1, Some(Offset(m.wrapping_add(n)))),
+                (Pop, [.., Kst(_) | Addr(_) | Global(_) | Func(_)]) => (1, None),
+                (Dispatch(i), [.., Kst(x)]) => (1, Some(Jump(self.tables[i].target(*x)))),
+                (Jz(l), [.., Kst(x)]) => (1, (*x == 0).then_some(Jump(l))),
+                _ => (0, Some(op)),
+            };
+            end -= remove;
+            if let Some(op) = next {
+                code[end] = op;
+                end += 1;
             }
         }
+        code.truncate(end);
         if self.labels != 0 {
-            self.fold_conditions(&mut out);
+            self.fold_conditions(&mut code);
         }
         // A second pass keeps full constant folding and inlining available
         // before specializing arithmetic and discarded local increments.
-        let mut input = out.as_slice();
-        let mut code = Vec::with_capacity(input.len());
-        while !input.is_empty() {
-            match input {
+        let (mut read, mut write) = (0, 0);
+        while read < code.len() {
+            let (used, op) = match code[read..] {
                 [
                     Addr(n),
                     Dup,
@@ -561,7 +536,7 @@ impl Function {
                     Store(dst),
                     Pop,
                     Pop,
-                    rest @ ..,
+                    ref rest @ ..,
                 ]
                 | [
                     Addr(n),
@@ -571,19 +546,18 @@ impl Function {
                     Bin(b, t),
                     Store(dst),
                     Pop,
-                    rest @ ..,
+                    ref rest @ ..,
                 ] if k == t
                     && t == dst
                     && !k.real()
                     && matches!(b, B::Add | B::Sub)
-                    && let Ok(delta) = i32::try_from(if *b == B::Add {
-                        *step
+                    && let Ok(delta) = i32::try_from(if b == B::Add {
+                        step
                     } else {
                         step.wrapping_neg()
                     }) =>
                 {
-                    code.push(Update(*n, *k, delta));
-                    input = rest;
+                    (code.len() - read - rest.len(), Update(n, k, delta))
                 }
                 [
                     Addr(n),
@@ -596,22 +570,22 @@ impl Function {
                     Bin(b, t),
                     Store(dst),
                     Pop,
-                    rest @ ..,
+                    ..,
                 ] if k == t
                     && t == dst
                     && !k.real()
                     && matches!(b, B::Add | B::Sub)
-                    && let Ok(delta) = i32::try_from(if *b == B::Add {
-                        *step
+                    && let Ok(delta) = i32::try_from(if b == B::Add {
+                        step
                     } else {
                         step.wrapping_neg()
                     }) =>
                 {
                     // Postfix use keeps the old value. Use the same update
                     // instruction as a discarded prefix expression.
-                    code.push(Local(*n, *k));
-                    code.push(Update(*n, *k, delta));
-                    input = rest;
+                    code[write] = Local(n, k);
+                    write += 1;
+                    (10, Update(n, k, delta))
                 }
                 [
                     Dup,
@@ -622,42 +596,45 @@ impl Function {
                     Store(dst),
                     Pop,
                     Pop,
-                    rest @ ..,
+                    ..,
                 ] if t == dst
                     && !t.real()
                     && matches!(b, B::Add | B::Sub)
-                    && let Ok(delta) = i32::try_from(*step) =>
+                    && let Ok(delta) = i32::try_from(step) =>
                 {
                     // A discarded postfix on an indirect lvalue needs
                     // exactly one read and one write, with no rotated copy.
-                    code.extend([Immediate(*b, *t, delta), Store(*t), Pop]);
-                    input = rest;
+                    code[write] = Immediate(b, t, delta);
+                    code[write + 1] = Store(t);
+                    write += 2;
+                    (8, Pop)
                 }
                 // The duplicated address in a compound assignment is
                 // needed for the store only. Read the value directly.
-                [Addr(slot), Dup, Load(k), rest @ ..] => {
-                    code.push(Addr(*slot));
-                    code.push(Local(*slot, *k));
-                    input = rest;
+                [Addr(slot), Dup, Load(k), ..] => {
+                    code[write] = Addr(slot);
+                    write += 1;
+                    (3, Local(slot, k))
                 }
-                [Kst(x), Bin(b, k), rest @ ..]
+                [Kst(x), Bin(b, k), ..]
                     if !k.real()
                         && matches!(
                             b,
                             B::Add | B::Sub | B::Mul | B::And | B::Or | B::Xor | B::Shl | B::Shr
                         )
-                        && let Ok(n) = i32::try_from(*x) =>
+                        && let Ok(n) = i32::try_from(x) =>
                 {
-                    code.push(Immediate(*b, *k, n));
-                    input = rest;
+                    (2, Immediate(b, k, n))
                 }
-                [op, rest @ ..] => {
-                    code.push(*op);
-                    input = rest;
-                }
+                [op, ..] => (1, op),
                 [] => break,
-            }
+            };
+            code[write] = op;
+            write += 1;
+            read += used;
+            debug_assert!(write <= read);
         }
+        code.truncate(write);
         self.ops = code;
         self.remove_unreachable();
         if !self.volatile {
@@ -677,17 +654,23 @@ impl Function {
             }
         }
         let mut aliases: Vec<_> = (0..self.labels).collect();
-        let mut rev = Vec::with_capacity(code.len());
-        while let Some(op) = code.pop() {
+        // The reverse scan writes a compact suffix. Each inversion
+        // consumes at least the two operations it may need to put back.
+        let mut read = code.len();
+        let mut write = read;
+        while read != 0 {
+            read -= 1;
+            let op = code[read];
             let Jz(target) = op else {
-                rev.push(op);
+                write -= 1;
+                code[write] = op;
                 continue;
             };
             let mut inverted = false;
             loop {
-                if let [.., Kst(0), Bin(b @ (B::Eq | B::Ne), K::UL)] = **code {
+                if let [.., Kst(0), Bin(b @ (B::Eq | B::Ne), K::UL)] = code[..read] {
                     inverted ^= b == B::Eq;
-                    code.truncate(code.len() - 2);
+                    read -= 2;
                     continue;
                 }
                 let [
@@ -698,7 +681,7 @@ impl Function {
                     Label(short),
                     Kst(x),
                     Label(end),
-                ] = **code
+                ] = code[..read]
                 else {
                     break;
                 };
@@ -708,23 +691,27 @@ impl Function {
                 if (x == 0) ^ inverted {
                     aliases[short] = target;
                 } else {
-                    rev.push(Label(short));
+                    write -= 1;
+                    code[write] = Label(short);
                 }
-                code.truncate(code.len() - 6);
+                read -= 6;
             }
-            rev.push(Jz(target));
+            write -= 1;
+            code[write] = Jz(target);
             if inverted {
-                rev.push(Bin(B::Eq, K::UL));
-                rev.push(Kst(0));
+                write -= 2;
+                code[write] = Kst(0);
+                code[write + 1] = Bin(B::Eq, K::UL);
             }
+            debug_assert!(write >= read);
         }
-        for mut op in rev.into_iter().rev() {
-            if let Jump(l) | Jz(l) = &mut op {
+        code.drain(..write);
+        for op in code {
+            if let Jump(l) | Jz(l) = op {
                 while *l != aliases[*l] {
                     *l = aliases[*l];
                 }
             }
-            code.push(op);
         }
     }
     // Find reachable instructions after folding constant conditions. A

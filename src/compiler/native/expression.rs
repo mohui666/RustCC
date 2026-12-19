@@ -59,6 +59,22 @@ impl Operand {
         }
         let (n, label, cc, value, test) = match *ops {
             [Jz(label), ..] => (1, label, 0x84, 0, false),
+            [Local(slot, rhs), Bin(b, t), ref rest @ ..]
+                if !t.real()
+                    && !rhs.real()
+                    && k.size() == t.size()
+                    && rhs.size() >= k.size()
+                    && let Some(reg) = e.homes.get(slot) =>
+            {
+                let (n, label, cc) = target(rest, condition(b, t.unsigned())?)?;
+                // cmp [address], home. The memory operand is the left side.
+                e.memory_width(k, reg, self.rex());
+                e.raw(&[if k.size() == 1 { 0x38 } else { 0x39 }]);
+                self.encode(e, reg & 7);
+                e.raw(&[0x0f, cc]);
+                branches.push((e.hole(), label));
+                return Some(n + 2);
+            }
             [Kst(v), Bin(b, t), ref rest @ ..]
                 if !t.real()
                     && k.size() <= t.size()
@@ -592,10 +608,16 @@ impl Encoder {
     }
 
     fn small_imm(&mut self, r: u8, b: B, k: K, n: i32) {
-        if k.size() == 8 {
-            self.raw(&[0x48]);
-        }
-        let rr = 0xc0 | (r * 9);
+        // Only comparisons may borrow the high register bank. TEST
+        // addresses the register twice, CMP immediate only once.
+        let flags = if b.comparison() && n == 0 {
+            (r >> 3) * 5
+        } else {
+            r >> 3
+        };
+        self.memory_width(k, 0, flags);
+        let reg = r & 7;
+        let rr = 0xc0 | (reg * 9);
         match b {
             B::Mul if n > 0 && n.count_ones() == 1 => {
                 self.raw(&[0xc1, 0xe0 | r, n.trailing_zeros() as u8])
@@ -610,12 +632,12 @@ impl Encoder {
             _ => {
                 let op = alu(b).unwrap() << 3;
                 if let Ok(byte) = i8::try_from(n) {
-                    self.raw(&[0x83, 0xc0 | op | r, byte as u8]);
+                    self.raw(&[0x83, 0xc0 | op | reg, byte as u8]);
                 } else {
                     if r == 0 {
                         self.raw(&[5 | op]);
                     } else {
-                        self.raw(&[0x81, 0xc0 | op | r]);
+                        self.raw(&[0x81, 0xc0 | op | reg]);
                     }
                     self.int(n);
                 }
@@ -781,6 +803,38 @@ impl Encoder {
         }
     }
 
+    fn modify_memory(&mut self, m: patterns::Modify, addr: Operand, spare: Option<u8>) {
+        let group = alu(m.op).unwrap();
+        let size = m.kind.size();
+        match m.rhs {
+            Kst(n) => {
+                let short = i8::try_from(n).is_ok();
+                self.memory_width(m.kind, 0, addr.rex());
+                self.raw(&[if size == 1 {
+                    0x80
+                } else if short {
+                    0x83
+                } else {
+                    0x81
+                }]);
+                addr.encode(self, group);
+                let bytes = if short { 1 } else { size.min(4) };
+                self.raw(&n.to_le_bytes()[..bytes]);
+            }
+            Local(s, k) => {
+                let src = self.homes.get(s).unwrap_or_else(|| {
+                    let reg = spare.unwrap();
+                    self.load_opcode(k);
+                    self.frame_operand(s, reg);
+                    reg
+                });
+                self.memory_width(m.kind, src, addr.rex());
+                self.raw(&[group << 3 | u8::from(size != 1)]);
+                addr.encode(self, src & 7);
+            }
+            _ => unreachable!(),
+        }
+    }
     // Consume a straight-line prefix. Non-scalar instructions, calls and
     // control-flow joins continue to use the private stack convention.
     pub(super) fn expression(
@@ -802,6 +856,18 @@ impl Encoder {
             let d = depth.saturating_sub(1);
             let top = REGS[d];
             let tail = &ops[i + 1..];
+            if depth != 0
+                && matches!(op, Dup | Offset(_) | Immediate(B::Add, ..))
+                && let Some(m) = patterns::Modify::parse(&ops[i..])
+                && (depth < REGS.len()
+                    || !matches!(m.rhs,Local(s,_) if self.homes.get(s).is_none()))
+            {
+                let addr = self.read_operand(live[d], top, m.disp);
+                i += m.len;
+                self.modify_memory(m, addr, REGS.get(depth).copied());
+                depth -= 1;
+                continue;
+            }
             // Fold a right-hand load into the arithmetic instruction.
             // For a pointer dereference, require the original width even
             // when just the low word of the result would be sufficient.
@@ -1152,8 +1218,8 @@ impl Encoder {
                     if let Literal(n) = live[d]
                         && (k.size() == 4 || i32::try_from(n).is_ok())
                     {
-                        self.materialize(live[d - 1], r);
-                        self.small_imm(r, b, k, n as i32);
+                        let lhs = self.alu_left(b, live[d - 1], r);
+                        self.small_imm(lhs, b, k, n as i32);
                     } else {
                         let lhs = self.alu_left(b, live[d - 1], r);
                         let rhs = self.source(live[d], top);

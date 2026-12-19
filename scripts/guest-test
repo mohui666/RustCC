@@ -4,7 +4,7 @@ proc waitfor {needle} {
     expect {
         -exact $needle {}
         -exact "rcc: internal error" {exit 1}
-        -exact "rcc: out of memory" {exit 1}
+        -re {rcc: out of memory[^\n]*\n} {exit 1}
         -exact "user panic:" {exit 1}
         timeout {puts stderr "missing $needle"; exit 1}
         eof {puts stderr "guest exited early"; exit 1}
@@ -38,9 +38,16 @@ command {cd /home} {}
 command {./cross} {Primes below 1000: count=168 sum=76127}
 command {./runtime} {ISO runtime OK}
 command {./symbols} {140 functions linked}
-if {$lua} {command {./lua test.lua} {Lua 5.1 workload OK}}
+if {$lua} {
+    command {./lua test.lua} {Lua 5.1 workload OK}
+    command {rm lua} {}
+}
+# This boot uses a disposable 2 MiB disk. Release each tested executable
+# before compiling the next one, just like the per-case matrix runner.
+foreach name {cross runtime symbols} {command "rm $name" {}}
 command {rcc runtime.c -o full} {}
 command {./full} {ISO runtime OK}
+command {rm full} {}
 foreach level {0 1 2} {
     command "rcc -O$level symbols.c -o all" {}
     command {./all} {140 functions linked}
@@ -55,11 +62,14 @@ foreach {name expected} {
 } {
     command "rcc $name.c -o $name" {}
     command "./$name" $expected
+    command "rm $name" {}
 }
 command {rcc -O2 res.c -o res} {}
 command {./res} {Resource OK}
+command {rm res} {}
 command {rcc current.c -o current} {}
 command {./current} {202311 OK}
+command {rm current} {}
 command {rcc -std=c17 current.c -o rejected} {only -std=c23 is supported}
 command {rcc error.c -o bad} {error.c:2:12: error: undeclared variable 'missing'}
 command {rcc sieve.c -o sieve.c} {use a new filename}

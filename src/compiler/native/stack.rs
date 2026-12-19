@@ -494,6 +494,30 @@ pub(super) fn function<M: Machine>(mut a: M, f: &Function, range: Reach) -> Resu
             a.post_load(d, base, k, n);
             continue;
         }
+        if matches!(op, Dup | Offset(_) | Immediate(B::Add, ..))
+            && let Some(m) = patterns::Modify::parse(&f.ops[pc..])
+        {
+            let p = values.take(&mut a, r0);
+            let offset = i64::from(m.disp);
+            let width = if m.kind.size() <= 4 { K::U } else { K::UL };
+            a.mem(true, m.kind, r2, p, offset);
+            match m.rhs {
+                Kst(n) => a.immediate(m.op, width, n as i32, r2, r2),
+                Local(s, k) => {
+                    let r = if let Some(x) = a.source_reg(s, k) {
+                        x
+                    } else {
+                        a.mem(true, k, r1, M::FP, -(s as i64));
+                        r1
+                    };
+                    a.bin(m.op, width, r2, r2, r);
+                }
+                _ => unreachable!(),
+            }
+            a.mem(false, m.kind, r2, p, offset);
+            pc += m.len;
+            continue;
+        }
         // Use a promoted pointer directly as the load base, including a
         // field displacement when the target instruction can encode one.
         if let Local(slot, K::L | K::UL) = op
@@ -682,6 +706,15 @@ pub(super) fn function<M: Machine>(mut a: M, f: &Function, range: Reach) -> Resu
                 let x = values.take(&mut a, r0);
                 let d = values.destination(&mut a, &f.ops, &mut pc, K::UL);
                 a.add(d, x, n);
+            }
+            // Keep the original address alive and load through it directly.
+            Dup if values.len != 0
+                && let Some(&Load(k)) = f.ops.get(pc) =>
+            {
+                let base = values.read(values.len - 1);
+                pc += 1;
+                let d = values.destination(&mut a, &f.ops, &mut pc, k);
+                a.mem(true, k, d, base, 0);
             }
             Dup => {
                 let d = values.next(&mut a);
@@ -883,6 +916,16 @@ pub(super) fn function<M: Machine>(mut a: M, f: &Function, range: Reach) -> Resu
                 } else if matches!(f.ops.get(pc), Some(Ret)) {
                     a.ret();
                     pc += 1;
+                } else if field(&f.ops[pc..]).is_some()
+                    || matches!(
+                        f.ops[pc..],
+                        [Jz(_) | Dispatch(_) | Store(_) | StoreAt(..) | Offset(_), ..]
+                    )
+                    || matches!(f.ops[pc..], [Kst(_), Bin(b,k), Jz(_), ..] if b.comparison() && !k.real())
+                {
+                    // Only a consumer that cannot overwrite the result
+                    // register before reading it can borrow that register.
+                    values.borrow(&mut a, r0);
                 } else {
                     values.save(&mut a, r0);
                 }

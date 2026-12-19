@@ -4,6 +4,53 @@
 use super::*;
 use crate::compiler::ir::Op;
 
+// A discarded read-modify-write with the address already evaluated.
+// The low bits of integer sums, differences and bitwise operations do
+// not depend on the extension of a promoted byte or halfword.
+pub(super) struct Modify {
+    pub disp: i32,
+    pub kind: K,
+    pub op: B,
+    pub rhs: Op,
+    pub len: usize,
+}
+impl Modify {
+    pub(super) fn parse(ops: &[Op]) -> Option<Self> {
+        let (disp, part) = match ops {
+            [Offset(n), tail @ ..] => (i32::try_from(*n).ok()?, tail),
+            [Immediate(B::Add, K::L | K::UL, n), tail @ ..] => (*n, tail),
+            [Dup, ..] => (0, ops),
+            _ => return None,
+        };
+        let [Dup, Load(kind), rest @ ..] = part else {
+            return None;
+        };
+        let (op, t, rhs, tail) = match *rest {
+            [Immediate(op, k, n), ref tail @ ..] => (op, k, Kst(i64::from(n)), tail),
+            [v @ Local(_, k), Bin(op, t), ref tail @ ..] if !k.real() => (op, t, v, tail),
+            _ => return None,
+        };
+        let [Store(out), Pop, tail @ ..] = tail else {
+            return None;
+        };
+        if kind != out
+            || kind.real()
+            || t.real()
+            || t.size() < kind.size()
+            || !matches!(op, B::Add | B::Sub | B::And | B::Or | B::Xor)
+        {
+            return None;
+        }
+        Some(Self {
+            disp,
+            kind: *kind,
+            op,
+            rhs,
+            len: ops.len() - tail.len(),
+        })
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum Limit {
     Constant(u32),

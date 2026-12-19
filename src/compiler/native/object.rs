@@ -52,6 +52,7 @@ struct Object {
 fn encoder(target: Target, heap: usize) -> Encoder {
     Encoder {
         bytes: Vec::new(),
+        x86_fixed_base: None,
         functions: Vec::new(),
         globals: Vec::new(),
         imports: Vec::new(),
