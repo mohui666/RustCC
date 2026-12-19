@@ -53,6 +53,7 @@ pub(super) fn startup(
     e.raw(&[0xbb, 16, 0, 0, 0]);
     e.win_runtime("win_args", 0);
     e.raw(&[0x4c, 0x8b, 0x20, 0x4c, 0x8b, 0x68, 8, 0x4c, 0x8b, 0x70, 16]);
+    e.save_process();
     for i in 0..inits {
         e.direct(i, 0);
     }

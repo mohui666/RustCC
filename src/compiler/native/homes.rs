@@ -1,6 +1,6 @@
 //! Register homes for nonescaping scalars in the private x86-64 ABI.
-//! R8..R11 hold locals that never cross a call. Without process registers
-//! or a saved context, R12..R14 can also survive nested calls.
+//! R8..R11 hold locals that never cross a call. Whole images may also
+//! keep locals in R12..R14 across nested calls.
 use super::*;
 use alloc::collections::{BTreeMap, BTreeSet};
 
@@ -13,25 +13,6 @@ pub(super) struct Homes {
 }
 
 impl Homes {
-    pub fn available(m: &Module, live: &[bool]) -> bool {
-        !m.funcs.iter().zip(live).any(|(f, &reachable)| {
-            reachable
-                && f.ops.iter().any(|op| {
-                    matches!(
-                        op,
-                        Trap(
-                            Sys::Argc
-                                | Sys::Argv
-                                | Sys::Env
-                                | Sys::Shell
-                                | Sys::Save
-                                | Sys::Restore
-                                | Sys::Context
-                        )
-                    )
-                })
-        })
-    }
     pub fn get(&self, n: usize) -> Option<u8> {
         if n == 0 {
             return None;

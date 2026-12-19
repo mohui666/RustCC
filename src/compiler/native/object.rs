@@ -67,13 +67,14 @@ fn encoder(target: Target, heap: usize) -> Encoder {
         result_slot: 0,
         homes: Default::default(),
         spare: false,
+        process: None,
     }
 }
 fn compile(
     units: Vec<Vec<Word>>,
     runtime: bool,
     target: Target,
-    optimize: bool,
+    level: crate::Optimization,
     warnings: &mut Vec<crate::Diagnostic>,
 ) -> Result<Object> {
     let (prefix, bodies) = library::select(&units)?;
@@ -92,6 +93,7 @@ fn compile(
     let bindings = c.linkage();
     let (mut m, layout) = c.finish_mapped(true)?;
     warnings.append(&mut m.warnings);
+    level.run(&mut m, Some(target));
     let zero_base = m.zero_base();
     let mut e = encoder(target, m.memory_size().next_multiple_of(16));
     let mut obj = Object {
@@ -101,10 +103,7 @@ fn compile(
         ..Object::default()
     };
     let mut funcs = Vec::new();
-    for (id, f) in m.funcs.iter_mut().enumerate() {
-        if optimize {
-            f.optimize();
-        }
+    for (id, f) in m.funcs.iter().enumerate() {
         let start = e.bytes.len();
         if !f.ops.is_empty() {
             e.function(f)?;
@@ -210,11 +209,11 @@ pub fn relocatable(
 pub fn relocatable_with_warnings(
     units: Vec<Vec<Word>>,
     target: Target,
-    optimize: bool,
+    optimize: impl Into<crate::Optimization>,
     assembly: bool,
     warnings: &mut Vec<crate::Diagnostic>,
 ) -> Result<Vec<u8>> {
-    let obj = compile(units, false, target, optimize, warnings)?;
+    let obj = compile(units, false, target, optimize.into(), warnings)?;
     if assembly {
         obj.assembly(target)
     } else if target.is_macos() {
@@ -676,9 +675,10 @@ pub fn link_with_warnings(
     files: &[Vec<u8>],
     units: Vec<Vec<Word>>,
     target: Target,
-    optimize: bool,
+    optimize: impl Into<crate::Optimization>,
     warnings: &mut Vec<crate::Diagnostic>,
 ) -> Result<Vec<u8>> {
+    let optimize = optimize.into();
     let mut objects = Vec::new();
     for b in files {
         objects.push(read(b, target)?);

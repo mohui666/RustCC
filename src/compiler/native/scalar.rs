@@ -10,15 +10,76 @@ fn discard_cast(code: &[Op], to: K) -> bool {
     }
 }
 
+// A nonnegative range from a single dominating producer. Stop at any
+// control-flow join, signed load or operation with an unknown result.
+fn upper_bound(op: Op) -> Option<u64> {
+    match op {
+        Kst(v) => u64::try_from(v).ok(),
+        Load(t) | Local(_, t) | Cast(_, t) | ReadBytes(t, _) if t.unsigned() && t.size() < 8 => {
+            Some((1u64 << (t.size() * 8)) - 1)
+        }
+        Immediate(B::And, K::I | K::U | K::L | K::UL, n) if n >= 0 => Some(n as u64),
+        Immediate(B::Shr, k @ (K::U | K::UL), n) if (0..(k.size() * 8) as i32).contains(&n) => {
+            let mask = if k == K::U { u32::MAX as u64 } else { u64::MAX };
+            Some(mask >> n)
+        }
+        Bin(b, _) if b.comparison() => Some(1),
+        _ => None,
+    }
+}
+fn fits(op: Op, k: K) -> bool {
+    !k.real()
+        && upper_bound(op).is_some_and(|max| {
+            let width = k.size() * 8 - usize::from(!k.unsigned());
+            width == 64 || max < 1u64 << width
+        })
+}
+
 pub(super) fn simplify(f: &mut Function) {
     let code = &mut f.ops;
     let mut out = 0;
     for i in 0..code.len() {
         let mut op = code[i];
         match op {
+            // The result of an integer comparison is exactly zero or one.
+            // Fold another test against zero, including branch inversion.
+            Bin(test @ (B::Eq | B::Ne), t)
+                if !t.real()
+                    && let [.., Bin(b, k), Kst(0)] = code[..out]
+                    && b.comparison()
+                    && !k.real() =>
+            {
+                code[out - 2] = Bin(
+                    if test == B::Eq {
+                        control::opposite(b)
+                    } else {
+                        b
+                    },
+                    k,
+                );
+                out -= 1;
+                continue;
+            }
             Cast(a, b)
                 if Encoder::trivial_cast(a, b)
-                    || (!a.real() && !b.real() && discard_cast(&code[i + 1..], b)) =>
+                    || (!a.real()
+                        && !b.real()
+                        && (discard_cast(&code[i + 1..], b)
+                            || out > 0 && fits(code[out - 1], b))) =>
+            {
+                continue;
+            }
+            Immediate(B::Shr | B::Shl | B::Add | B::Sub | B::Or | B::Xor, k, 0)
+            | Immediate(B::Mul, k, 1)
+                if !k.real() && out > 0 && stack::canonical(code[out - 1], k) =>
+            {
+                continue;
+            }
+            Immediate(B::And, K::U | K::I | K::L | K::UL, n)
+                if n >= 0
+                    && (n as u32 + 1).is_power_of_two()
+                    && out > 0
+                    && upper_bound(code[out - 1]).is_some_and(|max| max <= n as u64) =>
             {
                 continue;
             }
@@ -87,20 +148,22 @@ pub(super) fn simplify(f: &mut Function) {
 
 // A dense switch can use a total lookup when its immediate producer
 // proves a small unsigned domain. Fill holes with the original default,
-// and limit growth to half the table. A label or a wider load breaks the proof.
+// up to a full byte domain (1 KiB of offsets) at half occupancy. Require
+// two thirds occupancy for larger lookup tables.
 fn cover(t: &mut JumpTable, producer: Op) {
-    let max = match producer {
-        Local(_, K::U8) | Load(K::U8) | Cast(_, K::U8) => u8::MAX as usize,
-        Local(_, K::U16) | Load(K::U16) | Cast(_, K::U16) => u16::MAX as usize,
-        Immediate(B::And, K::I | K::U | K::L | K::UL, n) if n >= 0 => n as usize,
-        Immediate(B::Shr, K::UL, n) if (48..64).contains(&n) => (u64::MAX >> n) as usize,
-        _ => return,
+    let Some(domain) = upper_bound(producer).and_then(|v| v.checked_add(1)) else {
+        return;
     };
     let Ok(start) = usize::try_from(t.low) else {
         return;
     };
-    let span = (max + 1).max(start.saturating_add(t.labels.len()));
-    if span > t.labels.len() + t.labels.len() / 2 {
+    let span = (domain as usize).max(start.saturating_add(t.labels.len()));
+    let extra = if span <= 256 {
+        t.labels.len()
+    } else {
+        t.labels.len() / 2
+    };
+    if span > t.labels.len() + extra {
         return;
     }
     let len = t.labels.len();

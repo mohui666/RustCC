@@ -1,7 +1,7 @@
 //! Small leaf functions can borrow x10..x15 from the evaluation stack.
 //! Other functions use x24..x28, which survive C calls and fit the
-//! five spare words of jmp_buf. A complete image with neither process
-//! register accesses nor context transfers can also borrow x20..x23.
+//! five spare words of jmp_buf. In whole images with native threads,
+//! x20..x23 can also hold locals across calls.
 use super::*;
 use crate::compiler::ir::Op;
 use alloc::collections::BTreeMap;
@@ -17,6 +17,7 @@ enum Input {
     Slot(usize),
     GlobalAddress(usize),
     Literal(i64),
+    Preserve,
 }
 
 #[derive(Default)]
@@ -34,6 +35,17 @@ pub(super) struct Locals {
 impl Locals {
     fn select(f: &Function, base: usize, direct: bool, extended: bool) -> Self {
         use Input::*;
+        // setjmp only saves x24..x28. A function receiving a nonlocal
+        // return must not depend on x20..x23 at the continuation. Keep
+        // its caller's values in the ordinary frame throughout its life.
+        if extended && f.ops.contains(&Op::Trap(Sys::Save)) {
+            return Self {
+                registers: vec![Preserve; (FIRST - EXTRA) as usize],
+                base,
+                extended,
+                ..Self::default()
+            };
+        }
         let mut labels = vec![usize::MAX; f.labels];
         let mut ranges = Vec::new();
         let mut leaf = !f.volatile && !f.variadic && !f.returns_record;
@@ -42,6 +54,7 @@ impl Locals {
             match op {
                 Op::Label(l) => labels[l] = i,
                 Op::Call(..) | Op::Direct(..) => leaf = false,
+                Op::Copy(n) | Op::Clear(n) if n <= FIXED_BYTES => {}
                 Op::Trap(_)
                 | Op::Atomic(_)
                 | Op::ThreadLocal
@@ -190,7 +203,7 @@ impl Locals {
                     && n >= match (leaf, key) {
                         (true, Slot(_)) => 1,
                         (true, GlobalAddress(_) | Literal(_)) => 4,
-                        (true, Frame) => unreachable!(),
+                        (true, Frame | Preserve) => unreachable!(),
                         (false, Slot(_)) if scratch => 2,
                         (false, _) => 3,
                     }

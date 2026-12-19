@@ -918,5 +918,9 @@
 | multiply and shift operands with distinct widths | 6.5.6+6.5.7+6.5.8 | run | PASS |
 | fixed trip counts and externally visible induction values | 6.8.6.4+6.8.7.2 | run | PASS |
 | aligned locals and captured parameters | 6.5.3.3+6.7.6 | run | PASS |
+| masked shifts and inverted comparisons | 6.5.8, 6.5.10 | run | PASS |
+| postincrement typed pointer loads | 6.5.3.5 | run | PASS |
+| aggregate assignment bounds and result address | 6.5.17.2 | run | PASS |
+| callee saved locals across nested nonlocal return | 7.13.2.1 | run | PASS |
 
-916 / 916 matched expectations.
+920 / 920 matched expectations.

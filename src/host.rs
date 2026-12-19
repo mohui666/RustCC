@@ -46,7 +46,7 @@ pub fn entry() -> Result<u8> {
     let mut output = None;
     let mut target = Target::DEFAULT;
     let mut mode = None;
-    let mut level = 1;
+    let mut level = rustcc::Optimization::default();
     while let Some(arg) = args.next() {
         if rustcc::standard_option(&arg).map_err(|e| e.message)? {
             continue;
@@ -94,9 +94,9 @@ pub fn entry() -> Result<u8> {
                 }
             }
             "-o" => output = Some(args.next().ok_or("rcc: missing output name")?),
-            "-O0" => level = 0,
-            "-O1" => level = 1,
-            "-O2" => level = 2,
+            "-O0" => level = rustcc::Optimization::Off,
+            "-O1" => level = rustcc::Optimization::Basic,
+            "-O2" => level = rustcc::Optimization::Speed,
             "--" => {
                 argv.extend(args);
                 break;
@@ -135,7 +135,6 @@ pub fn entry() -> Result<u8> {
     }
 
     let mut warnings = Vec::new();
-    let optimize = level != 0;
     let mut units = Vec::new();
     let mut objects = Vec::new();
     let mut printed = String::new();
@@ -194,14 +193,14 @@ pub fn entry() -> Result<u8> {
         let asm = mode.as_deref() == Some("-S");
         let default = Path::new(&inputs[0]).with_extension(if asm { "s" } else { "o" });
         let dest = output.as_deref().map_or(default.as_path(), Path::new);
-        let bytes = rustcc::relocatable_with_warnings(units, target, optimize, asm, &mut warnings)
+        let bytes = rustcc::relocatable_with_warnings(units, target, level, asm, &mut warnings)
             .map_err(diagnostic)?;
         report(warnings);
         publish(&inputs, dest, &bytes, false)?;
         return Ok(0);
     }
     if !objects.is_empty() {
-        let bytes = rustcc::link_with_warnings(&objects, units, target, optimize, &mut warnings)
+        let bytes = rustcc::link_with_warnings(&objects, units, target, level, &mut warnings)
             .map_err(diagnostic)?;
         report(warnings);
         publish(
@@ -215,11 +214,10 @@ pub fn entry() -> Result<u8> {
     let mut program =
         rustcc::build_units(units, mode.as_deref() == Some("-fsyntax-only")).map_err(diagnostic)?;
     report(program.take_warnings());
-    if level == 2 {
-        program.optimize_size_and_calls();
-    } else if optimize {
-        program.optimize();
+    if mode.as_deref() == Some("-fsyntax-only") {
+        return Ok(0);
     }
+    level.apply(&mut program);
     match mode.as_deref() {
         Some("--run") => {
             argv.insert(0, inputs[0].clone());
@@ -229,7 +227,6 @@ pub fn entry() -> Result<u8> {
             return Ok(code as u8);
         }
         Some("--emit-ir") => writeln!(io::stdout().lock(), "{}", program.ir())?,
-        Some("-fsyntax-only") => {}
         _ => {
             let bytes = program.into_executable(target).map_err(diagnostic)?;
             publish(

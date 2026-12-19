@@ -58,6 +58,9 @@ struct Encoder {
     result_slot: usize,
     homes: homes::Homes,
     spare: bool,
+    // Optional immutable snapshot of the process inputs. Reserve it before
+    // the heap only for whole images that reclaim the startup registers.
+    process: Option<usize>,
 }
 pub fn emit(m: &Module, target: Target) -> Result<Vec<u8>> {
     let (encoder, live) = prepare(m, target)?;
@@ -95,18 +98,12 @@ fn prepare(m: &Module, target: Target) -> Result<(Encoder, Vec<bool>)> {
         result_slot: 0,
         homes: homes::Homes::default(),
         spare: false,
+        process: None,
     };
     // A final image has no external callers. Startup, the finalizer
     // and every address taken by a live function are roots. Relocatable
     // objects still export the full set of definitions to the linker.
     let init = !matches!(m.funcs[0].ops.as_slice(), [Kst(0), Ret]);
-    startup(
-        &mut e,
-        m.funcs[m.main].params.len(),
-        m.main,
-        m.finish,
-        usize::from(init),
-    )?;
     let mut live = vec![false; m.funcs.len()];
     let mut work = vec![m.main];
     if init {
@@ -127,8 +124,32 @@ fn prepare(m: &Module, target: Target) -> Result<(Encoder, Vec<bool>)> {
     }
     e.select_calls(m, &live);
     if matches!(target.arch, Architecture::X86_64 | Architecture::Aarch64) {
-        e.spare = homes::Homes::available(m, &live);
+        let mut inputs = false;
+        e.spare = true;
+        for (f, &active) in m.funcs.iter().zip(&live) {
+            if !active {
+                continue;
+            }
+            for &op in &f.ops {
+                match op {
+                    Trap(Sys::Context) => e.spare = false,
+                    Trap(Sys::Argc | Sys::Argv | Sys::Env | Sys::Shell) => inputs = true,
+                    _ => {}
+                }
+            }
+        }
+        if e.spare && inputs {
+            e.process = Some(e.heap);
+            e.heap += 32;
+        }
     }
+    startup(
+        &mut e,
+        m.funcs[m.main].params.len(),
+        m.main,
+        m.finish,
+        usize::from(init),
+    )?;
     Ok((e, live))
 }
 
@@ -218,6 +239,7 @@ fn startup(
     } else {
         e.raw(&[0x49, 0x89, 0xfc, 0x49, 0x89, 0xf5, 0x49, 0x89, 0xd6]);
     }
+    e.save_process();
     e.cpu_features();
     e.raw(&[0xbb, 16, 0, 0, 0]); // RBX distinguishes the main thread from worker descriptors.
     for i in 0..inits {
@@ -377,6 +399,24 @@ impl Encoder {
         self.raw(&[0xe8]);
         let at = self.hole();
         self.functions.push((at, id));
+    }
+    fn save_process(&mut self) {
+        if let Some(base) = self.process {
+            for i in 0..3 {
+                self.raw(&[0x4c, 0x89, 0x25 | (i as u8) << 3]);
+                let at = self.hole();
+                self.globals.push((at, base + i * 8));
+            }
+        }
+    }
+    fn process_input(&mut self, d: u8, field: u8) {
+        if let Some(base) = self.process {
+            self.raw(&[0x48, 0x8b, 0x05 | d << 3]);
+            let at = self.hole();
+            self.globals.push((at, base + field as usize * 8));
+        } else {
+            self.raw(&[0x4c, 0x89, 0xe0 | field << 3 | d]);
+        }
     }
     fn global(&mut self, n: usize) {
         self.raw(&[0x48, 0x8d]);
@@ -1110,19 +1150,32 @@ impl Encoder {
                 0x58, 0x25, 0x3d, 0x60, 0, 0, 0x0d, 0x80, 0x1f, 0, 0, 0x50, 0x0f, 0xae, 0x14, 0x24,
                 0x58, 0x31, 0xc0,
             ]),
-            Argc => self.raw(&[0x4c, 0x89, 0xe0]),
-            Argv => self.raw(&[0x4c, 0x89, 0xe8]),
+            Argc => self.process_input(0, 0),
+            Argv => self.process_input(0, 1),
             Save => {
                 self.raw(&[0x5f, 0x48, 0x89, 0x27, 0x48, 0x89, 0x6f, 8, 0x48, 0x8d, 5]);
                 let at = self.hole();
                 self.raw(&[0x48, 0x89, 0x47, 16, 0x31, 0xc0]);
+                if self.spare {
+                    self.raw(&[
+                        0x4c, 0x89, 0x67, 24, 0x4c, 0x89, 0x6f, 32, 0x4c, 0x89, 0x77, 40,
+                    ]);
+                }
                 self.here(at);
             }
-            Restore => self.raw(&[
-                0x58, 0x5f, 0x48, 0x85, 0xc0, 0x75, 2, 0xff, 0xc0, 0x48, 0x8b, 0x27, 0x48, 0x8b,
-                0x6f, 8, 0xff, 0x67, 16,
-            ]),
-            Env => self.raw(&[0x4c, 0x89, 0xf0]),
+            Restore => {
+                self.raw(&[0x58, 0x5f]);
+                if self.spare {
+                    self.raw(&[
+                        0x4c, 0x8b, 0x67, 24, 0x4c, 0x8b, 0x6f, 32, 0x4c, 0x8b, 0x77, 40,
+                    ]);
+                }
+                self.raw(&[
+                    0x48, 0x85, 0xc0, 0x75, 2, 0xff, 0xc0, 0x48, 0x8b, 0x27, 0x48, 0x8b, 0x6f, 8,
+                    0xff, 0x67, 16,
+                ]);
+            }
+            Env => self.process_input(0, 2),
             Clock => {
                 self.raw(&[0x48, 0x83, 0xec, 16]);
                 if self.target.is_linux() {
@@ -1185,8 +1238,9 @@ impl Encoder {
         let opt = self.hole();
         self.raw(&[0x50, 0x48, 0x8d, 0x3d]);
         let sh = self.hole();
-        // execve("/bin/sh", argv, envp). R14 carries the startup environment.
-        self.raw(&[0x57, 0x48, 0x89, 0xe6, 0x4c, 0x89, 0xf2]);
+        // execve("/bin/sh", argv, envp).
+        self.raw(&[0x57, 0x48, 0x89, 0xe6]);
+        self.process_input(2, 2);
         self.syscall(59, 11);
         self.raw(&[0xbf, 127, 0, 0, 0]);
         self.syscall(60, 1);

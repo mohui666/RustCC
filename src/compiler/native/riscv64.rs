@@ -190,6 +190,15 @@ impl Machine for Rv<'_> {
     const DISCARD: u32 = 0;
     const ARG: u32 = A0;
     const FIRST: u32 = 22;
+    fn extract(&mut self, d: u32, x: u32, shift: u32, width: u32) {
+        let left = 64 - width - shift;
+        if left > 0 {
+            self.shl(d, x, left as i64);
+            self.shr(d, d, (64 - width) as i64);
+        } else {
+            self.shr(d, x, shift as i64);
+        }
+    }
     const COUNT: u32 = 10;
     fn encoder(&mut self) -> &mut Encoder {
         self.0

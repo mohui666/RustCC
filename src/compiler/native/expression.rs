@@ -514,6 +514,43 @@ impl Encoder {
         }
     }
 
+    // Small aggregate assignments have an evaluated destination as their
+    // result. Keep it in place, read the full source before storing and never
+    // touch padding beyond the object. XMM0..5 are scratch on every target.
+    fn fixed_aggregate(&mut self, n: usize, dst: Operand, src: Option<Operand>) {
+        let width = (1usize << n.ilog2()).min(16);
+        let count = n.div_ceil(width);
+        let chunk = |e: &mut Self, mut mem: Operand, i: usize, load: bool| {
+            mem.offset += (i * width).min(n - width) as i32;
+            let (prefix, opcode) = match (width, load) {
+                (16, true) => (0xf3, 0x6f),
+                (16, false) => (0xf3, 0x7f),
+                (8, true) => (0xf3, 0x7e),
+                (8, false) => (0x66, 0xd6),
+                (4, true) => (0x66, 0x6e),
+                (4, false) => (0x66, 0x7e),
+                _ => unreachable!(),
+            };
+            e.raw(&[prefix]);
+            let rex = mem.rex();
+            if rex != 0 {
+                e.raw(&[0x40 | rex]);
+            }
+            e.raw(&[0x0f, opcode]);
+            mem.encode(e, if src.is_some() { i as u8 } else { 0 });
+        };
+        if let Some(src) = src {
+            for i in 0..count {
+                chunk(self, src, i, true);
+            }
+        } else {
+            self.raw(&[0x66, 0x0f, 0xef, 0xc0]);
+        }
+        for i in 0..count {
+            chunk(self, dst, i, false);
+        }
+    }
+
     pub(super) fn store_displaced(&mut self, k: K, disp: i32) {
         self.raw(&[0x58, 0x59]);
         self.write_value(Register, 1, Register, 0, k, disp);
@@ -867,6 +904,17 @@ impl Encoder {
                             continue;
                         }
                     }
+                    depth -= 1;
+                }
+                Copy(n @ 4..=96) if depth >= 2 => {
+                    let src = self.read_operand(live[d], top, 0);
+                    let dst = self.read_operand(live[d - 1], REGS[d - 1], 0);
+                    self.fixed_aggregate(n, dst, Some(src));
+                    depth -= 1;
+                }
+                Clear(n @ 4..=96) if depth >= 1 => {
+                    let dst = self.read_operand(live[d], top, 0);
+                    self.fixed_aggregate(n, dst, None);
                     depth -= 1;
                 }
                 Update(slot, k, delta) => {

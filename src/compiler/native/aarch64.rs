@@ -7,6 +7,7 @@ mod darwin;
 mod locals;
 mod loops;
 mod memory;
+const FIXED_BYTES: usize = 8 * 16;
 mod registers;
 mod system;
 #[cfg(not(target_os = "none"))]
@@ -135,6 +136,14 @@ impl Arm<'_> {
         }
         self.imm(temp, v);
         temp
+    }
+    fn process_input(&mut self, d: u32, field: u32) {
+        if let Some(base) = self.e.process {
+            self.raw_address(d, base + field as usize * 8, false);
+            self.mem(true, K::UL, d, d, 0);
+        } else {
+            self.mov(d, 20 + field);
+        }
     }
     fn raw_address(&mut self, reg: u32, index: usize, func: bool) {
         let pos = self.pos();
@@ -292,6 +301,12 @@ pub(super) fn startup(
     } else if a.e.target.is_linux() {
         a.code(&[0xf94003f4, 0x910023f5, 0x8b140eb6, 0x910022d6]);
     }
+    if let Some(base) = a.e.process {
+        a.raw_address(0, base, false);
+        for i in 0..3 {
+            a.mem(false, K::UL, 20 + i, 0, i64::from(i) * 8);
+        }
+    }
     for id in 0..inits {
         a.call(Some(id), 0);
     }
@@ -334,6 +349,15 @@ impl Machine for Arm<'_> {
     const DISCARD: u32 = 31;
     const ARG: u32 = 0;
     const FIRST: u32 = 4;
+    const POST_INDEXED: bool = true;
+    fn post_load(&mut self, d: u32, base: u32, k: K, delta: i32) {
+        debug_assert_ne!(base, d);
+        let load = (memory::load_encoding(k) & !0x01000000) | 0x400;
+        self.emit(load | (delta as u32 & 511) << 12 | base << 5 | d);
+    }
+    fn extract(&mut self, d: u32, x: u32, shift: u32, width: u32) {
+        self.emit(0xd3400000 | shift << 16 | (shift + width - 1) << 10 | x << 5 | d);
+    }
     const COUNT: u32 = 12;
     fn capacity(&self) -> u32 {
         if self.locals.leaf || !self.locals.scratch.is_empty() {
@@ -924,8 +948,8 @@ impl Machine for Arm<'_> {
     fn counted(&mut self, ops: &[super::super::ir::Op]) -> Option<usize> {
         Arm::counted(self, ops)
     }
-    fn fixed_bytes(&mut self, n: usize, fill: bool) -> bool {
-        self.fixed_size(n, fill)
+    fn fixed_bytes(&mut self, n: usize, dst: u32, src: Option<u32>) -> bool {
+        self.fixed_size(n, dst, src)
     }
     fn move_bytes(&mut self, fill: bool) {
         Arm::move_bytes(self, fill);

@@ -1,6 +1,18 @@
 use super::super::super::ir::Op;
 use super::*;
 
+pub(super) fn load_encoding(k: K) -> u32 {
+    match k {
+        K::I8 => 0x39800000,
+        K::U8 => 0x39400000,
+        K::I16 => 0x79800000,
+        K::U16 => 0x79400000,
+        K::I => 0xb9800000,
+        K::U | K::F => 0xb9400000,
+        _ => 0xf9400000,
+    }
+}
+
 impl Arm<'_> {
     pub(super) fn mem(&mut self, load: bool, k: K, r: u32, base: u32, off: i64) {
         if base == 29
@@ -44,15 +56,7 @@ impl Arm<'_> {
         };
         let size = k.size() as i64;
         let op = if load {
-            match k {
-                K::I8 => 0x39800000,
-                K::U8 => 0x39400000,
-                K::I16 => 0x79800000,
-                K::U16 => 0x79400000,
-                K::I => 0xb9800000,
-                K::U | K::F => 0xb9400000,
-                _ => 0xf9400000,
-            }
+            load_encoding(k)
         } else {
             0x39000000 | size.trailing_zeros() << 30
         };
@@ -68,11 +72,12 @@ impl Arm<'_> {
     // Use v16..v23 without disturbing the integer expression registers.
     // The last chunk ends exactly at the end of the object. For a copy,
     // load all source bytes before writing even if the objects alias.
-    pub(super) fn fixed_size(&mut self, n: usize, fill: bool) -> bool {
+    pub(super) fn fixed_size(&mut self, n: usize, dst: u32, src: Option<u32>) -> bool {
+        let fill = src.is_none();
         if n == 0 {
             return true;
         }
-        if n > 128 {
+        if n > FIXED_BYTES {
             return false;
         }
         let width = (1usize << n.ilog2()).min(16);
@@ -92,11 +97,11 @@ impl Arm<'_> {
             self.emit(0x4f00e410); // movi v16.16b,#0
         } else {
             for i in 0..count {
-                self.emit(chunk(i) | 0x00400020);
+                self.emit(chunk(i) | 0x00400000 | src.unwrap() << 5);
             }
         }
         for i in 0..count {
-            self.emit(chunk(i));
+            self.emit(chunk(i) | dst << 5);
         }
         true
     }

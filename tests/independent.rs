@@ -170,6 +170,8 @@ fn driver_needs_no_external_tools() -> Result {
         original,
         compile(CASES[4].0, Target::DEFAULT).map_err(|e| e.message)?
     );
+    assert!(rcc().args(["-O2", "-o"]).arg(&out).status()?.success());
+    assert_eq!(fs::read(&out)?, original);
     assert!(!rcc().arg("-o").arg(&input).output()?.status.success());
     assert_eq!(fs::read_to_string(&input)?, CASES[4].0);
     fs::write(&input, include_str!("error.c"))?;
@@ -213,13 +215,14 @@ int main(int argc,char **argv) {
     bits.u=0x7f812345U;
     bits.value=invert(bits.value);
     if(bits.u!=0xff812345U || invert(2.25f)!=-2.25f)return 1;
+    if(sum(1,4)!=8)return 2;
     printf("%s %s %d %d %s\n",__DATE__,__TIME__,sum(NUM,DELTA)+value+local,argc,argv[1]);
     return 0;
 }"#,
     )?;
     fs::write(
         dir.join("lib.c"),
-        "float invert(float x){return -x;}int value=5;static int local=3;int sum(int a,int b) {return a+b+local;}\n",
+        "float invert(float x){return -x;}int value=5;static int local=3;int sum(int a,int b) {int x=a;for(int i=0;i<b;i++)x++;return x+local;} int only_here(void){return sum(98,1);}\n",
     )?;
     let expected = b"Jan  1 1970 00:00:00 60 2 hello\n";
     let vm = rcc(&[
@@ -250,6 +253,10 @@ int main(int argc,char **argv) {
     let obj = fs::read(dir.join("main.o"))?;
     assert!(obj.len() > 64);
     assert!(rcc(&["-c", "lib.c"])?.status.success());
+    // The literal pair in the library is not representative of other units.
+    let lib = fs::read(dir.join("lib.o"))?;
+    assert!(rcc(&["-O2", "-c", "lib.c"])?.status.success());
+    assert_eq!(fs::read(dir.join("lib.o"))?, lib);
     fs::remove_file(dir.join("main.c"))?;
     assert!(!rcc(&["main.o"])?.status.success());
     assert!(
@@ -1093,14 +1100,19 @@ fn cross_compile_architectures() -> Result {
         ("x86_64-rustlinux", "__x86_64__", "__rustlinux__", 62),
     ] {
         let source = format!(
-            "#if !defined({cpu}) || !defined({os}) || __linux__ == __rustlinux__ || (__x86_64__ + __aarch64__ + __riscv) != 1\n#error wrong platform\n#endif\nint k=42;int f(){{return k;}}int main(){{return f()-42;}}\n"
+            "#if !defined({cpu}) || !defined({os}) || __linux__ == __rustlinux__ || (__x86_64__ + __aarch64__ + __riscv) != 1\n#error wrong platform\n#endif\nint k=42;int f(void);int main(){{return f()-k;}}\n"
         );
+        // Keep the call relocation observable even when local calls inline.
+        let callee = "extern int k;int f(void){return k;}\n";
         fs::write(dir.join("test.c"), &source)?;
+        fs::write(dir.join("callee.c"), callee)?;
         let flag = format!("--target={target}");
         for action in ["-S", "-c"] {
             let out = rcc(&[&flag, action, "test.c"])?;
             assert!(out.status.success(), "{target} {out:?}");
         }
+        let out = rcc(&[&flag, "-c", "callee.c"])?;
+        assert!(out.status.success(), "{target} {out:?}");
         let assembly = fs::read_to_string(dir.join("test.s"))?;
         if machine == 243 {
             assert!(assembly.contains("%pcrel_hi(") && assembly.contains("call f"));
@@ -1111,7 +1123,7 @@ fn cross_compile_architectures() -> Result {
         let obj = fs::read(dir.join("test.o"))?;
         assert_eq!(&obj[16..20], &[1, 0, machine, 0]);
         for &link in Target::ALL {
-            let out = rcc(&["--target", link.name(), "test.o", "-o", "app"])?;
+            let out = rcc(&["--target", link.name(), "test.o", "callee.o", "-o", "app"])?;
             assert_eq!(
                 out.status.success(),
                 target == link.name(),
@@ -1123,7 +1135,10 @@ fn cross_compile_architectures() -> Result {
             }
         }
         let t = Target::parse(target).unwrap();
-        assert_eq!(compile(&source, t).unwrap()[18], machine);
+        assert_eq!(
+            compile(&format!("{source}{callee}"), t).unwrap()[18],
+            machine
+        );
     }
     assert!(!rcc(&["--target", "unknown-os", "test.c"])?.status.success());
     fs::remove_dir_all(dir)?;

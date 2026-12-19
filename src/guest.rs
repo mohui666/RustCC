@@ -115,7 +115,7 @@ extern "C" fn _start(argc: usize, argv: *const *const u8) -> ! {
     // the initial stack. The checked argument count covers all indices.
     let arg = |i: usize| unsafe { CStr::from_ptr((*argv.add(i)).cast()) };
     let mut includes = Vec::new();
-    let mut level = 1;
+    let mut level = rustcc::Optimization::default();
     for i in 1..argc - 3 {
         let option = arg(i).to_str().unwrap_or("");
         if let Some(dir) = option.strip_prefix("-I").filter(|s| !s.is_empty()) {
@@ -124,9 +124,9 @@ extern "C" fn _start(argc: usize, argv: *const *const u8) -> ! {
         }
         if let Some(opt) = option.strip_prefix("-O") {
             level = match opt {
-                "0" => 0,
-                "1" => 1,
-                "2" => 2,
+                "0" => rustcc::Optimization::Off,
+                "1" => rustcc::Optimization::Basic,
+                "2" => rustcc::Optimization::Speed,
                 _ => fail(usage),
             };
             continue;
@@ -169,11 +169,7 @@ extern "C" fn _start(argc: usize, argv: *const *const u8) -> ! {
                     exit(2);
                 }
             }
-            match level {
-                1 => program.optimize(),
-                2 => program.optimize_size_and_calls(),
-                _ => {}
-            }
+            level.apply(&mut program);
             program.into_executable(Target::RustLinux)
         });
     let bytes = match result {

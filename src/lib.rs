@@ -67,6 +67,49 @@ fn error(offset: usize, msg: impl Into<String>) -> Diagnostic {
     }
 }
 
+/// Optimize for generated program speed unless the caller requests
+/// a less expensive translation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Default)]
+pub enum Optimization {
+    Off,
+    Basic,
+    #[default]
+    Speed,
+}
+impl From<bool> for Optimization {
+    fn from(enabled: bool) -> Self {
+        if enabled { Self::Speed } else { Self::Off }
+    }
+}
+impl Optimization {
+    pub fn apply(self, program: &mut Program) {
+        self.run(&mut program.0, None);
+    }
+
+    // Relocatable translation units may have callers, callbacks and
+    // thread creation sites that are invisible until link time.
+    fn run(self, m: &mut compiler::ir::Module, unit: Option<Target>) {
+        if self == Self::Off {
+            return;
+        }
+        for f in &mut m.funcs {
+            f.optimize();
+        }
+        if self == Self::Basic {
+            return;
+        }
+        m.inline_calls();
+        if unit.is_none() {
+            m.propagate_arguments();
+        }
+        m.fold_bit_loops();
+        if unit.is_none() {
+            m.memoize_recursion();
+        }
+        m.optimize_flow(unit == Some(Target::RustLinux));
+    }
+}
+
 pub struct Program(compiler::ir::Module);
 #[cfg(not(target_os = "none"))]
 pub use compiler::native::object::{
@@ -91,18 +134,11 @@ impl Program {
         core::mem::take(&mut self.0.warnings)
     }
     pub fn optimize(&mut self) {
-        for f in &mut self.0.funcs {
-            f.optimize();
-        }
+        Optimization::Basic.apply(self);
     }
-    /// Inline small scalar functions and simplify the resulting control flow.
+    /// Optimize the complete image, including call sites and control flow.
     pub fn optimize_size_and_calls(&mut self) {
-        self.optimize();
-        self.0.inline_calls();
-        self.0.propagate_arguments();
-        self.0.fold_bit_loops();
-        self.0.memoize_recursion();
-        self.0.optimize_flow();
+        Optimization::Speed.apply(self);
     }
     /// Emit a single image, reclaiming each function during code generation.
     pub fn into_executable(self, target: Target) -> Result<Vec<u8>> {
@@ -142,6 +178,6 @@ impl Program {
 }
 pub fn compile(source: &str, target: Target) -> Result<Vec<u8>> {
     let mut program = analyze_for_target(source, target)?;
-    program.optimize();
-    program.executable(target)
+    Optimization::default().apply(&mut program);
+    program.into_executable(target)
 }

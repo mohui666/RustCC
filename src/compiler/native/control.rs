@@ -194,12 +194,13 @@ fn simplify(f: &mut Function) {
 }
 
 impl Module {
-    pub(crate) fn optimize_flow(&mut self) {
+    pub(crate) fn optimize_flow(&mut self, keep_back_edges: bool) {
         // The cooperative guest scheduler relies on unconditional back edges.
-        let scheduler = self
-            .funcs
-            .iter()
-            .any(|f| f.runtime && f.name == "thrd_create");
+        let scheduler = keep_back_edges
+            || self
+                .funcs
+                .iter()
+                .any(|f| f.runtime && f.name == "thrd_create");
         for f in &mut self.funcs {
             if f.labels != 0
                 && !f.volatile
@@ -305,7 +306,7 @@ fn local_stores(f: &mut Function) {
     }
 }
 
-fn opposite(b: B) -> B {
+pub(super) fn opposite(b: B) -> B {
     match b {
         B::Eq => B::Ne,
         B::Ne => B::Eq,

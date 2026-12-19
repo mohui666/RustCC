@@ -20,9 +20,9 @@ impl Arm<'_> {
         }
         use Sys::*;
         match s {
-            Argc => self.mov(0, 20),
-            Argv => self.mov(0, 21),
-            Env => self.mov(0, 22),
+            Argc => self.process_input(0, 0),
+            Argv => self.process_input(0, 1),
+            Env => self.process_input(0, 2),
             Thread => self.mov(0, 19),
             Parallel => self.imm(0, 1),
             Scheduler => {
@@ -211,7 +211,7 @@ impl Arm<'_> {
         self.mem(false, K::UL, 6, 31, 16);
         self.mem(false, K::UL, 31, 31, 24);
         self.mov(1, 31);
-        self.mov(2, 22);
+        self.process_input(2, 2);
         self.syscall(221);
         self.imm(0, 127);
         self.syscall(93);

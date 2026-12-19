@@ -19,24 +19,7 @@ impl Encoder {
                     && Some(id) != m.finish
                     && f.params.len() <= 6
                     && (self.target.arch != Architecture::X86_64
-                        || (f.params.len() <= 4
-                            && !self.cooperative
-                            && !f.volatile
-                            && !f.ops.iter().any(|op| {
-                                matches!(
-                                    op,
-                                    Direct(..)
-                                        | Call(..)
-                                        | Trap(_)
-                                        | Atomic(_)
-                                        | ThreadLocal
-                                        | StackAlloc(_)
-                                        | StackFree(_)
-                                        | ZeroVla(_)
-                                        | Va
-                                        | Pair(..)
-                                )
-                            })))
+                        || (!self.cooperative && f.params.len() <= super::expression::REGS.len()))
                     && !f.returns_record
                     && !self.variadic[id]
             })
@@ -91,6 +74,11 @@ pub(super) trait Machine {
     const ARG: u32;
     const FIRST: u32;
     const COUNT: u32;
+    const POST_INDEXED: bool = false;
+    fn post_load(&mut self, _d: u32, _base: u32, _k: K, _delta: i32) {
+        unreachable!()
+    }
+    fn extract(&mut self, d: u32, x: u32, shift: u32, width: u32);
     fn capacity(&self) -> u32 {
         Self::COUNT
     }
@@ -168,7 +156,7 @@ pub(super) trait Machine {
     fn counted(&mut self, _ops: &[Op]) -> Option<usize> {
         None
     }
-    fn fixed_bytes(&mut self, _size: usize, _fill: bool) -> bool {
+    fn fixed_bytes(&mut self, _size: usize, _dst: u32, _src: Option<u32>) -> bool {
         false
     }
     fn move_bytes(&mut self, fill: bool);
@@ -348,6 +336,27 @@ pub(super) fn function<M: Machine>(mut a: M, f: &Function, near: bool) -> Result
             a.mem(false, k, x, M::FP, -(slot as i64));
             destination = None;
             pc += 2;
+            continue;
+        }
+        // A nonescaping pointer updated immediately before dereferencing
+        // its old value can use a load with writeback. Preserve any other
+        // live copy and keep the load destination distinct from the base.
+        if M::POST_INDEXED
+            && let Local(s, t @ (K::L | K::UL)) = op
+            && let [Update(s2, t2, n), Load(k), ..] = f.ops[pc + 1..]
+            && s2 == s
+            && t == t2
+            && (-256..256).contains(&n)
+            && let Some(base) = a.local_reg(s)
+        {
+            pc += 3;
+            values.preserve(&mut a, base);
+            let d = if matches!(f.ops.get(pc),Some(Save(slot,_)) if *slot==s) {
+                values.next(&mut a)
+            } else {
+                values.destination(&mut a, &f.ops, &mut pc, k)
+            };
+            a.post_load(d, base, k, n);
             continue;
         }
         // Use a promoted pointer directly as the load base, including a
@@ -610,6 +619,21 @@ pub(super) fn function<M: Machine>(mut a: M, f: &Function, near: bool) -> Result
                 let d = values.destination(&mut a, &f.ops, &mut pc, k);
                 a.select(b, k, d, x, y)?;
             }
+            // The mask must not include any bits filled by an
+            // arithmetic shift. The extracted value is nonnegative.
+            Immediate(B::Shr, k @ (K::I | K::U | K::L | K::UL), n)
+                if n >= 0
+                    && let [Immediate(B::And, t @ (K::I | K::U | K::L | K::UL), m), ..] =
+                        f.ops[pc..]
+                    && m > 0
+                    && (m as u32 + 1).is_power_of_two()
+                    && (n as u32) + m.count_ones() <= (k.size() * 8) as u32 =>
+            {
+                let x = values.take(&mut a, r0);
+                pc += 1;
+                let d = values.destination(&mut a, &f.ops, &mut pc, t);
+                a.extract(d, x, n as u32, m.count_ones());
+            }
             Immediate(_, k, _) | Bin(B::Mul, k)
                 if let Some((user, local)) = a.fused_operand(op, &f.ops[pc..]) =>
             {
@@ -710,27 +734,34 @@ pub(super) fn function<M: Machine>(mut a: M, f: &Function, near: bool) -> Result
                 values.len = 0;
             }
             RetCopy(n) | Copy(n) => {
-                values.argument(&mut a, r1);
+                let src = values.take(&mut a, r1);
                 let ret = matches!(op, RetCopy(_));
-                if ret {
+                let mut dst = if ret {
                     a.mem(true, K::UL, r0, M::FP, 16);
+                    r0
                 } else {
-                    values.argument(&mut a, r0);
-                }
-                if !a.fixed_bytes(n, false) {
+                    values.take(&mut a, r0)
+                };
+                if !a.fixed_bytes(n, dst, Some(src)) {
+                    a.mov(r1, src);
+                    a.mov(r0, dst);
                     values.flush(&mut a);
                     a.imm(r2, n as i64);
                     a.move_bytes(false);
+                    dst = r0;
                 }
                 if ret {
-                    a.ret()
+                    a.ret();
+                } else if f.ops.get(pc) == Some(&Pop) {
+                    pc += 1;
                 } else {
-                    values.save(&mut a, r0)
+                    values.save(&mut a, dst);
                 }
             }
             Clear(n) => {
-                values.argument(&mut a, r0);
-                if !a.fixed_bytes(n, true) {
+                let dst = values.take(&mut a, r0);
+                if !a.fixed_bytes(n, dst, None) {
+                    a.mov(r0, dst);
                     values.flush(&mut a);
                     a.imm(r1, 0);
                     a.imm(r2, n as i64);
