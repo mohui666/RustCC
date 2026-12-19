@@ -128,7 +128,7 @@ pub fn run(
     };
     let mut status = 0;
     for id in [Some(0), Some(m.main), m.finish].into_iter().flatten() {
-        let count = m.funcs[id].params;
+        let count = m.funcs[id].params.len();
         vm.stack.extend_from_slice(&process[..count.min(3)]);
         vm.enter(id, count.min(3), false)?;
         let (code, exit) = vm.execute()?;
@@ -239,13 +239,13 @@ impl Vm<'_> {
         for i in 0..argc {
             let arg = self.stack[start + i];
             self.write(base + (argc - i) * 8, K::L, arg)?;
-            if i < f.params {
+            if i < f.params.len() {
                 self.write(end - (i + 1) * 8, K::L, arg)?;
             }
         }
         self.stack
             .truncate(start.checked_sub(usize::from(indirect)).ok_or_else(fault)?);
-        let va = base + argc.saturating_sub(f.params) * 8;
+        let va = base + argc.saturating_sub(f.params.len()) * 8;
         self.calls.push(Frame {
             id,
             pc: 0,

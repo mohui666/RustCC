@@ -146,7 +146,7 @@ pub(super) fn compact(f: &mut Function) {
     let mut slot = vec![0; vars.len()];
     for param in [true, false] {
         for (i, &(s, k)) in vars.iter().enumerate() {
-            if param != (s <= f.params * 8) {
+            if param != (s <= f.params.len() * 8) {
                 continue;
             }
             if !param

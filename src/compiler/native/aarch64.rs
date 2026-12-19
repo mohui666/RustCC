@@ -602,7 +602,7 @@ impl Machine for Arm<'_> {
         if va {
             self.emit(0x8b0f13a9); // x9 = FP + 16*argc
         }
-        for i in 0..f.params {
+        for i in 0..f.params.len() {
             if va {
                 self.mem(true, K::UL, 0, 9, -((i * 16) as i64));
                 self.mem(false, K::UL, 0, 29, -(((i + 1) * 8) as i64));
@@ -626,7 +626,11 @@ impl Machine for Arm<'_> {
             // values, low addresses first. A hidden result pointer is last.
             self.add(9, 29, 16 + 16 * i64::from(f.returns_record));
             self.mov(10, 9);
-            self.add(11, 15, -(f.params as i64 + i64::from(f.returns_record)));
+            self.add(
+                11,
+                15,
+                -(f.params.len() as i64 + i64::from(f.returns_record)),
+            );
             let empty = self.hole(0xb400000b);
             let start = self.pos();
             self.code(&[0xf841052c, 0xf800854c, 0xd100056b]);
@@ -739,7 +743,7 @@ impl Machine for Arm<'_> {
 pub(super) fn function(e: &mut Encoder, f: &Function) -> Result<()> {
     if e.register_params
         && let [args @ .., Memory(kind), Ret] = f.ops.as_slice()
-        && args.len() == f.params
+        && args.len() == f.params.len()
         && args
             .iter()
             .enumerate()

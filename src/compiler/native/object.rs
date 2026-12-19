@@ -110,7 +110,7 @@ fn compile(
             e.function(f)?;
         }
         if id == m.main && id != 0 {
-            obj.argc = f.params;
+            obj.argc = f.params.len();
         }
         funcs.push(obj.symbols.len());
         let public = bindings.functions.contains(&id);

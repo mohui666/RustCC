@@ -101,7 +101,7 @@ fn prepare(m: &Module, target: Target) -> Result<(Encoder, Vec<bool>)> {
     let init = !matches!(m.funcs[0].ops.as_slice(), [Kst(0), Ret]);
     startup(
         &mut e,
-        m.funcs[m.main].params,
+        m.funcs[m.main].params.len(),
         m.main,
         m.finish,
         usize::from(init),
@@ -433,7 +433,7 @@ impl Encoder {
         self.incoming = if f.variadic || varargs || self.register_params {
             0
         } else {
-            f.params * 8
+            f.params.len() * 8
         };
         self.result_slot = usize::from(f.returns_record) * 8;
         let frame = f.frame - self.incoming + if varargs { 8 } else { 0 };
@@ -450,14 +450,14 @@ impl Encoder {
         }
         self.enter_homes(f);
         if self.register_params {
-            self.register_inputs(f.params);
-        } else if self.incoming == 0 && (f.params != 0 || varargs) {
+            self.register_inputs(f.params.len());
+        } else if self.incoming == 0 && (!f.params.is_empty() || varargs) {
             // R10 carries argc. RCX addresses the first actual argument.
             self.raw(&[0x4a, 0x8d, 0x4c, 0xd5, 8]);
-            for i in 0..f.params {
+            for i in 0..f.params.len() {
                 self.raw(&[0x48, 0x8b, 0x01, 0x48, 0x89]);
                 self.frame_offset(8 * (i + 1));
-                if varargs || i + 1 < f.params {
+                if varargs || i + 1 < f.params.len() {
                     self.raw(&[0x48, 0x83, 0xe9, 8]);
                 }
             }

@@ -1,0 +1,198 @@
+//! Bounded IR inlining. Capture already evaluated arguments in reverse
+//! stack order. Only constants, addresses and stable scalar reads may be
+//! substituted directly into a reordered or repeated use.
+use super::{Function, K, Module, Op, Op::*};
+use alloc::{boxed::Box, vec, vec::Vec};
+
+struct Body {
+    params: Box<[K]>,
+    code: Box<[Op]>,
+    labels: usize,
+    on_stack: bool,
+    read_only: bool,
+}
+
+impl Body {
+    fn plan(f: &Function, id: usize, uses: usize) -> Option<Box<Self>> {
+        let n = f.params.len();
+        let [ops @ .., Ret] = f.ops.as_slice() else {
+            return None;
+        };
+        if uses == 0
+            || f.volatile
+            || f.returns_record
+            || f.variadic
+            || f.round_slot != 0
+            || ops.len() > if uses == 1 { 72 } else { 14 }
+        {
+            return None;
+        }
+        let mut read_only = true;
+        let mut on_stack = ops.len() >= n;
+        for (i, &op) in ops.iter().enumerate() {
+            match op {
+                Local(pos, k) => {
+                    if pos == 0 || pos % 8 != 0 || f.params.get(pos / 8 - 1) != Some(&k) {
+                        return None;
+                    }
+                    on_stack &= pos == (i + 1) * 8;
+                }
+                Kst(_) | Func(_) | Global(_) | LeadingZeros | SquareRoot | Load(_) | Bin(..)
+                | Cast(..) | Offset(_) | Immediate(..) | Pop | Dup | Swap | Rot => {}
+                Label(_) | Jump(_) | Jz(_) | Ret => on_stack = false,
+                Memory(_) if f.runtime && uses == 1 && i == n && ops.len() == n + 1 => {
+                    read_only = false
+                }
+                Store(_) | Call(..) => read_only = false,
+                Direct(callee, ..) if callee != id => read_only = false,
+                _ => return None,
+            }
+            if i < n && !matches!(op, Local(..)) {
+                on_stack = false;
+            }
+        }
+        let code = if on_stack { &ops[n..] } else { ops };
+        // A single-use body replaces the out-of-line copy. At multiple
+        // call sites, limit the cost of captures and duplicated branches.
+        if uses > 1 && !on_stack && code.len() > 10 {
+            return None;
+        }
+        Some(Box::new(Self {
+            params: f.params.clone(),
+            code: code.into(),
+            labels: f.labels,
+            on_stack,
+            read_only,
+        }))
+    }
+}
+
+// Non-escaping argument temporaries are reusable across disjoint call
+// sites. A separate slot for each position and type avoids bit reinterpretation.
+#[derive(Default)]
+struct Context {
+    args: Vec<Op>,
+    slots: Vec<(usize, K, usize)>,
+}
+impl Context {
+    fn expand(&mut self, f: &mut Function, body: &Body) {
+        if body.on_stack {
+            f.ops.extend_from_slice(&body.code);
+            return;
+        }
+        self.args.clear();
+        let mut capture = false;
+        for (i, &k) in body.params.iter().enumerate().rev() {
+            if !capture {
+                let simple = match f.ops.last().copied() {
+                    Some(Kst(x)) => Some(Kst(k.normalize(x))),
+                    Some(op @ (Global(_) | Addr(_) | Func(_))) if k.size() == 8 => Some(op),
+                    Some(op @ Local(_, ty)) if body.read_only && ty == k => Some(op),
+                    _ => None,
+                };
+                if let Some(op) = simple {
+                    f.ops.pop();
+                    self.args.push(op);
+                    continue;
+                }
+                capture = true;
+            }
+            let pos = if let Some(&(_, _, pos)) =
+                self.slots.iter().find(|&&(j, t, _)| j == i && k == t)
+            {
+                pos
+            } else {
+                let pos = f.slot(8);
+                self.slots.push((i, k, pos));
+                pos
+            };
+            f.ops.push(Save(pos, k));
+            self.args.push(Local(pos, k));
+        }
+        let start = f.labels;
+        f.labels += body.labels;
+        let mut end = None;
+        for &op in body.code.iter() {
+            let op = match op {
+                Local(pos, _) => self.args[self.args.len() - pos / 8],
+                Label(l) => Label(start + l),
+                Jump(l) => Jump(start + l),
+                Jz(l) => Jz(start + l),
+                Ret => Jump(*end.get_or_insert_with(|| f.label())),
+                op => op,
+            };
+            f.ops.push(op);
+        }
+        if let Some(l) = end {
+            f.ops.push(Label(l));
+        }
+    }
+}
+
+impl Module {
+    pub(crate) fn inline_calls(&mut self) {
+        let mut uses = vec![0usize; self.funcs.len()];
+        for op in self.funcs.iter().flat_map(|f| &f.ops) {
+            if let Direct(id, ..) | Func(id) = *op {
+                uses[id] += 1;
+            }
+        }
+        let plans: Vec<_> = self
+            .funcs
+            .iter()
+            .enumerate()
+            .map(|(id, f)| Body::plan(f, id, uses[id]))
+            .collect();
+        let replacement = |op: &Op| {
+            let Direct(id, n, _) = *op else { return None };
+            let body = plans[id].as_deref()?;
+            (body.params.len() == n as usize).then_some(body)
+        };
+        for f in &mut self.funcs {
+            let Some(first) = f.ops.iter().position(|op| replacement(op).is_some()) else {
+                continue;
+            };
+            let old = core::mem::take(&mut f.ops);
+            f.ops.reserve_exact(old.len());
+            f.ops.extend_from_slice(&old[..first]);
+            let mut context = Context::default();
+            for &op in &old[first..] {
+                if let Some(body) = replacement(&op) {
+                    context.expand(f, body);
+                } else {
+                    f.ops.push(op);
+                }
+            }
+            drop(old);
+            f.optimize();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn nested_substitutions_capture_arguments_once() {
+        let mut p = crate::analyze(
+            "
+            int calls;
+            int next(void){return ++calls;}
+            int twice(int x){return x+x;}
+            int pick(int a,int b){if(b<3)return a+2*b;return b-a;}
+            int main(void){
+                int x=twice(next());
+                int y=pick(3,next());
+                return x!=2||y!=7||calls!=2;
+            }
+        ",
+        )
+        .unwrap();
+        p.optimize_size_and_calls();
+        assert_eq!(p.run().unwrap().0, 0);
+        let main = &p.0.funcs[p.0.main];
+        assert!(!main.ops.iter().any(
+            |op| matches!(op,Direct(id,..) if matches!(p.0.funcs[*id].name.as_str(),"twice"|"pick"))
+        ));
+    }
+}

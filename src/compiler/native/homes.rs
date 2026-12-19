@@ -118,7 +118,7 @@ impl Encoder {
         }
         order.sort_unstable_by_key(|(slot, (_, n))| (core::cmp::Reverse(*n), *slot));
         self.homes.frameless =
-            leaf && bad.is_empty() && total <= 4 && (f.params == 0 || self.register_params);
+            leaf && bad.is_empty() && total <= 4 && (f.params.is_empty() || self.register_params);
         self.homes.first = if leaf { 8 } else { 12 };
         self.homes.frame = frame;
         for (i, (slot, (k, _))) in order.into_iter().take(if leaf { 4 } else { 3 }).enumerate() {
@@ -147,7 +147,7 @@ impl Encoder {
                 self.raw(&[0x41, 0x50 + (r & 7)]);
             }
             let slot = self.homes.slots[i];
-            if !self.register_params && slot <= f.params * 8 {
+            if !self.register_params && slot <= f.params.len() * 8 {
                 self.load_ext(k, 4);
                 self.frame_operand(slot, r & 7);
             }

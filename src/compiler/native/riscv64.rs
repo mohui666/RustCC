@@ -525,7 +525,7 @@ impl Machine for Rv<'_> {
         let (frame, va) = self.0.stack_frame(f);
         self.add(SP, SP, -(frame as i64));
         if self.0.register_params {
-            for i in 0..f.params {
+            for i in 0..f.params.len() {
                 self.mem(
                     false,
                     K::UL,
@@ -538,14 +538,18 @@ impl Machine for Rv<'_> {
         if va {
             self.shl(5, ARGS, 4);
             self.sum(5, FP, 5);
-            for idx in 0..f.params {
+            for idx in 0..f.params.len() {
                 self.mem(true, K::UL, A0, 5, -((idx * 16) as i64));
                 self.mem(false, K::UL, A0, FP, -(((idx + 1) * 8) as i64));
             }
             // Compact the unnamed arguments, excluding the hidden result.
             self.add(A0, FP, 16 + 16 * i64::from(f.returns_record));
             self.mov(A1, A0);
-            self.add(A2, ARGS, -(f.params as i64 + i64::from(f.returns_record)));
+            self.add(
+                A2,
+                ARGS,
+                -(f.params.len() as i64 + i64::from(f.returns_record)),
+            );
             let done = self.forward(GE, 0, A2);
             let start = self.pos();
             self.mem(true, K::UL, A3, A0, 0);

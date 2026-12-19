@@ -17,9 +17,9 @@ impl Encoder {
                     && id != 0
                     && id != m.main
                     && Some(id) != m.finish
-                    && f.params <= 6
+                    && f.params.len() <= 6
                     && (self.target.arch != Architecture::X86_64
-                        || (f.params <= 4
+                        || (f.params.len() <= 4
                             && !self.cooperative
                             && !f.volatile
                             && !f.ops.iter().any(|op| {
@@ -48,7 +48,7 @@ impl Encoder {
             for &op in &f.ops {
                 match op {
                     Func(id) => self.register_calls[id] = false,
-                    Direct(id, n, _) if n as usize != m.funcs[id].params => {
+                    Direct(id, n, _) if n as usize != m.funcs[id].params.len() => {
                         self.register_calls[id] = false
                     }
                     _ => {}
@@ -67,7 +67,7 @@ impl Encoder {
         self.incoming = if va || self.register_params {
             0
         } else {
-            f.params * 8
+            f.params.len() * 8
         };
         self.result_slot = 16 * usize::from(f.returns_record);
         (

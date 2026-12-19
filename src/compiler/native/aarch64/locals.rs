@@ -160,7 +160,8 @@ impl Locals {
         locals.frameless = leaf
             && excluded.is_empty()
             && slots <= 6
-            && (f.params == 0 || direct && (1..=f.params).all(|i| locals.slot(i * 8).is_some()));
+            && (f.params.is_empty()
+                || direct && (1..=f.params.len()).all(|i| locals.slot(i * 8).is_some()));
         locals
     }
     fn first(&self) -> u32 {

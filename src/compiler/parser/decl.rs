@@ -1177,7 +1177,7 @@ impl Compiler {
         }
         self.func_name = None;
         self.ret = ret;
-        self.f.params = params.len();
+        self.f.params = params.iter().map(|p| self.types.kind(p.ty)).collect();
         self.f.variadic = varargs;
         self.f.returns_record = self.types.indirect(ret);
         self.f.runtime = self.runtime;

@@ -4,6 +4,7 @@
 mod data;
 pub(crate) mod float;
 pub(crate) use data::Layout;
+mod inline;
 mod linear;
 use alloc::{string::String, vec, vec::Vec};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -430,7 +431,9 @@ impl JumpTable {
 pub struct Function {
     pub tables: Vec<JumpTable>,
     pub name: String,
-    pub params: usize,
+    // Each formal occupies one argument word. Preserve its actual load type
+    // so inlining cannot erase a narrow access to a wider parameter.
+    pub params: alloc::boxed::Box<[K]>,
     pub variadic: bool,
     pub returns_record: bool,
     pub frame: usize,
@@ -473,7 +476,7 @@ impl Function {
                 // Inlining consumes the parameter loads themselves, so an
                 // explicit conversion of an argument must stay in its body.
                 (Cast(a, b), [.., Local(slot, k)])
-                    if *slot > self.params * 8
+                    if *slot > self.params.len() * 8
                         && *k == a
                         && !a.real()
                         && !b.real()
@@ -909,7 +912,7 @@ impl Module {
                     _ => continue,
                 };
                 let callee = &self.funcs[id];
-                if n != callee.params
+                if n != callee.params.len()
                     || callee.variadic
                     || callee.returns_record
                     || callee.volatile
@@ -953,7 +956,7 @@ impl Module {
             for &op in &f.ops {
                 if let Addr(slot) | Save(slot, _) | Update(slot, _, _) = op
                     && slot > 0
-                    && slot <= 8 * f.params
+                    && slot <= 8 * f.params.len()
                 {
                     args[(slot - 1) / 8] = None;
                 }
@@ -962,7 +965,7 @@ impl Module {
             for op in &mut f.ops {
                 if let Local(slot, k) = *op
                     && slot > 0
-                    && slot <= 8 * f.params
+                    && slot <= 8 * f.params.len()
                     && slot % 8 == 0
                     && let Some(value) = args[slot / 8 - 1]
                 {
@@ -993,7 +996,7 @@ impl Module {
         const LINES: usize = 64;
         let zero = self.zero_base();
         for (id, f) in self.funcs.iter_mut().enumerate() {
-            if f.params != 1 || f.volatile || f.ops.len() > 256 {
+            if f.params.len() != 1 || f.volatile || f.ops.len() > 256 {
                 continue;
             }
             let mut recursive = 0;

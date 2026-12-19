@@ -896,5 +896,11 @@
 | discarded store preserves field alignment and neighbors | 6.5.3.4+6.5.17 | run | PASS |
 | assigned expression forwarded after narrowing | 6.3.1.3+6.5.17 | run | PASS |
 | indirect field write keeps evaluated address | 6.5.3.4+6.5.17 | run | PASS |
+| inlining retains the byte view of an argument | 6.3.2.3+6.5.3.3 | run | PASS |
+| inlining retains signed access to parameter bytes | 6.3.2.3+6.5.1 | run | PASS |
+| repeated uses and unused function arguments | 6.5.3.3 | run | PASS |
+| arguments keep original values across pointer stores | 6.5.3.3+6.5.17 | run | PASS |
+| inline exits in nested conditional expressions | 6.5.16+6.8.7.5 | run | PASS |
+| argument capture preserves pointer evaluation | 6.5.3.3+6.5.17 | run | PASS |
 
-894 / 894 matched expectations.
+900 / 900 matched expectations.

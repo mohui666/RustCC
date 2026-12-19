@@ -95,84 +95,10 @@ impl Program {
             f.optimize();
         }
     }
-    /// Inline short scalar functions whose arguments are consumed exactly
-    /// once, in order. Arguments are already evaluated in stack order.
+    /// Inline small scalar functions and simplify the resulting control flow.
     pub fn optimize_size_and_calls(&mut self) {
-        use compiler::ir::Op::*;
         self.optimize();
-        let mut uses = alloc::vec![0usize;self.0.funcs.len()];
-        for op in self.0.funcs.iter().flat_map(|f| &f.ops) {
-            if let Direct(id, _, _) | Func(id) = *op {
-                uses[id] += 1;
-            }
-        }
-        let bodies: Vec<_> = self
-            .0
-            .funcs
-            .iter()
-            .enumerate()
-            .map(|(id, func)| {
-                let n = func.params;
-                let end = func.ops.iter().position(|x| matches!(x, Ret))?;
-                if func.volatile || func.returns_record || end < n || end > 14 {
-                    return None;
-                }
-                let (args, body) = func.ops[..end].split_at(n);
-                if !args
-                    .iter()
-                    .enumerate()
-                    .all(|(i, op)| matches!(op,Local(pos,_) if *pos==(i+1)*8))
-                {
-                    return None;
-                }
-                // A single-use memory wrapper can be replaced in place
-                // without duplicating the vectorized implementation.
-                if func.runtime && uses[id] == 1 && matches!(body, [Memory(_)]) {
-                    return Some((n, body.to_vec()));
-                }
-                if !body.iter().all(|op| {
-                    matches!(
-                        op,
-                        Kst(_)
-                            | Bin(..)
-                            | Immediate(..)
-                            | Cast(..)
-                            | Load(_)
-                            | Offset(_)
-                            | Global(_)
-                            | LeadingZeros
-                            | SquareRoot
-                    )
-                }) {
-                    return None;
-                }
-                Some((n, body.to_vec()))
-            })
-            .collect();
-        // Most functions do not contain an inlineable call. Preserve
-        // their existing allocation and avoid re-copying the IR.
-        let replacement = |op: &compiler::ir::Op| {
-            let Direct(id, n, _) = *op else { return None };
-            let (arity, body) = bodies[id].as_ref()?;
-            (*arity == n as usize).then_some(body.as_slice())
-        };
-        for f in &mut self.0.funcs {
-            let Some(first) = f.ops.iter().position(|op| replacement(op).is_some()) else {
-                continue;
-            };
-            let previous = core::mem::take(&mut f.ops);
-            f.ops.reserve_exact(previous.len());
-            f.ops.extend_from_slice(&previous[..first]);
-            for &op in &previous[first..] {
-                if let Some(body) = replacement(&op) {
-                    f.ops.extend_from_slice(body);
-                } else {
-                    f.ops.push(op);
-                }
-            }
-            drop(previous);
-            f.optimize();
-        }
+        self.0.inline_calls();
         self.0.propagate_arguments();
         self.0.fold_bit_loops();
         self.0.memoize_recursion();
