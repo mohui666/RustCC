@@ -165,7 +165,7 @@ pub fn entry() -> Result<u8> {
             printed.push_str(
                 &words
                     .iter()
-                    .map(|w| w.s.as_str())
+                    .map(|w| w.s.original())
                     .collect::<Vec<_>>()
                     .join(" "),
             );

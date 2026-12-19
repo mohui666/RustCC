@@ -661,5 +661,35 @@
 | stream preserves spaces and final partial line | 7.23.2, 7.23.3 | run | PASS |
 | clock units and process time | 7.29.1, 7.29.2.1, 7.28.5.7 | run | PASS |
 | locale aliases and C error messages | 7.11.1.1, 7.26.6.3 | run | PASS |
+| line directive decimal separators | 6.10.6 | run | PASS |
+| line directive requires ordinary string | 6.10.6 | reject `#line requires` | PASS |
+| line directive rejects UTF-8 prefix | 6.10.6 | reject `#line requires` | PASS |
+| line directive preserves filename escapes | 6.10.6 | run | PASS |
+| object macro requires separating whitespace | 6.10.5 | reject `expected whitespace` | PASS |
+| comment separates macro name | 6.10.5 | run | PASS |
+| embed single underscore alias | 6.10.1, 6.10.4 | reject `unsupported embed parameter` | PASS |
+| embed rejects unknown standard parameter | 6.10.1, 6.10.2 | reject `unsupported embed parameter` | PASS |
+| embed validates prefixed parameter grouping | 6.10.1, 6.10.2 | reject `unbalanced embed` | PASS |
+| embed unsupported prefixed probe | 6.10.2 | run | PASS |
+| embed rejects empty header name | 6.10.2 | reject `invalid header name` | PASS |
+| defined forbidden in embed limit | 6.10.4.2 | reject `defined in embed limit` | PASS |
+| embed limit with decimal separators | 6.10.4.2 | run | PASS |
+| embed indexed initializer with suffix | 6.10.4 | run | PASS |
+| embed detects mismatched bracket types | 6.10.1 | reject `unbalanced embed` | PASS |
+| optional pack identifier outside replacement | 6.10.5 | reject `__VA_OPT__ outside` | PASS |
+| argument pack identifier in invocation | 6.10.5 | reject `__VA_ARGS__ outside` | PASS |
+| argument pack identifier in conditional | 6.10.5 | reject `__VA_ARGS__ outside` | PASS |
+| embed status names are reserved | 6.10.10.1 | reject `reserved macro name` | PASS |
+| absent conditional feature is reserved | 6.10.10.1 | reject `reserved macro name` | PASS |
+| original digraphs in stringization | 6.4.6, 6.10.5.2 | run | PASS |
+| digraph spelling distinguishes definitions | 6.10.5 | reject `incompatible redefinition` | PASS |
+| paste digraph tokens before stringization | 6.10.5.2, 6.10.5.3 | run | PASS |
+| literal and identifier UCN spelling | 6.10.5.2 | run | PASS |
+| UCN macro replacement spelling | 6.10.5 | reject `incompatible redefinition` | PASS |
+| probe nested in embed limit | 6.10.4.2 | run | PASS |
+| reserved aliases for embed parameters | 6.10.1, 6.10.4 | run | PASS |
+| newline separates stringized tokens | 6.10.5.2 | run | PASS |
+| hex float exponent separator before suffix | 6.4.4.2 | reject `invalid digit separator` | PASS |
+| duplicate embed limit using alias | 6.10.4.2 | reject `duplicate embed parameter` | PASS |
 
-659 / 659 matched expectations.
+689 / 689 matched expectations.

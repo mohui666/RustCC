@@ -658,3 +658,33 @@ pointer format and scan round trip	7.23.6.1, 7.23.6.2	run	#include <stdio.h>\n#i
 stream preserves spaces and final partial line	7.23.2, 7.23.3	run	#include <stdio.h>\n#include <string.h>\nint main(){char p[L_tmpnam],b[16]={};if(!tmpnam(p))return 1;FILE *f=fopen(p,"w");if(!f||fputs("abc  \012last",f)<0||fclose(f))return 2;f=fopen(p,"r+");if(!f||fputc('z',f)!='z'||fseek(f,0,SEEK_SET))return 3;size_t n=fread(b,1,sizeof b,f);if(fclose(f)||remove(p))return 4;return n!=10||memcmp(b,"zbc  \012last",10);}
 clock units and process time	7.29.1, 7.29.2.1, 7.28.5.7	run	#include <time.h>\n#include <threads.h>\nstatic_assert(CLOCKS_PER_SEC==1000000L&&sizeof(time_t)==8&&sizeof(clock_t)==8);\nint main(){clock_t a=clock();struct timespec delay={0,0};if(thrd_sleep(&delay,0))return 1;delay.tv_nsec=1000000000;if(thrd_sleep(&delay,0)>=-1)return 2;return a<0||clock()<a;}
 locale aliases and C error messages	7.11.1.1, 7.26.6.3	run	#include <locale.h>\n#include <string.h>\n#include <errno.h>\n#include <stdlib.h>\nint main(){if(strcmp(setlocale(LC_ALL,0),"C")||MB_CUR_MAX!=1)return 1;if(!setlocale(LC_CTYPE,"C.utf8")||MB_CUR_MAX!=4)return 2;if(!setlocale(LC_ALL,"POSIX")||MB_CUR_MAX!=1)return 3;if(!setlocale(LC_ALL,"")||strcmp(localeconv()->decimal_point,"."))return 4;return strcmp(strerror(EDOM),"Domain error")||strcmp(strerror(ERANGE),"Range error")||strcmp(strerror(0),"Success");}
+line directive decimal separators	6.10.6	run	#line 1'23 "src.c"\nint main(){return __LINE__!=123;}
+line directive requires ordinary string	6.10.6	reject	#line 9 L"bad.c"\nint main(){return 0;}	#line requires
+line directive rejects UTF-8 prefix	6.10.6	reject	#line 1 u8"bad.c"\nint main(){return 0;}	#line requires
+line directive preserves filename escapes	6.10.6	run	#include <string.h>\n#line 12 "abc\164.c"\nint main(){return strcmp(__FILE__,"abct.c");}
+object macro requires separating whitespace	6.10.5	reject	#define X+1\nint main(){return 0;}	expected whitespace
+comment separates macro name	6.10.5	run	#define X/**/+1\nint main(){return X-1;}
+embed single underscore alias	6.10.1, 6.10.4	reject	int a[]={\n#embed <limits.h> _limit_(1)\n};\nint main(){return 0;}	unsupported embed parameter
+embed rejects unknown standard parameter	6.10.1, 6.10.2	reject	#if __has_embed(<limits.h> magic(1))\n#endif\nint main(){return 0;}	unsupported embed parameter
+embed validates prefixed parameter grouping	6.10.1, 6.10.2	reject	#if __has_embed(<limits.h> other::foo([))\n#endif\nint main(){return 0;}	unbalanced embed
+embed unsupported prefixed probe	6.10.2	run	#if __has_embed(<limits.h> other::foo([1]))\n#error nope\n#endif\nint main(){return 0;}
+embed rejects empty header name	6.10.2	reject	#if __has_embed("")\n#endif\nint main(){return 0;}	invalid header name
+defined forbidden in embed limit	6.10.4.2	reject	#define A 1\n#if __has_embed(<limits.h> limit(defined A))\n#endif\nint main(){return 0;}	defined in embed limit
+embed limit with decimal separators	6.10.4.2	run	int a[]={\n#embed <limits.h> limit(1'0)\n};\nint main(){return sizeof(a)!=10*sizeof(int);}
+embed indexed initializer with suffix	6.10.4	run	#define N 1\nint a[]={\n#embed <limits.h> limit(N+1) prefix([2] = ) suffix( ,7)\n};\nint main(){return sizeof(a)!=5*sizeof(int)||a[4]!=7;}
+embed detects mismatched bracket types	6.10.1	reject	#if __has_embed(<limits.h> suffix({]))\n#endif\nint main(){return 0;}	unbalanced embed
+optional pack identifier outside replacement	6.10.5	reject	int __VA_OPT__;\nint main(){return 0;}	__VA_OPT__ outside
+argument pack identifier in invocation	6.10.5	reject	#define F(a) a\nint F(__VA_ARGS__);\nint main(){return 0;}	__VA_ARGS__ outside
+argument pack identifier in conditional	6.10.5	reject	#if defined(__VA_ARGS__)\n#endif\nint main(){return 0;}	__VA_ARGS__ outside
+embed status names are reserved	6.10.10.1	reject	#undef __STDC_EMBED_EMPTY__\nint main(){return 0;}	reserved macro name
+absent conditional feature is reserved	6.10.10.1	reject	#define __STDC_NO_THREADS__ 1\nint main(){}	reserved macro name
+original digraphs in stringization	6.4.6, 6.10.5.2	run	#include <string.h>\n%:define STR(x) %:x\nint main(void){return strcmp(STR(<: :> <% %> %: %:%:),"<: :> <% %> %: %:%:");}
+digraph spelling distinguishes definitions	6.10.5	reject	#define L <:\n#define L [\nint main(){return 0;}	incompatible redefinition
+paste digraph tokens before stringization	6.10.5.2, 6.10.5.3	run	#include <string.h>\n#define JOIN(a,b) a##b\n#define RAW(x) #x\n#define STR(x) RAW(x)\nint main(){return strcmp(STR(JOIN(<,:)),"<:")||strcmp(STR(JOIN(%:,%:)),"%:%:");}
+literal and identifier UCN spelling	6.10.5.2	run	#include <string.h>\n#define S(x) #x\nint main(){int é=7;return \u00E9!=7||strcmp(S(\u00E9),"é")||strcmp(S("\u00E9"),"\"\\u00E9\"");}
+UCN macro replacement spelling	6.10.5	reject	#define X \u00E9\n#define X é\nint main(){return 0;}	incompatible redefinition
+probe nested in embed limit	6.10.4.2	run	#if __has_embed(<limits.h> __limit__(__has_include(<stddef.h>))) != __STDC_EMBED_FOUND__\n#error wrong expansion\n#endif\nint main(){int a[]={\n#embed <limits.h> limit(__has_include(<stddef.h>)) prefix(1,) suffix(,3)\n};return sizeof(a)/sizeof(a[0])!=3;}
+reserved aliases for embed parameters	6.10.1, 6.10.4	run	#if __has_embed(<limits.h> __limit__(0) __if_empty__(2))!=2\n#error unsupported\n#endif\nint main(){return 0;}
+newline separates stringized tokens	6.10.5.2	run	#include <string.h>\n#define F(x) #x\nint main(){return strcmp(F(abc\ndef), "abc def");}
+hex float exponent separator before suffix	6.4.4.2	reject	int main(){return 0x1p2'F;}	invalid digit separator
+duplicate embed limit using alias	6.10.4.2	reject	#if __has_embed(<limits.h> __limit__(1) limit(2))\n#endif\nint main(){return 0;}	duplicate embed parameter

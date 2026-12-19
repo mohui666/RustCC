@@ -19,6 +19,28 @@ pub(super) fn group<'a>(t: &'a [Word], i: &mut usize, at: usize) -> Result<&'a [
     }
     Err(error(at, "unterminated token group"))
 }
+// Macro argument lists balance parentheses alone. An embed parameter
+// must also balance nested brackets and braces without crossing pairs.
+fn parameter<'a>(t: &'a [Word], i: &mut usize, at: usize) -> Result<&'a [Word]> {
+    let words = group(t, i, at)?;
+    let mut closing = Vec::new();
+    for w in words {
+        match w.s.as_str() {
+            "(" => closing.push(")"),
+            "[" => closing.push("]"),
+            "{" => closing.push("}"),
+            ")" | "]" | "}" if closing.pop() != Some(w.s.as_str()) => {
+                return Err(error(w.at, "unbalanced embed parameter"));
+            }
+            _ => {}
+        }
+    }
+    if !closing.is_empty() {
+        return Err(error(at, "unbalanced embed parameter"));
+    }
+    Ok(words)
+}
+
 impl Preprocessor {
     // A literal angle-bracket header name is one preprocessing token.
     // Only a computed name and any trailing embed arguments expand macros.
@@ -149,23 +171,52 @@ impl Preprocessor {
             return Err(error(at, "missing resource name"));
         };
         let spec = spelling(&t[..i]);
-        let name = spec.trim_matches(['<', '>', '"']);
+        let name = header_name(&spec, at)?;
         let mut params = BTreeMap::new();
+        let mut supported = true;
         while let Some(w) = t.get(i) {
             i += 1;
-            let key = w.s.trim_matches('_');
-            if !matches!(key, "limit" | "prefix" | "suffix" | "if_empty") {
-                if out.is_none() {
-                    return Ok(0);
-                }
-                return Err(error(at, "unsupported embed parameter"));
+            if !token_name(&w.s) {
+                return Err(error(w.at, "expected embed parameter name"));
             }
-            if params.insert(key, group(t, &mut i, at)?).is_some() {
-                return Err(error(at, "duplicate embed parameter"));
+            if t.get(i).is_some_and(|x| x.s == ":") {
+                if !t.get(i + 1).is_some_and(|x| x.s == ":")
+                    || !t.get(i + 2).is_some_and(|x| token_name(&x.s))
+                {
+                    return Err(error(w.at, "invalid prefixed embed parameter"));
+                }
+                i += 3;
+                if t.get(i).is_some_and(|x| x.s == "(") {
+                    parameter(t, &mut i, w.at)?;
+                }
+                if out.is_some() {
+                    return Err(error(w.at, "unsupported embed parameter"));
+                }
+                // Even with an unsupported vendor parameter, validate the
+                // rest of the query before reporting NOT_FOUND.
+                supported = false;
+                continue;
+            }
+            let key =
+                w.s.strip_prefix("__")
+                    .and_then(|s| s.strip_suffix("__"))
+                    .unwrap_or(&w.s);
+            if !matches!(key, "limit" | "prefix" | "suffix" | "if_empty") {
+                return Err(error(w.at, "unsupported embed parameter"));
+            }
+            let words = parameter(t, &mut i, w.at)?;
+            validate_plain_tokens(words)?;
+            if params.insert(key, words).is_some() {
+                return Err(error(w.at, "duplicate embed parameter"));
             }
         }
         let limit = if let Some(v) = params.get("limit") {
-            let n = condition::evaluate(v)?;
+            if let Some(w) = v.iter().find(|w| w.s == "defined") {
+                return Err(error(w.at, "defined in embed limit"));
+            }
+            let mut expanded = self.probes(v.to_vec())?;
+            Self::numbers(&mut expanded)?;
+            let n = condition::evaluate(&expanded)?;
             if !n.unsigned && n.bits > i64::MAX as u64 {
                 return Err(error(at, "invalid embed limit"));
             }
@@ -173,6 +224,9 @@ impl Preprocessor {
         } else {
             usize::MAX
         };
+        if !supported {
+            return Ok(0);
+        }
         let external = self.external(
             name,
             local,

@@ -136,7 +136,7 @@ pub(super) fn identifier(s: &str, at: usize) -> Result<(Spelling, usize)> {
         s[..n].into()
     } else {
         value.push_str(&s[copied..n]);
-        value.into()
+        Spelling::universal(&s[..n], value)
     };
     if !value.is_ascii() && !normalized(&value) {
         return Err(error(at, "identifier is not in NFC"));

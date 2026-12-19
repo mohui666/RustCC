@@ -238,7 +238,7 @@ impl Call<'_> {
             };
             if stringize {
                 items.retain(|w| !w.s.is_empty());
-                items = vec![Word::new(quote(&spelling(&items)), self.at)];
+                items = vec![Word::new(super::stringize(&items), self.at)];
             } else if items.is_empty() {
                 items.push(Word::new("", self.at));
             }
@@ -255,7 +255,7 @@ impl Call<'_> {
                 if left.s.is_empty() {
                     *left = right;
                 } else if !right.s.is_empty() {
-                    let text = format!("{}{}", left.s, right.s);
+                    let text = format!("{}{}", left.s.original(), right.s.original());
                     let mut joined = tokens(&text, self.at)?;
                     if joined.len() != 1 {
                         return Err(error(self.at, "invalid pasted token"));
@@ -308,7 +308,10 @@ impl Preprocessor {
                             .map_or(self.line, |i| self.lines[i].1)
                             .to_string(),
                     ),
-                    "__FILE__" => Some(quote(&self.path)),
+                    "__FILE__" => Some(self.file_literal.clone()),
+                    "__STDC_EMBED_NOT_FOUND__" => Some("0".into()),
+                    "__STDC_EMBED_FOUND__" => Some("1".into()),
+                    "__STDC_EMBED_EMPTY__" => Some("2".into()),
                     "__STDC_VERSION__" => Some(crate::VERSION.into()),
                     "__STDC_HOSTED__" => Some("1".into()),
                     "__STDC__" | "__LP64__" | "__STDC_UTF_16__" | "__STDC_UTF_32__" => {

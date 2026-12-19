@@ -61,10 +61,47 @@ fn fixed_macro(s: &str) -> bool {
             | "__TIME__"
             | "__STDC_UTF_16__"
             | "__STDC_UTF_32__"
+            | "__STDC_EMBED_NOT_FOUND__"
+            | "__STDC_EMBED_FOUND__"
+            | "__STDC_EMBED_EMPTY__"
             | "__has_include"
             | "__has_embed"
             | "__has_c_attribute"
     )
+}
+
+fn reserved_macro(s: &str) -> bool {
+    fixed_macro(s)
+        || matches!(
+            s,
+            "defined"
+                | "__VA_ARGS__"
+                | "__VA_OPT__"
+                | "__STDC_ISO_10646__"
+                | "__STDC_MB_MIGHT_NEQ_WC__"
+                | "__STDC_ANALYZABLE__"
+                | "__STDC_IEC_60559_BFP__"
+                | "__STDC_IEC_559__"
+                | "__STDC_IEC_60559_DFP__"
+                | "__STDC_IEC_60559_COMPLEX__"
+                | "__STDC_IEC_60559_TYPES__"
+                | "__STDC_IEC_559_COMPLEX__"
+                | "__STDC_LIB_EXT1__"
+                | "__STDC_NO_ATOMICS__"
+                | "__STDC_NO_COMPLEX__"
+                | "__STDC_NO_THREADS__"
+                | "__STDC_NO_VLA__"
+        )
+}
+
+fn validate_plain_tokens(words: &[Word]) -> Result<()> {
+    if let Some(w) = words
+        .iter()
+        .find(|w| matches!(w.s.as_str(), "__VA_ARGS__" | "__VA_OPT__"))
+    {
+        return Err(error(w.at, format!("{} outside variadic macro", w.s)));
+    }
+    Ok(())
 }
 
 pub fn ident(s: &str) -> bool {
@@ -209,7 +246,7 @@ fn tokenize(line: &str, offset: usize, out: &mut Vec<Word>) -> Result<()> {
     let mut i = 0;
     let mut space = false;
     while i < b.len() {
-        if b[i].is_ascii_whitespace() {
+        if b[i].is_ascii_whitespace() || b[i] == 0x0b {
             space = true;
             i += 1;
             continue;
@@ -288,20 +325,9 @@ fn tokenize(line: &str, offset: usize, out: &mut Vec<Word>) -> Result<()> {
             return Err(error(offset + start, "invalid identifier character"));
         }
         out.push(Word {
-            s: match &line[start..i] {
-                "<:" => "[",
-                ":>" => "]",
-                "<%" => "{",
-                "%>" => "}",
-                "%:" => "#",
-                "%:%:" => "##",
-                s => s,
-            }
-            .into(),
+            s: Spelling::punctuator(&line[start..i]),
             at: offset + start,
-
             space,
-
             hidden: false,
             suppressed: false,
         });
@@ -363,15 +389,23 @@ impl Source {
 
 impl PartialEq for Definition {
     fn eq(&self, other: &Self) -> bool {
-        self.args == other.args
-            && self.variadic == other.variadic
+        (match (&self.args, &other.args) {
+            (None, None) => true,
+            (Some(a), Some(b)) => a
+                .iter()
+                .map(Spelling::original)
+                .eq(b.iter().map(Spelling::original)),
+            _ => false,
+        }) && self.variadic == other.variadic
             && self.body.len() == other.body.len()
             && self
                 .body
                 .iter()
                 .zip(&other.body)
                 .enumerate()
-                .all(|(i, (a, b))| a.s == b.s && (i == 0 || a.space == b.space))
+                .all(|(i, (a, b))| {
+                    a.s.original() == b.s.original() && (i == 0 || a.space == b.space)
+                })
     }
 }
 #[cfg(target_os = "none")]
@@ -385,7 +419,9 @@ pub struct Preprocessor {
     pub warnings: Vec<crate::Diagnostic>,
     saved: BTreeMap<String, Vec<Option<Definition>>>,
     pub includes: Vec<String>,
-    path: String,
+    // The presumed file name is kept as a string literal token. This
+    // preserves numeric escapes in #line without double-escaping them.
+    file_literal: String,
     file: String,
     changes: Vec<(String, Option<Definition>)>,
     line: usize,
@@ -398,8 +434,29 @@ fn spelling(words: &[Word]) -> String {
         if !text.is_empty() && w.space {
             text.push(' ');
         }
-        text.push_str(&w.s);
+        text.push_str(w.s.original());
     }
+    text
+}
+fn stringize(words: &[Word]) -> String {
+    let mut text = String::from("\"");
+    for (i, w) in words.iter().enumerate() {
+        if i > 0 && w.space {
+            text.push(' ');
+        }
+        let s = w.s.original();
+        if s.ends_with(['"', '\'']) {
+            for c in s.chars() {
+                if matches!(c, '"' | '\\') {
+                    text.push('\\');
+                }
+                text.push(c);
+            }
+        } else {
+            text.push_str(s);
+        }
+    }
+    text.push('"');
     text
 }
 fn quote(s: &str) -> String {
@@ -437,7 +494,6 @@ impl Preprocessor {
         };
         pp.process(arch, "<cpu>")?;
         pp.process(os, "<system>")?;
-        pp.process("#define __STDC_EMBED_NOT_FOUND__ 0\n#define __STDC_EMBED_FOUND__ 1\n#define __STDC_EMBED_EMPTY__ 2\n","<builtins>")?;
         Ok(pp)
     }
     fn stamp(&self, date: bool) -> String {
@@ -473,7 +529,7 @@ impl Preprocessor {
         ][month];
         quote(&format!("{name} {:2} {year}", days + 1))
     }
-    fn numbers(&mut self, words: &mut [Word]) -> Result<()> {
+    fn numbers(words: &mut [Word]) -> Result<()> {
         for w in words {
             if !(w.s.as_bytes().first().is_some_and(u8::is_ascii_digit)
                 || w.s.starts_with('.') && w.s.as_bytes().get(1).is_some_and(u8::is_ascii_digit))
@@ -482,15 +538,20 @@ impl Preprocessor {
             }
             if w.s.contains('\'') {
                 let hex = w.s.starts_with("0x") || w.s.starts_with("0X");
-                let digit = |b: &u8| {
-                    if hex {
-                        b.is_ascii_hexdigit()
-                    } else {
-                        b.is_ascii_digit()
-                    }
-                };
                 let b = w.s.as_bytes();
+                // The exponent of a hexadecimal float is decimal.
+                let mut hexadecimal = hex;
                 for (i, &ch) in b.iter().enumerate() {
+                    if matches!(ch, b'p' | b'P') {
+                        hexadecimal = false;
+                    }
+                    let digit = |b: &u8| {
+                        if hexadecimal {
+                            b.is_ascii_hexdigit()
+                        } else {
+                            b.is_ascii_digit()
+                        }
+                    };
                     if ch == b'\'' && (!digit(&b[i - 1]) || !b.get(i + 1).is_some_and(digit)) {
                         return Err(error(w.at + i, "invalid digit separator"));
                     }
@@ -505,6 +566,16 @@ impl Preprocessor {
         let mut i = 0;
         while let Some(w) = t.get(i) {
             i += 1;
+            if matches!(w.s.as_str(), "__has_include" | "__has_embed")
+                && t.get(i).is_some_and(|v| v.s == "(")
+            {
+                // In particular, do not consume a forbidden "defined" in
+                // the limit parameter as a top-level conditional operator.
+                let begin = i - 1;
+                resource::group(t, &mut i, w.at)?;
+                ts.extend_from_slice(&t[begin..i]);
+                continue;
+            }
             if w.s != "defined" {
                 ts.push(w.to_owned());
                 continue;
@@ -528,7 +599,7 @@ impl Preprocessor {
         {
             expanded = self.probes(expanded)?;
         }
-        self.numbers(&mut expanded)?;
+        Self::numbers(&mut expanded)?;
         Ok(condition::evaluate(&expanded)?.bits != 0)
     }
     fn defined(&self, n: &str) -> bool {
@@ -536,8 +607,9 @@ impl Preprocessor {
     }
     fn flush(&mut self, pending: &mut Vec<Word>, out: &mut Vec<Word>) -> Result<()> {
         if !pending.is_empty() {
+            validate_plain_tokens(pending)?;
             let mut words = self.expand(core::mem::take(pending))?;
-            self.numbers(&mut words)?;
+            Self::numbers(&mut words)?;
             if !self.suppressed.is_empty() {
                 for w in &mut words {
                     w.suppressed = self.suppressed.contains(w.s.as_str());
@@ -587,7 +659,7 @@ impl Preprocessor {
                 })
         });
         self.file = path.into();
-        self.path = path.into();
+        self.file_literal = quote(path);
         self.line = 0;
         self.lines.clear();
         self.changes.clear();
@@ -609,7 +681,7 @@ impl Preprocessor {
                     }
                 }
                 if let Some(saved) = parents.pop() {
-                    (source, self.file, self.path, self.line) = saved;
+                    (source, self.file, self.file_literal, self.line) = saved;
                     continue;
                 }
                 self.changes.clear();
@@ -645,6 +717,9 @@ impl Preprocessor {
                                 || !taken && matches!(cmd, "elifdef" | "elifndef"))
                     });
                 if checking {
+                    if !matches!(cmd, "define" | "undef" | "include" | "embed") {
+                        validate_plain_tokens(t)?;
+                    }
                     match cmd {
                         "ifdef" | "ifndef" | "elifdef" | "elifndef" | "undef"
                             if t.len() != 1 || !token_name(arg) =>
@@ -654,10 +729,7 @@ impl Preprocessor {
                         "else" | "endif" if !t.is_empty() => {
                             return Err(error(pos, "unexpected directive operands"));
                         }
-                        "define" | "undef"
-                            if fixed_macro(arg)
-                                || matches!(arg, "defined" | "__VA_ARGS__" | "__VA_OPT__") =>
-                        {
+                        "define" | "undef" if reserved_macro(arg) => {
                             return Err(error(pos, "reserved macro name"));
                         }
                         _ => {}
@@ -752,6 +824,9 @@ impl Preprocessor {
                         } else {
                             None
                         };
+                        if args.is_none() && t.get(i).is_some_and(|w| !w.space) {
+                            return Err(error(t[i].at, "expected whitespace after macro name"));
+                        }
                         self.define(
                             arg,
                             pos,
@@ -776,7 +851,8 @@ impl Preprocessor {
                     "error" => return Err(error(pos, spelling(t))),
                     "pragma" => self.pragma(t, &mut out)?,
                     "line" => {
-                        let t = self.expand(t.to_vec())?;
+                        let mut t = self.expand(t.to_vec())?;
+                        Self::numbers(&mut t)?;
                         let arg = t.first().map_or("", |w| &w.s);
                         if t.len() > 2 || !arg.bytes().all(|b| b.is_ascii_digit()) {
                             return Err(error(pos, "bad #line"));
@@ -788,7 +864,14 @@ impl Preprocessor {
                             .ok_or_else(|| error(pos, "bad #line"))?
                             - 1;
                         if let Some(file) = t.get(1) {
-                            self.path = destringize(&file.s, pos)?;
+                            if !file.s.starts_with('"') {
+                                return Err(error(
+                                    file.at,
+                                    "#line requires a character string literal",
+                                ));
+                            }
+                            append_literal(&file.s, file.at, 1, &mut Vec::new())?;
+                            self.file_literal = file.s.to_string();
                         }
                     }
                     "embed" => {
@@ -827,7 +910,7 @@ impl Preprocessor {
                             }
                         }
                         let old_file = core::mem::replace(&mut self.file, file.clone());
-                        let old_path = core::mem::replace(&mut self.path, file);
+                        let old_path = core::mem::replace(&mut self.file_literal, quote(&file));
                         parents.push((source, old_file, old_path, self.line));
                         self.line = 0;
                         source = next;
@@ -841,7 +924,15 @@ impl Preprocessor {
                 {
                     self.lines.push((at + removed, first_line + i + 1));
                 }
+                let first = pending.len();
                 text.lex(line, start, first_splice, source.splice, &mut pending)?;
+                // Physical newlines between macro argument tokens count as
+                // whitespace for #. Spliced newlines were removed in phase 2.
+                if first != 0
+                    && let Some(word) = pending.get_mut(first)
+                {
+                    word.space = true;
+                }
             }
         }
     }
