@@ -3,11 +3,32 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p target
+check=(shasum -a 256)
+if command -v sha256sum >/dev/null; then check=(sha256sum); fi
+
+# Also sourced by scripts/benchmark. The caller owns the extraction
+# directory and supplies the same list of units to all three compilers.
+prepare_lua() {
+    local file
+    if [[ ! -f target/lua551.tar.gz ]]; then
+        curl -fsSL --retry 3 https://www.lua.org/ftp/lua-5.5.1.tar.gz -o target/lua551.tar.gz.part
+        mv target/lua551.tar.gz.part target/lua551.tar.gz
+    fi
+    echo '1c4b4068d67061f2a2231ad2b5422e77acea1487ea9890f6320af614f4373dce  target/lua551.tar.gz' | "${check[@]}" -c - >&2
+    tar -xzf target/lua551.tar.gz -C "$1"
+    lua_units=()
+    for file in "$1"/lua-5.5.1/src/*.c; do
+        case "$file" in */luac.c) continue ;; esac
+        lua_units+=("$file")
+    done
+}
+if [[ ${1:-} == --prepare ]]; then
+    prepare_lua "$2"
+    return 0
+fi
 if [[ ! -f target/lua.tar.gz ]]; then
     curl -fsSL --retry 3 https://www.lua.org/ftp/lua-5.1.5.tar.gz -o target/lua.tar.gz
 fi
-check=(shasum -a 256)
-if command -v sha256sum >/dev/null; then check=(sha256sum); fi
 echo '2640fc56a795f29d28ef15e13c34a47e223960b0240e8cb0a82d9b0738695333  target/lua.tar.gz' | "${check[@]}" -c -
 src=$(mktemp -d "$PWD/target/stock.XXXXXX")
 trap 'rm -rf "$src"' EXIT
@@ -50,17 +71,8 @@ fi
 
 # Build a current release separately from the historical regression input.
 # Disable only Lua's automatic Win32 SDK configuration.
-if [[ ! -f target/lua551.tar.gz ]]; then
-    curl -fsSL --retry 3 https://www.lua.org/ftp/lua-5.5.1.tar.gz -o target/lua551.tar.gz.part
-    mv target/lua551.tar.gz.part target/lua551.tar.gz
-fi
-echo '1c4b4068d67061f2a2231ad2b5422e77acea1487ea9890f6320af614f4373dce  target/lua551.tar.gz' | "${check[@]}" -c -
-tar -xzf target/lua551.tar.gz -C "$src"
-units=()
-for file in "$src"/lua-5.5.1/src/*.c; do
-    case "$file" in */luac.c) continue ;; esac
-    units+=("$file")
-done
+prepare_lua "$src"
+units=("${lua_units[@]}")
 echo "Compiling ${#units[@]} unmodified Lua 5.5 sources"
 rcc -O2 -U_WIN32 -U_WIN64 --target native -o target/lua551.exe
 target/lua551.exe -e "$program" | grep -Fx 'Lua 5.5 workload OK'

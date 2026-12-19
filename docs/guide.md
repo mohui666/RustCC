@@ -176,7 +176,7 @@ cargo test --offline --locked
 ./scripts/mpfr-test 1024
 ./scripts/sqlite-test
 ./scripts/guest-test --sqlite
-./scripts/benchmark --sqlite
+./scripts/benchmark --sqlite --lua
 ```
 
 完整验证包括 Linux 原生测试和 QEMU 中的 x86-64 RustLinux。首次需联网获取锁定的 [c-testsuite](https://github.com/c-testsuite/c-testsuite/tree/5c7275656d751de0e68b2d340a95b5681858ed07)、[Lua 源码包](https://www.lua.org/ftp/)、[SQLite 合并源码](https://www.sqlite.org/download.html)、[Unicode 字符数据库](https://www.unicode.org/Public/18.0.0/ucd/)和 RustLinux，并准备上述内核工具、unzip（Windows 用系统 tar.exe）和 expect。在 macOS 上使用 `./scripts/certify --local` 生成仅含宿主与 RustLinux 的部分报告。有可通过 SSH 登录的 Linux 时，按远端处理器运行 `rustup target add x86_64-unknown-linux-musl`、`rustup target add aarch64-unknown-linux-musl` 或 `rustup target add riscv64gc-unknown-linux-musl`，再执行 `./scripts/certify --linux 主机别名`。远端需要 Bash、tar、GNU coreutils 和 sha256sum 或 shasum。测试文件置于独立临时目录，结束时清理。
@@ -199,7 +199,7 @@ cargo test --offline --locked
 
 [`mpfr-test`](../scripts/mpfr-test) 使用 [GNU MPFR](https://www.mpfr.org/) 4.2 及以上版本生成独立参考结果。宿主需有 C 编译器、MPFR 和 GMP 开发文件。RustCC 分别以 `-O0`、`-O2` 编译[对照程序](../tests/numerical/elementary.c)，在四种舍入模式下检查 44 组函数的 `float` 和 `double` 返回值。比较时保留零的符号，NaN 只核对类别。参数指定每种函数和精度的输入数。设置 `RUSTCC_MPFR_SAMPLES` 可将此项加入认证，Linux x86-64 持续集成使用 1024。不同输入的逐位对照用于发现回归，覆盖范围受抽样限制。
 
-性能对照默认测试八个小型负载。`--sqlite` 增加同一配置的数据库负载，包含编译 SQLite 源码和测试主程序的成本。这个负载的运行时间与可执行文件体积仍有差距，需要独立核对。
+性能对照默认测试八个小型负载。`--sqlite` 增加 SQLite 内存数据库，编译时间包括数据库和测试主程序。`--lua` 增加原版 Lua 解释器，三个编译器使用同一批源码，GCC 和 Clang 额外链接系统数学库。解释器从命令行读取种子和事件数，运行[分组排序脚本](../tests/performance/records.lua)，核对分组数、首位键和校验和。两个选项可以合用。
 
 性能测试要求 x86-64、AArch64 或 RISC-V 64 位 Linux、GCC、Clang 和 rustc。ARM64 测量器需 `rustup target add aarch64-unknown-none`，RISC-V 测量器需 `rustup target add riscv64gc-unknown-none-elf`。脚本轮换三个编译器的执行次序，均使用 `-O2`，为 GCC 和 Clang 加上 `-s`。每次都核对程序输出。计时范围是进程启动到退出，使用 `wait4` 取得峰值 RSS，分别报告五次测量的中位数与 ELF 文件字节数。GCC 和 Clang 默认动态链接，RustCC 静态链接。`target/benchmarks/` 的每次记录包含主机、编译器、输入哈希、每轮原始结果和中位数。[静态测量程序](../scripts/measure.rs)通过系统调用启动被测程序，以减小启动器对内存读数的影响。`wait4` 的峰值包含启动成本，微小程序可能低于内核统计分辨率，读数为 0 不代表没有使用内存。每轮另执行一次相同程序并核对输出，在退出事件暂停进程，用 [smaps_rollup](https://www.kernel.org/doc/html/latest/filesystems/proc.html) 读取退出前的驻留集 `exit_RSS_KiB`。这次采样独立于计时，表示一个时点，环境禁止采样时记为 `NA`。数值只适用于对应工作负载和运行环境，虚拟机内的结果需注明虚拟化方式。
 
