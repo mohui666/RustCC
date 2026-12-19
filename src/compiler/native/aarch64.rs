@@ -428,6 +428,9 @@ impl Machine for Arm<'_> {
         }
         self.add(31, 31, ((n + usize::from(target.is_none())) * 16) as i64);
     }
+    fn extend_to(&mut self, k: K, d: u32, x: u32) {
+        self.extend(d, x, k);
+    }
     fn normalize(&mut self, k: K, r: u32) {
         self.extend(r, r, k);
     }
@@ -471,6 +474,11 @@ impl Machine for Arm<'_> {
                     return;
                 }
             }
+            B::Shl if k == K::I && (0..32).contains(&n) => {
+                let s = n as u32;
+                self.emit(0x93400000 | ((64 - s) & 63) << 16 | (31 - s) << 10 | x << 5 | d);
+                return;
+            }
             B::Shl | B::Shr if !k.real() && (0..if word { 32 } else { 64 }).contains(&n) => {
                 let n = n as u32;
                 let width = if word { 32 } else { 64 };
@@ -512,8 +520,80 @@ impl Machine for Arm<'_> {
             }
         };
         self.emit(insn | x << 5 | d);
-        if !word {
+        if !word && !(k == K::I && (op == B::Shr || op == B::And && n >= 0)) {
             self.normalize(k, d);
+        }
+    }
+    fn div_shift(&mut self, b: B, k: K, d: u32, x: u32, s: u32) {
+        if s == 0 {
+            if b == B::Div {
+                self.mov(d, x);
+            } else {
+                self.imm(d, 0);
+            }
+            return;
+        }
+        if k.unsigned() {
+            if b == B::Div {
+                self.emit(0xd340fc00 | s << 16 | x << 5 | d);
+            } else {
+                self.emit(0xd3400000 | (s - 1) << 10 | x << 5 | d);
+            }
+            return;
+        }
+        // Arithmetic right shift rounds downward. Bias negative
+        // dividends by 2^s-1 so that C division rounds toward zero.
+        let sign = if s == 1 {
+            x
+        } else {
+            self.emit(0x937ffc01 | x << 5); // asr x1,x,#63
+            1
+        };
+        self.emit(0x8b400001 | sign << 16 | (64 - s) << 10 | x << 5); // add x1,x,sign,lsr #(64-s)
+        if b == B::Div {
+            self.emit(0x9340fc20 | s << 16 | d);
+        } else {
+            let mask = logical_mask(u64::MAX << s, false).unwrap();
+            self.emit(0x92000021 | mask);
+            self.emit(0xcb010000 | x << 5 | d);
+        }
+    }
+    fn indexed(
+        &mut self,
+        d: u32,
+        base: u32,
+        index: u32,
+        stride: i32,
+        load: Option<super::super::ir::Op>,
+    ) {
+        let value = match load {
+            Some(Load(k) | ReadBytes(k, _)) => Some(k),
+            _ => None,
+        };
+        if let Some(k) = value
+            && (stride == 1 || stride == k.size() as i32)
+        {
+            let size = k.size().trailing_zeros() << 30;
+            let opc = if matches!(k, K::I8 | K::I16 | K::I) {
+                2
+            } else {
+                1
+            };
+            let scale = u32::from(stride != 1) << 12;
+            self.emit(0x38206800 | size | opc << 22 | scale | index << 16 | base << 5 | d);
+        } else {
+            if stride > 0 && stride.count_ones() == 1 {
+                self.emit(0x8b000000 | index << 16 | stride.trailing_zeros() << 10 | base << 5 | d);
+            } else {
+                self.imm(2, i64::from(stride));
+                self.emit(0x9b020000 | base << 10 | index << 5 | d);
+            }
+            if let Some(k) = value {
+                self.mem(true, k, d, d, 0);
+            }
+        }
+        if let Some(ReadBytes(k, true)) = load {
+            self.emit(reverse(k) | d << 5 | d);
         }
     }
     fn prologue(&mut self, f: &Function) -> usize {

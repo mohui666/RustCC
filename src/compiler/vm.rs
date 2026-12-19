@@ -305,6 +305,11 @@ impl Vm<'_> {
                     }
                     self.push(x);
                 }
+                StoreAt(k, disp) => {
+                    let x = self.pop()?;
+                    let p = offset(self.pop()?.wrapping_add(i64::from(disp)))?;
+                    self.write(p, k, x)?;
+                }
                 WriteBytes(k, big) => {
                     let mut x = self.pop()?;
                     let p = self.ptr()?;

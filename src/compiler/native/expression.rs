@@ -91,7 +91,7 @@ fn offset(op: Op) -> Option<i32> {
 // operand falls back to the full-width stack comparison.
 fn low_word(ops: &[Op], slot: usize) -> bool {
     match ops {
-        [Store(k), Pop, ..] | [Save(_, k), ..] => k.size() <= 4,
+        [Store(k), Pop, ..] | [Save(_, k) | StoreAt(k, _), ..] => k.size() <= 4,
         [Cast(K::I, k), ..] => !k.real() && k.size() < 4,
         [Immediate(_, K::I | K::U, _), ..] => true,
         [Bin(b, K::I | K::U), ..] if slot > 0 => *b == B::Mul || alu(*b).is_some(),
@@ -347,11 +347,15 @@ impl Encoder {
         }
     }
 
-    fn write_value(&mut self, addr: Value, a: u8, v: Value, r: u8, k: K) {
-        let mem = if matches!(addr, Static(_)) {
+    pub(super) fn store_displaced(&mut self, k: K, disp: i32) {
+        self.raw(&[0x58, 0x59]);
+        self.write_value(Register, 1, Register, 0, k, disp);
+    }
+    fn write_value(&mut self, addr: Value, a: u8, v: Value, r: u8, k: K, disp: i32) {
+        let mem = if matches!(addr, Static(_)) && disp == 0 {
             None
         } else {
-            Some(self.read_operand(addr, a, 0))
+            Some(self.read_operand(addr, a, disp))
         };
         if let (Some(dest), Literal(n)) = (mem, v)
             && (k.size() != 8 || i32::try_from(n).is_ok())
@@ -457,17 +461,21 @@ impl Encoder {
                     depth += 1;
                 }
                 Pop if depth != 0 => depth -= 1,
+                StoreAt(k, disp) if depth >= 2 => {
+                    self.write_value(live[d - 1], REGS[d - 1], live[d], top, k, disp);
+                    depth -= 2;
+                }
                 WriteBytes(k, big) if depth >= 2 => {
                     self.materialize(live[d], top);
                     if big {
                         self.reverse_bytes(k, top);
                     }
-                    self.write_value(live[d - 1], REGS[d - 1], Register, top, k);
+                    self.write_value(live[d - 1], REGS[d - 1], Register, top, k, 0);
                     depth -= 2;
                 }
                 Store(k) if depth >= 2 => {
                     let a = REGS[d - 1];
-                    self.write_value(live[d - 1], a, live[d], top, k);
+                    self.write_value(live[d - 1], a, live[d], top, k, 0);
                     if matches!(tail.first(), Some(Pop)) {
                         i += 1;
                         depth -= 2;
@@ -605,7 +613,16 @@ impl Encoder {
                             self.raw(&[0xc0 | ((reg & 7) << 3) | (src & 7)]);
                         }
                     } else {
-                        self.write_value(Frame(slot), 0, live[d], top, k);
+                        self.write_value(Frame(slot), 0, live[d], top, k, 0);
+                        if tail.first() == Some(&Local(slot, k)) {
+                            if k.size() < 8 {
+                                self.materialize(live[d], top);
+                                self.extend_reg(top, k);
+                                live[d] = Register;
+                            }
+                            i += 2;
+                            continue;
+                        }
                     }
                     depth -= 1;
                 }

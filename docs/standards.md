@@ -888,5 +888,13 @@
 | loop bound aliases running count | 6.8.6.4 | run | PASS |
 | promoted byte comparison keeps constants | 6.5.10+6.3.1.1 | run | PASS |
 | reduction includes dynamic partial blocks | 6.5.10+6.8.6.4 | run | PASS |
+| signed power of two division truncates toward zero | 6.5.6 | run | PASS |
+| large unsigned power of two divisors | 6.5.6 | run | PASS |
+| signed byte indexed loads with negative displacement | 6.5.3.2+6.5.7 | run | PASS |
+| scaled address keeps unsigned intermediate wrapping | 6.2.5+6.5.7 | run | PASS |
+| non power of two stride in structure arrays | 6.5.3.2+6.5.3.4 | run | PASS |
+| discarded store preserves field alignment and neighbors | 6.5.3.4+6.5.17 | run | PASS |
+| assigned expression forwarded after narrowing | 6.3.1.3+6.5.17 | run | PASS |
+| indirect field write keeps evaluated address | 6.5.3.4+6.5.17 | run | PASS |
 
-886 / 886 matched expectations.
+894 / 894 matched expectations.

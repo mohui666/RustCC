@@ -115,8 +115,35 @@ pub(super) trait Machine {
     fn address(&mut self, reg: u32, index: usize, func: bool);
     fn call(&mut self, target: Option<usize>, n: usize);
     fn normalize(&mut self, k: K, r: u32);
+    fn extend_to(&mut self, k: K, d: u32, x: u32) {
+        self.mov(d, x);
+        self.normalize(k, d);
+    }
     fn cast(&mut self, a: K, b: K);
     fn immediate(&mut self, op: B, k: K, n: i32, d: u32, x: u32);
+    fn div_shift(&mut self, b: B, k: K, d: u32, x: u32, s: u32) {
+        if k.unsigned() && b == B::Div {
+            self.immediate(B::Shr, k, s as i32, d, x);
+        } else {
+            self.imm(Self::ARG + 1, 1i64 << s);
+            self.bin(b, k, d, x, Self::ARG + 1);
+        }
+    }
+    fn indexed(&mut self, d: u32, base: u32, index: u32, stride: i32, load: Option<Op>) {
+        let offset = if stride == 1 {
+            index
+        } else {
+            let tmp = Self::ARG + 2;
+            self.immediate(B::Mul, K::UL, stride, tmp, index);
+            tmp
+        };
+        self.bin(B::Add, K::UL, d, base, offset);
+        match load {
+            Some(Load(k)) => self.mem(true, k, d, d, 0),
+            Some(ReadBytes(k, big)) => self.read_bytes(k, big, d, d),
+            _ => {}
+        }
+    }
     fn prologue(&mut self, f: &Function) -> usize;
     fn ret(&mut self);
     fn mem(&mut self, load: bool, k: K, r: u32, base: u32, off: i64);
@@ -326,6 +353,32 @@ pub(super) fn function<M: Machine>(mut a: M, f: &Function, near: bool) -> Result
         pc += 1;
         match op {
             Volatile => {}
+            Kst(0) if let Some(&StoreAt(k, disp)) = f.ops.get(pc) => {
+                let p = values.take(&mut a, r0);
+                a.mem(false, k, M::DISCARD, p, i64::from(disp));
+                pc += 1;
+            }
+            Kst(0)
+                if let [Store(k), Pop, ..] = f.ops[pc..]
+                    && destination.is_none_or(|(end, _, _)| end != pc) =>
+            {
+                let p = values.take(&mut a, r0);
+                a.mem(false, k, M::DISCARD, p, 0);
+                pc += 2;
+            }
+            Kst(n)
+                if let [Bin(b @ (B::Div | B::Rem), k), ..] = f.ops[pc..]
+                    && !k.real()
+                    && k.size() >= 4
+                    && (k.unsigned() || n > 0)
+                    && (n as u64).is_power_of_two()
+                    && n.trailing_zeros() < (k.size() as u32) * 8 =>
+            {
+                let x = values.take(&mut a, r0);
+                pc += 1;
+                let d = values.destination(&mut a, &f.ops, &mut pc, k);
+                a.div_shift(b, k, d, x, n.trailing_zeros());
+            }
             Kst(v)
                 if let [Bin(b, k), Jz(label), ..] = f.ops[pc..]
                     && b.comparison()
@@ -367,6 +420,11 @@ pub(super) fn function<M: Machine>(mut a: M, f: &Function, near: bool) -> Result
                 let d = values.destination(&mut a, &f.ops, &mut pc, k);
                 a.mem(true, k, d, M::FP, -(slot as i64));
             }
+            StoreAt(k, disp) => {
+                let x = values.take(&mut a, r0);
+                let p = values.take(&mut a, r1);
+                a.mem(false, k, x, p, i64::from(disp));
+            }
             WriteBytes(k, big) => {
                 let x = values.take(&mut a, r0);
                 let p = values.take(&mut a, r1);
@@ -388,17 +446,24 @@ pub(super) fn function<M: Machine>(mut a: M, f: &Function, near: bool) -> Result
                     values.preserve(&mut a, r);
                 }
                 a.mem(false, k, x, M::FP, -(slot as i64));
+                if a.local_reg(slot).is_none() && f.ops.get(pc) == Some(&Local(slot, k)) {
+                    let d = values.next(&mut a);
+                    a.extend_to(k, d, x);
+                    pc += 1;
+                }
+            }
+            Store(k) if f.ops.get(pc) == Some(&Pop) => {
+                let x = values.take(&mut a, r0);
+                let p = values.take(&mut a, r1);
+                a.mem(false, k, x, p, 0);
+                pc += 1;
             }
             Store(k) => {
                 let x = values.writable(&mut a, r0);
                 let p = values.take(&mut a, r1);
                 a.mem(false, k, x, p, 0);
-                if matches!(f.ops.get(pc), Some(Pop)) {
-                    pc += 1;
-                } else {
-                    a.normalize(k, x);
-                    values.save(&mut a, x);
-                }
+                a.normalize(k, x);
+                values.save(&mut a, x);
             }
             Pair(k, slot) => {
                 let y = values.take(&mut a, r2);
@@ -440,10 +505,10 @@ pub(super) fn function<M: Machine>(mut a: M, f: &Function, near: bool) -> Result
             }
             Cast(from, to) => {
                 if !Encoder::trivial_cast(from, to) {
-                    let x = values.writable(&mut a, r0);
+                    let x = values.take(&mut a, r0);
                     if !from.real() && !to.real() {
-                        a.normalize(to, x);
-                        values.save(&mut a, x);
+                        let d = values.destination(&mut a, &f.ops, &mut pc, to);
+                        a.extend_to(to, d, x);
                     } else {
                         a.mov(r0, x);
                         a.cast(from, to);
@@ -460,6 +525,33 @@ pub(super) fn function<M: Machine>(mut a: M, f: &Function, near: bool) -> Result
                 let x = values.take(&mut a, r0);
                 let d = values.next(&mut a);
                 a.sqrt(d, x);
+            }
+            // A pointer-width multiply and add can share one address
+            // calculation. Multiplication in a narrower type must wrap
+            // or sign-extend before participating in pointer arithmetic.
+            Immediate(B::Mul, K::UL | K::L, _) | Bin(B::Add, K::UL | K::L)
+                if (matches!(op, Bin(..))
+                    && matches!(f.ops.get(pc), Some(Load(_) | ReadBytes(..))))
+                    || matches!(op, Immediate(..))
+                        && matches!(f.ops.get(pc), Some(Bin(B::Add, K::UL | K::L))) =>
+            {
+                let stride = if let Immediate(_, _, s) = op {
+                    pc += 1;
+                    s
+                } else {
+                    1
+                };
+                let (load, k) = match f.ops.get(pc).copied() {
+                    Some(op @ (Load(k) | ReadBytes(k, _))) => {
+                        pc += 1;
+                        (Some(op), k)
+                    }
+                    _ => (None, K::UL),
+                };
+                let index = values.take(&mut a, r1);
+                let base = values.take(&mut a, r0);
+                let d = values.destination(&mut a, &f.ops, &mut pc, k);
+                a.indexed(d, base, index, stride, load);
             }
             Select(b, k) => {
                 let y = values.take(&mut a, r1);
@@ -530,6 +622,9 @@ pub(super) fn function<M: Machine>(mut a: M, f: &Function, near: bool) -> Result
                 }
                 a.call(id, n as usize);
                 if matches!(f.ops.get(pc), Some(Pop)) {
+                    pc += 1;
+                } else if let Some(&Save(slot, k)) = f.ops.get(pc) {
+                    a.mem(false, k, r0, M::FP, -(slot as i64));
                     pc += 1;
                 } else if matches!(f.ops.get(pc), Some(Ret)) {
                     a.ret();

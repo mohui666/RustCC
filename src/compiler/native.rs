@@ -20,6 +20,7 @@ mod patterns;
 mod pe;
 mod registers;
 mod riscv64;
+mod scalar;
 mod slots;
 mod stack;
 mod threads;
@@ -602,6 +603,7 @@ impl Encoder {
             }
             match op {
                 Volatile => {}
+                StoreAt(k, disp) => self.store_displaced(k, disp),
                 WriteBytes(k, big) => {
                     self.raw(&[0x58, 0x59]);
                     if big {

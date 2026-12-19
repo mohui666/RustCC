@@ -328,6 +328,8 @@ pub enum Op {
     ReadBytes(K, bool),
     // Consume an address and value. Write exactly K::size bytes.
     WriteBytes(K, bool),
+    // Discarded assignment to a field at a fixed byte displacement.
+    StoreAt(K, i32),
     Store(K),
     // Pop a value and write it directly to a frame slot.
     Save(usize, K),
