@@ -232,6 +232,7 @@ fn local_stores(f: &mut Function) {
     let mut addresses = Vec::<Option<usize>>::new();
     let mut pc = 0;
     let mut any = false;
+    let mut results = Vec::new();
     while pc < f.ops.len() {
         match f.ops[pc] {
             Addr(_) => addresses.push(Some(pc)),
@@ -254,12 +255,18 @@ fn local_stores(f: &mut Function) {
                 addresses.pop();
                 if let Some(Some(pos)) = addresses.pop()
                     && let Addr(slot) = f.ops[pos]
-                    && f.ops.get(pc + 1) == Some(&Pop)
                 {
                     f.ops[pos] = slots::REMOVED;
                     f.ops[pc] = Save(slot, k);
-                    f.ops[pc + 1] = slots::REMOVED;
-                    pc += 1;
+                    if f.ops.get(pc + 1) == Some(&Pop) {
+                        f.ops[pc + 1] = slots::REMOVED;
+                        pc += 1;
+                    } else {
+                        // A used assignment yields the converted value. Read
+                        // the saved type immediately, before any alias can write.
+                        results.push(pc);
+                        addresses.push(None);
+                    }
                     any = true;
                 } else {
                     addresses.push(None);
@@ -274,7 +281,27 @@ fn local_stores(f: &mut Function) {
         pc += 1;
     }
     if any {
-        f.ops.retain(|&op| op != slots::REMOVED);
+        let mut used = results.into_iter().peekable();
+        let mut out = 0;
+        for i in 0..f.ops.len() {
+            let op = f.ops[i];
+            if op == slots::REMOVED {
+                continue;
+            }
+            f.ops[out] = op;
+            out += 1;
+            if used.peek() == Some(&i)
+                && let Save(slot, k) = op
+            {
+                used.next();
+                // Removing the corresponding address made room for this
+                // extra operand. No unread instructions are overwritten.
+                debug_assert!(out <= i);
+                f.ops[out] = Local(slot, k);
+                out += 1;
+            }
+        }
+        f.ops.truncate(out);
     }
 }
 

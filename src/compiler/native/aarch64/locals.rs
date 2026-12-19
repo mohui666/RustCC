@@ -76,6 +76,16 @@ impl Locals {
         // A slot must never escape, even outside the loop. A standalone
         // assignment is allowed only if stack lowering folds that address.
         let mut excluded = alloc::collections::BTreeSet::new();
+        // A frequently shared continuation can run once per incoming
+        // path. Reuse the label workspace for static incoming edge counts
+        // and carry the estimate only through straight-line code.
+        labels.fill(0);
+        for &op in &f.ops {
+            if let Op::Jump(l) | Op::Jz(l) = op {
+                labels[l] += 1;
+            }
+        }
+        let mut weight = 1usize;
         let mut start = 0;
         let mut end = 0;
         ranges.sort_unstable_by_key(|r| r.start);
@@ -83,6 +93,12 @@ impl Locals {
             while start < ranges.len() && ranges[start].start <= i {
                 end = end.max(ranges[start].end);
                 start += 1;
+            }
+            match op {
+                Op::Label(l) => weight += labels[l],
+                Op::Ret | Op::RetCopy(_) | Op::Jump(_) | Op::Dispatch(_) => weight = 0,
+                Op::Jz(_) => weight = 1,
+                _ => {}
             }
             let (key, value, kind) = match op {
                 Op::Local(n, k) | Op::Save(n, k) => (Slot(n), 1, Some(k)),
@@ -102,7 +118,7 @@ impl Locals {
                 _ => continue,
             };
             let candidate = cost.entry(key).or_default();
-            candidate.score += value * if i < end { 4 } else { 1 };
+            candidate.score += value * weight.max(1) * if i < end { 4 } else { 1 };
             if let Some(k) = kind {
                 let first = *candidate.kind.get_or_insert(k);
                 // A narrow write through a character alias must leave

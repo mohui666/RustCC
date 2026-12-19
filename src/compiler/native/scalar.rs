@@ -46,6 +46,13 @@ pub(super) fn simplify(f: &mut Function) {
         out += 1;
     }
     code.truncate(out);
+    for (i, &op) in code.iter().enumerate() {
+        if let Dispatch(id) = op
+            && i != 0
+        {
+            cover(&mut f.tables[id], code[i - 1]);
+        }
+    }
     // Fold only offsets whose sole consumer is a discarded assignment.
     // The same stack-depth proof used for local destinations excludes
     // joins, escaping addresses, self-updates and volatile accesses.
@@ -68,5 +75,62 @@ pub(super) fn simplify(f: &mut Function) {
     }
     if changed {
         code.retain(|&op| op != slots::REMOVED);
+    }
+}
+
+// A dense switch can use a total lookup when its immediate producer
+// proves a small unsigned domain. Fill holes with the original default,
+// and limit growth to half the table. A label or a wider load breaks the proof.
+fn cover(t: &mut JumpTable, producer: Op) {
+    let max = match producer {
+        Local(_, K::U8) | Load(K::U8) | Cast(_, K::U8) => u8::MAX as usize,
+        Local(_, K::U16) | Load(K::U16) | Cast(_, K::U16) => u16::MAX as usize,
+        Immediate(B::And, K::I | K::U | K::L | K::UL, n) if n >= 0 => n as usize,
+        Immediate(B::Shr, K::UL, n) if (48..64).contains(&n) => (u64::MAX >> n) as usize,
+        _ => return,
+    };
+    let Ok(start) = usize::try_from(t.low) else {
+        return;
+    };
+    let span = (max + 1).max(start.saturating_add(t.labels.len()));
+    if span > t.labels.len() + t.labels.len() / 2 {
+        return;
+    }
+    let len = t.labels.len();
+    t.labels.resize(span, t.fallback);
+    if start > 0 {
+        t.labels.copy_within(0..len, start);
+        t.labels[..start].fill(t.fallback);
+        t.low = 0;
+    }
+    t.covered = true;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn table_expansion_requires_a_proven_small_domain() {
+        let cases = [(2, 0), (4, 1), (6, 2), (8, 3), (10, 4), (12, 5), (14, 6)];
+        let mut t = JumpTable::dense(&cases, 7).unwrap();
+        for producer in [
+            Local(8, K::U),
+            Load(K::I8),
+            Label(9),
+            Immediate(B::And, K::U, 255),
+        ] {
+            cover(&mut t, producer);
+            assert!(!t.covered);
+        }
+        cover(&mut t, Immediate(B::And, K::U, 15));
+        assert!(t.covered);
+        assert_eq!(t.low, 0);
+        assert_eq!(t.labels.len(), 16);
+        for i in 0..16 {
+            assert_eq!(
+                t.target(i),
+                cases.iter().find(|v| v.0 == i).map(|v| v.1).unwrap_or(7)
+            );
+        }
     }
 }

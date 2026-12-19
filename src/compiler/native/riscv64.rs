@@ -194,11 +194,13 @@ impl Machine for Rv<'_> {
     fn encoder(&mut self) -> &mut Encoder {
         self.0
     }
-    fn dispatch(&mut self, x: u32, t: &JumpTable) -> usize {
+    fn dispatch(&mut self, x: u32, t: &JumpTable, _near: bool) -> Option<usize> {
         self.add(A0, x, t.low.wrapping_neg());
-        self.imm(A1, t.labels.len() as i64);
-        self.emit(br(LTU, A0, A1, 12));
-        let at = self.jump();
+        let at = (!t.covered).then(|| {
+            self.imm(A1, t.labels.len() as i64);
+            self.emit(br(LTU, A0, A1, 12));
+            self.jump()
+        });
         self.emit(0x297); // auipc t0,0
         self.add(5, 5, 28);
         self.shl(6, A0, 2);

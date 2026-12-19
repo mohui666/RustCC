@@ -902,5 +902,11 @@
 | arguments keep original values across pointer stores | 6.5.3.3+6.5.17 | run | PASS |
 | inline exits in nested conditional expressions | 6.5.16+6.8.7.5 | run | PASS |
 | argument capture preserves pointer evaluation | 6.5.3.3+6.5.17 | run | PASS |
+| used chained assignments yield converted values | 6.5.17+6.3.1.3 | run | PASS |
+| used scalar assignment keeps old outer operand | 6.5.17+6.8.7.5 | run | PASS |
+| unsigned switch holes use the original default | 6.8.5.3 | run | PASS |
+| signed field comparisons preserve promotions | 6.3.1.1+6.5.9 | run | PASS |
+| loaded fields are read at their declared width | 6.5.7+6.5.9 | run | PASS |
+| unsigned division above immediate width | 6.5.6 | run | PASS |
 
-900 / 900 matched expectations.
+906 / 906 matched expectations.

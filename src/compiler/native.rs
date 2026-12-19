@@ -851,13 +851,15 @@ impl Encoder {
                             self.raw(&[0x48, 0x29, 0xc8]);
                         }
                     }
-                    self.raw(&[0x48, 0x3d]);
-                    self.int(
-                        i32::try_from(t.labels.len())
-                            .map_err(|_| error(0, "jump table too large"))?,
-                    );
-                    self.raw(&[0x0f, 0x83]); // jae fallback
-                    branches.push((self.hole(), t.fallback));
+                    if !t.covered {
+                        self.raw(&[0x48, 0x3d]);
+                        self.int(
+                            i32::try_from(t.labels.len())
+                                .map_err(|_| error(0, "jump table too large"))?,
+                        );
+                        self.raw(&[0x0f, 0x83]); // jae fallback
+                        branches.push((self.hole(), t.fallback));
+                    }
                     self.raw(&[
                         0x48, 0x8d, 0x0d, 9, 0, 0, 0, // lea rcx,[rip+9]
                         0x48, 0x63, 0x04, 0x81, // movsxd rax,[rcx+rax*4]

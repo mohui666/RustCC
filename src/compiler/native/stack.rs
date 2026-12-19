@@ -96,7 +96,7 @@ pub(super) trait Machine {
     }
     fn pos(&self) -> usize;
     fn encoder(&mut self) -> &mut Encoder;
-    fn dispatch(&mut self, x: u32, t: &JumpTable) -> usize;
+    fn dispatch(&mut self, x: u32, t: &JumpTable, near: bool) -> Option<usize>;
     fn mov(&mut self, to: u32, from: u32);
     fn imm(&mut self, r: u32, val: i64);
     fn add(&mut self, to: u32, from: u32, n: i64);
@@ -596,7 +596,9 @@ pub(super) fn function<M: Machine>(mut a: M, f: &Function, near: bool) -> Result
                 let x = values.take(&mut a, r0);
                 values.flush(&mut a);
                 let t = &f.tables[id];
-                branches.push((a.dispatch(x, t), t.fallback));
+                if let Some(at) = a.dispatch(x, t, near) {
+                    branches.push((at, t.fallback));
+                }
                 tables.push((a.encoder().reserve_table(t), id));
             }
             Jump(l) | Jz(l) => {

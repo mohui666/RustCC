@@ -303,21 +303,27 @@ impl Machine for Arm<'_> {
     fn encoder(&mut self) -> &mut Encoder {
         self.e
     }
-    fn dispatch(&mut self, x: u32, t: &JumpTable) -> usize {
+    fn dispatch(&mut self, x: u32, t: &JumpTable, near: bool) -> Option<usize> {
         let x = if t.low == 0 {
             x
         } else {
             self.add(0, x, t.low.wrapping_neg());
             0
         };
-        if t.labels.len() < 4096 {
-            self.emit(0xf100001f | (t.labels.len() as u32) << 10 | x << 5); // cmp index,#length
-        } else {
-            self.imm(1, t.labels.len() as i64);
-            self.emit(0xeb01001f | x << 5);
-        }
-        self.emit(0x54000043); // b.lo over the full-range default branch
-        let at = self.jump();
+        let at = (!t.covered).then(|| {
+            if t.labels.len() < 4096 {
+                self.emit(0xf100001f | (t.labels.len() as u32) << 10 | x << 5); // cmp index,#length
+            } else {
+                self.imm(1, t.labels.len() as i64);
+                self.emit(0xeb01001f | x << 5);
+            }
+            if near {
+                self.hole(0x54000002)
+            } else {
+                self.emit(0x54000043); // b.lo over the full-range default branch
+                self.jump()
+            }
+        });
         self.code(&[
             0x10000090,           // adr x16,table
             0xb8a07a11 | x << 16, // ldrsw x17,[x16,index,lsl #2]

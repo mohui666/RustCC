@@ -41,6 +41,62 @@ impl Operand {
         e.load_ext(k, extra);
         self.encode(e, r);
     }
+    // A folded compare still reads exactly the original object. Only
+    // narrow a promoted comparison when the literal fits and ordering
+    // in the stored representation is equivalent.
+    fn branch(
+        self,
+        e: &mut Encoder,
+        k: K,
+        ops: &[Op],
+        branches: &mut Vec<(usize, usize)>,
+    ) -> Option<usize> {
+        if k.real() {
+            return None;
+        }
+        let (n, label, cc, value, test) = match *ops {
+            [Jz(label), ..] => (1, label, 0x84, 0, false),
+            [Kst(v), Bin(b, t), ref rest @ ..]
+                if !t.real()
+                    && k.size() <= t.size()
+                    && (k == t || k.size() < t.size() || matches!(b, B::Eq | B::Ne))
+                    && k.normalize(v) == v
+                    && (k.size() != 8 || i32::try_from(v).is_ok()) =>
+            {
+                let unsigned = t.unsigned() || k.unsigned();
+                let (n, label, cc) = target(rest, condition(b, unsigned)?)?;
+                (n + 2, label, cc, v, false)
+            }
+            [Immediate(B::And, t, mask), ref rest @ ..]
+                if !t.real()
+                    && mask > 0
+                    && t.normalize(i64::from(mask)) == i64::from(mask)
+                    && k.normalize(i64::from(mask)) == i64::from(mask) =>
+            {
+                let (n, label, cc) = target(rest, 0x85)?;
+                (n + 1, label, cc, i64::from(mask), true)
+            }
+            _ => return None,
+        };
+        let short = !test && k.size() != 1 && i8::try_from(value).is_ok();
+        e.memory_width(k, 0, self.rex());
+        let opcode = if test {
+            if k.size() == 1 { 0xf6 } else { 0xf7 }
+        } else if short {
+            0x83
+        } else if k.size() == 1 {
+            0x80
+        } else {
+            0x81
+        };
+        e.raw(&[opcode]);
+        self.encode(e, if test { 0 } else { 7 });
+        let width = if short { 1 } else { k.size().min(4) };
+        e.raw(&value.to_le_bytes()[..width]);
+        e.raw(&[0x0f, cc]);
+        branches.push((e.hole(), label));
+        Some(n)
+    }
     fn encode(self, e: &mut Encoder, d: u8) {
         let base = self.base & 7;
         let short = i8::try_from(self.offset).ok();
@@ -154,7 +210,16 @@ impl Encoder {
         if b == B::Div {
             self.small_imm(r, B::Shr, k, shift as i32);
         } else {
-            self.small_imm(r, B::And, k, (n - 1) as i32);
+            if shift <= 31 {
+                self.small_imm(r, B::And, k, (n - 1) as i32);
+            } else if shift == 32 {
+                self.extend_reg(r, K::U);
+            } else {
+                // A 64-bit AND sign-extends its 32-bit immediate.
+                // Extract a wider low field with two logical shifts.
+                self.small_imm(r, B::Shl, K::UL, i32::from(64 - shift));
+                self.small_imm(r, B::Shr, K::UL, i32::from(64 - shift));
+            }
             if !k.unsigned() {
                 self.width_prefix(k);
                 self.raw(&[0x29, 0xc0 | (t << 3) | r]);
@@ -297,12 +362,24 @@ impl Encoder {
         let pair = 0xc0 | (left << 3) | right;
         self.raw(&[0x48, 0x3b, pair, 0x48, 0x0f, (cc ^ 0xc1), pair]);
     }
-    fn reg_alu(&mut self, b: B, k: K) {
-        self.width_prefix(k);
+    fn reg_alu(&mut self, b: B, k: K, rex: u8) {
+        self.memory_width(k, 0, rex);
         if b == B::Mul {
             self.raw(&[0x0f, 0xaf]);
         } else {
             self.raw(&[3 | (alu(b).unwrap() << 3)]);
+        }
+    }
+
+    // Comparisons leave their operands intact, so a promoted left
+    // operand can be referenced in place. Arithmetic needs a scratch
+    // destination unless the caller explicitly proves a last use.
+    fn alu_left(&mut self, b: B, v: Value, r: u8) -> u8 {
+        if b.comparison() {
+            self.source(v, r)
+        } else {
+            self.materialize(v, r);
+            r
         }
     }
 
@@ -396,6 +473,32 @@ impl Encoder {
             let d = depth.saturating_sub(1);
             let top = REGS[d];
             let tail = &ops[i + 1..];
+            // Fold a right-hand load into the arithmetic instruction.
+            // For a pointer dereference, require the original width even
+            // when just the low word of the result would be sufficient.
+            if depth >= 2 && !matches!(live[d], Static(_)) {
+                let displacement = offset(op);
+                let skip = usize::from(displacement.is_some());
+                if let [Load(kind), Bin(b, k), rest @ ..] = &ops[i + skip..]
+                    && !kind.real()
+                    && !k.real()
+                    && kind.size() == k.size()
+                    && k.size() >= 4
+                    && (alu(*b).is_some() || *b == B::Mul)
+                {
+                    let mem = self.read_operand(live[d], top, displacement.unwrap_or(0));
+                    let left = self.alu_left(*b, live[d - 1], REGS[d - 1]);
+                    self.reg_alu(*b, *k, mem.rex() | (left >> 3) << 2);
+                    mem.encode(self, left & 7);
+                    i += skip + 2;
+                    if let Some(n) = self.finish_alu(d - 1, *b, *k, rest, branches) {
+                        return Some((i + n, false));
+                    }
+                    live[d - 1] = Register;
+                    depth -= 1;
+                    continue;
+                }
+            }
             match op {
                 Addr(slot) if self.homes.get(slot).is_some() => break,
                 Kst(_) | Local(_, _) | Addr(_) | Global(_) | Func(_) if depth < REGS.len() => {
@@ -409,18 +512,14 @@ impl Encoder {
                         && kind.size() >= k.size()
                         && (alu(*b).is_some() || *b == B::Mul)
                     {
-                        self.materialize(live[d], top);
+                        let lhs = self.alu_left(*b, live[d], top);
+                        let high = (lhs >> 3) << 2;
                         if let Some(s) = self.homes.get(slot) {
-                            self.raw(&[if k.size() == 8 { 0x49 } else { 0x41 }]);
-                            if *b == B::Mul {
-                                self.raw(&[0x0f, 0xaf]);
-                            } else {
-                                self.raw(&[3 | (alu(*b).unwrap() << 3)]);
-                            }
-                            self.raw(&[0xc0 | top << 3 | (s & 7)]);
+                            self.reg_alu(*b, *k, high | s >> 3);
+                            self.raw(&[0xc0 | (lhs & 7) << 3 | (s & 7)]);
                         } else {
-                            self.reg_alu(*b, *k);
-                            self.frame_operand(slot, top);
+                            self.reg_alu(*b, *k, high);
+                            self.frame_operand(slot, lhs & 7);
                         }
                         if let Some(n) = self.finish_alu(d, *b, *k, rest, branches) {
                             return Some((i + 2 + n, false));
@@ -441,6 +540,12 @@ impl Encoder {
                         }
                         Local(slot, _) if let Some(s) = self.homes.get(slot) => Saved(s),
                         Local(slot, k) => {
+                            if depth == 0 {
+                                let mem = self.read_operand(Frame(slot), r, 0);
+                                if let Some(n) = mem.branch(self, k, tail, branches) {
+                                    return Some((i + 1 + n, false));
+                                }
+                            }
                             self.load_opcode(if k == K::I && low_word(tail, depth) {
                                 K::U
                             } else {
@@ -493,6 +598,12 @@ impl Encoder {
                         self.rip_field(base, top);
                     } else {
                         let mem = self.read_operand(live[d], top, 0);
+                        if depth == 1
+                            && matches!(op, Load(_))
+                            && let Some(n) = mem.branch(self, k, tail, branches)
+                        {
+                            return Some((i + 1 + n, false));
+                        }
                         mem.load(self, k, top);
                     }
                     if matches!(op, ReadBytes(_, true)) {
@@ -528,8 +639,17 @@ impl Encoder {
                     mem.index = Some(self.source(live[d], top));
                     mem.scale = scale;
                     i += skip + advance;
-                    if let Some(&Load(k)) = rest.get(advance) {
+                    if let Some(&load @ (Load(k) | ReadBytes(k, _))) = rest.get(advance) {
+                        if depth == 2
+                            && matches!(load, Load(_))
+                            && let Some(n) = mem.branch(self, k, &rest[advance + 1..], branches)
+                        {
+                            return Some((i + 2 + n, false));
+                        }
                         mem.load(self, k, r);
+                        if matches!(load, ReadBytes(_, true)) {
+                            self.reverse_bytes(k, r);
+                        }
                         i += 1;
                     } else {
                         self.raw(&[0x48 | mem.rex(), 0x8d]);
@@ -540,14 +660,32 @@ impl Encoder {
                 }
                 op if depth != 0
                     && offset(op).is_some()
-                    && matches!(tail.first(), Some(Load(_))) =>
+                    && matches!(tail.first(), Some(Load(_) | ReadBytes(..))) =>
                 {
                     let mem = self.read_operand(live[d], top, offset(op).unwrap());
-                    if let Load(k) = tail[0] {
+                    if let Load(k) | ReadBytes(k, _) = tail[0] {
+                        if depth == 1
+                            && matches!(tail[0], Load(_))
+                            && let Some(n) = mem.branch(self, k, &tail[1..], branches)
+                        {
+                            return Some((i + 2 + n, false));
+                        }
                         mem.load(self, k, top);
+                        if matches!(tail[0], ReadBytes(_, true)) {
+                            self.reverse_bytes(k, top);
+                        }
                     }
                     live[d] = Register;
                     i += 1;
+                }
+                op if depth > 0
+                    && let Some(n) = offset(op)
+                    && matches!(live[d], Saved(_) | Frame(_)) =>
+                {
+                    let mem = self.read_operand(live[d], top, n);
+                    self.raw(&[0x48 | mem.rex(), 0x8d]);
+                    mem.encode(self, top);
+                    live[d] = Register;
                 }
                 Offset(n) if depth != 0 && i32::try_from(n).is_ok() => {
                     self.materialize(live[d], top);
@@ -560,9 +698,24 @@ impl Encoder {
                         && k.size() >= 4
                         && (matches!(b, B::Mul | B::Shl | B::Shr) || alu(b).is_some()) =>
                 {
-                    self.materialize(live[d], top);
-                    self.small_imm(top, b, k, n);
-                    if let Some(n) = self.finish_alu(d, b, k, tail, branches) {
+                    if let Saved(src) = live[d]
+                        && b == B::Mul
+                    {
+                        self.raw(&[if k.size() == 8 { 0x49 } else { 0x41 }]);
+                        let pair = 0xc0 | top << 3 | (src & 7);
+                        if let Ok(n) = i8::try_from(n) {
+                            self.raw(&[0x6b, pair, n as u8]);
+                        } else {
+                            self.raw(&[0x69, pair]);
+                            self.int(n);
+                        }
+                    } else {
+                        self.materialize(live[d], top);
+                        self.small_imm(top, b, k, n);
+                    }
+                    if !(b == B::And && n >= 0)
+                        && let Some(n) = self.finish_alu(d, b, k, tail, branches)
+                    {
                         return Some((i + 1 + n, false));
                     }
                     live[d] = Register;
@@ -580,10 +733,10 @@ impl Encoder {
                         self.materialize(live[d - 1], r);
                         self.small_imm(r, b, k, n as i32);
                     } else {
-                        self.materialize(live[d - 1], r);
-                        self.materialize(live[d], top);
-                        self.reg_alu(b, k);
-                        self.raw(&[0xc0 | (r << 3) | top]);
+                        let lhs = self.alu_left(b, live[d - 1], r);
+                        let rhs = self.source(live[d], top);
+                        self.reg_alu(b, k, (lhs >> 3) << 2 | rhs >> 3);
+                        self.raw(&[0xc0 | ((lhs & 7) << 3) | (rhs & 7)]);
                     }
                     if let Some(n) = self.finish_alu(d - 1, b, k, tail, branches) {
                         return Some((i + 1 + n, false));
@@ -686,9 +839,8 @@ impl Encoder {
                         && !k.real()
                         && k.size() >= 4
                         && let Literal(n) = live[d]
-                        && n > 0
+                        && (k.unsigned() || n > 0)
                         && (n as u64).is_power_of_two()
-                        && n <= 1i64 << 31
                         && k.normalize(n) == n =>
                 {
                     let r = REGS[d - 1];

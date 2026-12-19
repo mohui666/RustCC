@@ -388,6 +388,8 @@ impl Op {
 const _: () = assert!(size_of::<Op>() <= 16);
 #[derive(Debug)]
 pub struct JumpTable {
+    // The producer's entire value range is represented in the table.
+    pub covered: bool,
     pub low: i64,
     pub labels: Vec<usize>,
     pub fallback: usize,
@@ -407,6 +409,7 @@ impl JumpTable {
             labels[(key - low) as usize] = id;
         }
         Some(Self {
+            covered: false,
             low,
             labels,
             fallback,
