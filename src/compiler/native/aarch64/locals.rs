@@ -153,6 +153,10 @@ impl Locals {
                 _ => continue,
             };
             let candidate = cost.entry(key).or_default();
+            if candidate.score == 0 && direct && matches!(key,Slot(slot) if slot<=f.params.len()*8)
+            {
+                candidate.score += 1;
+            }
             candidate.score += value * weight;
             if let Some(k) = kind {
                 let first = *candidate.kind.get_or_insert(k);

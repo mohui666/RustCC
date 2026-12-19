@@ -436,7 +436,7 @@ fn arm(ops: &[Op]) -> Option<usize> {
             Offset(_) | Load(_) | Cast(..) | Immediate(..) | LeadingZeros | SquareRoot => (1, 1),
             Bin(..) | Select(..) | Store(_) | Copy(_) => (2, 1),
             Direct(_, n, _) => (n as usize, 1),
-            Call(n, _) => (n as usize + 1, 1),
+            Call(n, ..) => (n as usize + 1, 1),
             Pop | Save(..) | Clear(_) => (1, 0),
             Dup => (1, 2),
             Update(..) => (0, 0),
@@ -494,7 +494,7 @@ fn local_stores(f: &mut Function, refs: &[usize]) {
                 addresses.truncate(addresses.len().saturating_sub(2));
                 addresses.push(None);
             }
-            Direct(_, n, _) | Call(n, _) => {
+            Direct(_, n, _) | Call(n, ..) => {
                 let args = n as usize + usize::from(matches!(f.ops[pc], Call(..)));
                 addresses.truncate(addresses.len().saturating_sub(args));
                 addresses.push(None);

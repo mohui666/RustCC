@@ -1097,7 +1097,10 @@ impl Compiler {
             Property::Ordinary
         };
         self.emit_call(
-            direct.map_or(Call(argc, property), |id| Direct(id, argc, property)),
+            direct.map_or(
+                Call(argc, property, !varargs && !self.types.indirect(ret)),
+                |id| Direct(id, argc, property),
+            ),
             callee,
             generic,
         )?;

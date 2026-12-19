@@ -938,5 +938,9 @@
 | ordered and reverse arrays and uneven merge runs | 7.24.5.2 | run | PASS |
 | a callback argument can be forwarded or modified | 6.5.3.3, 6.7.7.2 | run | PASS |
 | three-way comparisons and unsigned subtraction | 6.5.9, 6.5.10 | run | PASS |
+| passing a variable number of arguments through a pointer | 6.5.3.3, 7.16 | run | PASS |
+| function pointer with a hidden result pointer | 6.5.3.3, 6.8.7.5 | run | PASS |
+| narrow integer callback parameters keep their signs | 6.3.1.3, 6.5.3.3 | run | PASS |
+| six-argument callbacks with nested argument evaluation | 6.5.3.3 | run | PASS |
 
-936 / 936 matched expectations.
+940 / 940 matched expectations.

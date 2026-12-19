@@ -1236,9 +1236,15 @@ impl Encoder {
                         return Some((i + 5, false));
                     }
                 }
-                Direct(id, n, _) if n > 0 || depth < REGS.len() => {
-                    let prefix = depth.saturating_sub(n as usize);
-                    let reg_call = self.uses_registers(id);
+                Direct(_, n, _) | Call(n, ..) if n > 0 || depth < REGS.len() => {
+                    let target = match op {
+                        Direct(id, ..) => Some(id),
+                        Call(_, _, true) if self.indirect_registers(n) => None,
+                        _ => break,
+                    };
+                    let start = depth.saturating_sub(n as usize);
+                    let prefix = start.saturating_sub(usize::from(target.is_none()));
+                    let reg_call = target.is_none_or(|id| self.uses_registers(id));
                     for j in 0..prefix {
                         // An earlier operand may still borrow a caller-saved
                         // register, even after the local itself becomes dead.
@@ -1247,13 +1253,24 @@ impl Encoder {
                             live[j] = Register;
                         }
                     }
+                    // A materialized function pointer may occupy the
+                    // first argument register. Save it before sliding
+                    // arguments down. A borrowed home can be called as-is.
+                    let mut callee = None;
+                    if target.is_none() && start != 0 {
+                        if let Saved(r) = live[prefix] {
+                            callee = Some(r);
+                        } else {
+                            self.spill_arg(live[prefix], REGS[prefix]);
+                        }
+                    }
                     if reg_call {
                         let missing = (n as usize).saturating_sub(depth);
-                        for j in 0..depth - prefix {
+                        for j in 0..depth - start {
                             let i = if missing == 0 { j } else { depth - 1 - j };
                             let reg = REGS[missing + i];
-                            let src = REGS[prefix + i];
-                            let v = live[prefix + i];
+                            let src = REGS[start + i];
+                            let v = live[start + i];
                             self.place_value(v, src, reg);
                         }
                         for i in (0..missing).rev() {
@@ -1264,7 +1281,8 @@ impl Encoder {
                             self.spill_arg(live[j], REGS[j]);
                         }
                     }
-                    if tail_calls
+                    if let Some(id) = target
+                        && tail_calls
                         && prefix == 0
                         && tail.first() == Some(&Ret)
                         && self.calls.get(id) == Some(&CallKind::Chain)
@@ -1276,7 +1294,16 @@ impl Encoder {
                         return Some((i + 2, false));
                     }
                     self.protect_call(start_pc + i, false);
-                    self.direct(id, n as usize);
+                    if let Some(id) = target {
+                        self.direct(id, n as usize);
+                    } else {
+                        // R11 is free after argument placement and spill protection.
+                        let r = callee.unwrap_or_else(|| {
+                            self.raw(&[0x41, 0x5b]);
+                            11
+                        });
+                        self.raw(&[0x41, 0xff, 0xd0 | (r & 7)]);
+                    }
                     self.protect_call(start_pc + i, true);
                     if !reg_call {
                         self.pop_args(n);

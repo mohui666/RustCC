@@ -75,8 +75,15 @@ impl Encoder {
                 }
                 _ => continue,
             };
-            let (ty, score) = scores.entry(slot).or_insert((k, 0));
-            if !slots::same_scalar(*ty, k) || k.size() < 4 {
+            let (ty, score) = scores.entry(slot).or_insert((
+                k,
+                if self.register_params && slot <= f.params.len() * 8 {
+                    1
+                } else {
+                    0
+                },
+            ));
+            if !slots::same_scalar(*ty, k) {
                 bad.insert(slot);
             }
             *score += cost;
@@ -89,7 +96,7 @@ impl Encoder {
         } else if scratch {
             2
         } else {
-            7
+            3
         };
         let total = scores.len();
         let mut order = scores
@@ -108,7 +115,7 @@ impl Encoder {
             order.iter().map(|(_, (_, score))| (*score, true)),
             if self.spare { 4 } else { 0 },
             4,
-            6,
+            2,
             |_| 1,
         );
         let mut regs = [0u8; 64];
@@ -189,11 +196,7 @@ impl Encoder {
         }
     }
     pub(super) fn set_home(&mut self, r: u8, k: K) {
-        self.raw(match k {
-            K::I => &[0x4c, 0x63],
-            K::U | K::F => &[0x44, 0x8b],
-            _ => &[0x4c, 0x8b],
-        });
+        self.load_ext(k, 4);
         self.raw(&[0xc0 | ((r & 7) << 3)]);
     }
     pub(super) fn update_home(&mut self, r: u8, k: K, x: i32) {

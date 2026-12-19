@@ -522,7 +522,7 @@ impl Vm<'_> {
                         }
                     }
                 }
-                Call(n, _) | Direct(_, n, _) => {
+                Call(n, ..) | Direct(_, n, _) => {
                     let n = n as usize;
                     let start = self.stack.len().checked_sub(n).ok_or_else(fault)?;
 

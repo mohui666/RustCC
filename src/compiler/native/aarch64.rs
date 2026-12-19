@@ -548,6 +548,9 @@ impl Machine for Arm<'_> {
             }
         }
     }
+    fn invoke(&mut self) {
+        self.emit(0xd63f0000);
+    } // blr x0
     fn call(&mut self, target: Option<usize>, n: usize) {
         if let Some(id) = target
             && self.e.uses_registers(id)

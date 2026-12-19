@@ -328,6 +328,9 @@ impl Machine for Rv<'_> {
             self.0.globals.push((at, index));
         }
     }
+    fn invoke(&mut self) {
+        self.emit(i(0x67, RA, A0, 0));
+    }
     fn call(&mut self, target: Option<usize>, n: usize) {
         if let Some(id) = target
             && self.0.uses_registers(id)

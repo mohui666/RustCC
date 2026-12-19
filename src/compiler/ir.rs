@@ -355,7 +355,8 @@ pub enum Op {
     Jump(usize),
     Jz(usize),
     Label(usize),
-    Call(u32, Property),
+    // The last field marks a fixed prototype with no hidden result pointer.
+    Call(u32, Property, bool),
     Direct(usize, u32, Property),
     Ret,
     RetCopy(usize),
@@ -373,7 +374,7 @@ impl Op {
         use Op::*;
         let n = match self {
             Direct(_, n, p) if p != Property::Ordinary => n as usize,
-            Call(n, p) if p != Property::Ordinary => n as usize + 1,
+            Call(n, p, _) if p != Property::Ordinary => n as usize + 1,
             _ => return None,
         };
         let (prior, inputs) = code.split_at_checked(code.len().checked_sub(n)?)?;
@@ -986,7 +987,7 @@ fn resolve_callbacks(f: &mut Function, targets: &mut [bool]) -> bool {
             Save(..) | Clear(_) | Pop => (1, false),
             Volatile | Update(..) => continue,
             Direct(_, n, _) => (n as usize, true),
-            Call(n, property) => {
+            Call(n, property, _) => {
                 let need = n as usize + 1;
                 if let Some(at) = values.len().checked_sub(need)
                     && let Some((pos, id)) = values[at]

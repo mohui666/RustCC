@@ -61,6 +61,7 @@ fn encoder(target: Target, heap: usize) -> Encoder {
         needs_heap: false,
         cooperative: target == Target::RustLinux,
         calls: Vec::new(),
+        indirect: 0,
         register_params: false,
         incoming: 0,
         result_slot: 0,
@@ -98,9 +99,7 @@ fn compile(
     // Every emitted definition may be reached through a public entry.
     // Locally defined, direct-only private helpers still have a complete
     // caller set, even when the rest of the image is linked later.
-    e.select_calls(&m, &vec![true; m.funcs.len()], |id| {
-        bindings.functions.contains(&id)
-    });
+    e.select_calls(&m, &vec![true; m.funcs.len()], Some(&bindings.functions));
     let mut obj = Object {
         data: m.data,
         bss: m.zero_size,

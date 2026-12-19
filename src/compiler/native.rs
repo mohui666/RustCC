@@ -59,6 +59,7 @@ struct Encoder {
     needs_heap: bool,
     cooperative: bool,
     calls: Vec<CallKind>,
+    indirect: u8,
     register_params: bool,
     incoming: usize,
     result_slot: usize,
@@ -94,6 +95,7 @@ fn prepare(m: &Module, target: Target) -> Result<(Encoder, Vec<bool>)> {
         cooperative: target == Target::RustLinux
             && m.funcs.iter().any(|f| f.runtime && f.name == "thrd_create"),
         calls: Vec::new(),
+        indirect: 0,
         register_params: false,
         incoming: 0,
         result_slot: 0,
@@ -123,7 +125,7 @@ fn prepare(m: &Module, target: Target) -> Result<(Encoder, Vec<bool>)> {
             }
         }
     }
-    e.select_calls(m, &live, |_| false);
+    e.select_calls(m, &live, None);
     if matches!(target.arch, Architecture::X86_64 | Architecture::Aarch64) {
         let mut inputs = false;
         e.spare = true;
@@ -926,7 +928,7 @@ impl Encoder {
                     branches.push((self.hole(), n));
                 }
                 Label(n) => dest[n] = self.bytes.len(),
-                Call(n, _) => {
+                Call(n, ..) => {
                     self.protect_call(pc - 1, false);
                     self.raw(&[0x41, 0xba]);
                     self.int(n as i32);

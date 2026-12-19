@@ -4,14 +4,14 @@
 use super::super::ir::Op;
 use super::*;
 impl Encoder {
-    // A direct-only callee can consume the expression registers already
-    // populated by its caller. Entry points, callbacks, structure returns
+    // A fixed-argument callee can consume the expression registers already
+    // populated by its caller. Entry points, structure returns
     // and symbols visible to another translation unit keep the stack ABI.
     pub(super) fn select_calls(
         &mut self,
         m: &Module,
         live: &[bool],
-        public: impl Fn(usize) -> bool,
+        public: Option<&alloc::collections::BTreeSet<usize>>,
     ) {
         self.calls = m
             .funcs
@@ -28,7 +28,7 @@ impl Encoder {
                     && (self.target.arch != Architecture::X86_64
                         || (!self.cooperative && f.params.len() <= super::expression::REGS.len()))
                     && !f.returns_record
-                    && !public(id)
+                    && !public.is_some_and(|p| p.contains(&id))
                 {
                     CallKind::Registers
                 } else {
@@ -36,19 +36,46 @@ impl Encoder {
                 }
             })
             .collect();
+        // A whole image can also agree on register passing for calls
+        // through compatible fixed prototypes. Keep an arity on the
+        // stack if a possible target needs the startup or worker ABI.
+        // Separate units share no such closed set of targets.
+        let mut addressed = Vec::new();
+        self.indirect = if public.is_some() || self.cooperative {
+            0
+        } else if self.target.arch == Architecture::X86_64 {
+            0b111110
+        } else {
+            0b1111110
+        };
         for (f, &reachable) in m.funcs.iter().zip(live) {
             if !reachable {
                 continue;
             }
             for &op in &f.ops {
-                let id = match op {
-                    Func(id) => id,
-                    Direct(id, n, _) if n as usize != m.funcs[id].params.len() => id,
-                    _ => continue,
-                };
-                if self.uses_registers(id) {
-                    self.calls[id] = CallKind::Stack;
+                match op {
+                    Func(id) => addressed.push(id),
+                    Direct(id, n, _)
+                        if n as usize != m.funcs[id].params.len() && self.uses_registers(id) =>
+                    {
+                        self.calls[id] = CallKind::Stack;
+                    }
+                    Trap(Sys::Spawn | Sys::Context) => self.indirect &= !(1 << 1),
+                    _ => {}
                 }
+            }
+        }
+        for &id in &addressed {
+            let f = &m.funcs[id];
+            let n = f.params.len();
+            if !f.variadic && !f.returns_record && n <= 6 && !self.uses_registers(id) {
+                self.indirect &= !(1 << n);
+            }
+        }
+        for id in addressed {
+            if self.uses_registers(id) && !self.indirect_registers(m.funcs[id].params.len() as u32)
+            {
+                self.calls[id] = CallKind::Stack;
             }
         }
         // For x86, keep the hardware return predictor for terminal
@@ -66,6 +93,9 @@ impl Encoder {
                 }
             }
         }
+    }
+    pub(super) fn indirect_registers(&self, n: u32) -> bool {
+        n <= 6 && self.indirect & (1 << n) != 0
     }
     pub(super) fn uses_registers(&self, id: usize) -> bool {
         matches!(
@@ -147,6 +177,7 @@ pub(super) trait Machine {
     fn address(&mut self, reg: u32, index: usize, func: bool);
     fn protect_call(&mut self, _pc: usize, _restore: bool) {}
     fn call(&mut self, target: Option<usize>, n: usize);
+    fn invoke(&mut self);
     fn normalize(&mut self, k: K, r: u32);
     fn extend_to(&mut self, k: K, d: u32, x: u32) {
         self.mov(d, x);
@@ -259,12 +290,19 @@ impl Values {
     }
     // A nested call can leave the first arguments on the stack. Move
     // registers backwards only in that case, preserving the unread prefix.
-    fn prepare_call<M: Machine>(&mut self, a: &mut M, n: u32) {
+    fn prepare_call<M: Machine>(&mut self, a: &mut M, n: u32, indirect: bool) {
         let base = M::FIRST;
         if self.len >= n {
             let prefix = self.len - n;
-            for i in 0..prefix {
+            for i in 0..prefix.saturating_sub(u32::from(indirect)) {
                 a.push(self.read(i));
+            }
+            if indirect {
+                if prefix == 0 {
+                    a.pop(M::ARG);
+                } else {
+                    a.mov(M::ARG, self.read(prefix - 1));
+                }
             }
             for i in 0..n {
                 a.mov(base + i, self.read(prefix + i));
@@ -276,6 +314,9 @@ impl Values {
             }
             for i in (0..spilled).rev() {
                 a.pop(base + i);
+            }
+            if indirect {
+                a.pop(M::ARG);
             }
         }
         self.len = 0;
@@ -802,7 +843,8 @@ pub(super) fn function<M: Machine>(mut a: M, f: &Function, range: Reach) -> Resu
                     branches.push((a.jump(), l));
                 }
             }
-            Direct(_, n, _) | Call(n, _) => {
+            Direct(_, n, _) | Call(n, ..) => {
+                let indirect = matches!(op, Call(_, _, true)) && a.encoder().indirect_registers(n);
                 let id = if let Direct(id, _, _) = op {
                     Some(id)
                 } else {
@@ -811,7 +853,7 @@ pub(super) fn function<M: Machine>(mut a: M, f: &Function, range: Reach) -> Resu
                 if let Some(id) = id
                     && a.encoder().uses_registers(id)
                 {
-                    values.prepare_call(&mut a, n);
+                    values.prepare_call(&mut a, n, false);
                     if tail_calls && f.ops.get(pc) == Some(&Ret) {
                         a.restore_frame();
                         let at = a.jump();
@@ -819,11 +861,17 @@ pub(super) fn function<M: Machine>(mut a: M, f: &Function, range: Reach) -> Resu
                         pc += 1;
                         continue;
                     }
+                } else if indirect {
+                    values.prepare_call(&mut a, n, true);
                 } else {
                     values.flush(&mut a);
                 }
                 a.protect_call(pc - 1, false);
-                a.call(id, n as usize);
+                if indirect {
+                    a.invoke();
+                } else {
+                    a.call(id, n as usize);
+                }
                 a.protect_call(pc - 1, true);
                 if matches!(f.ops.get(pc), Some(Pop)) {
                     pc += 1;
