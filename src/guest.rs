@@ -174,7 +174,7 @@ extern "C" fn _start(argc: usize, argv: *const *const u8) -> ! {
                 2 => program.optimize_size_and_calls(),
                 _ => {}
             }
-            program.executable(Target::RustLinux)
+            program.into_executable(Target::RustLinux)
         });
     let bytes = match result {
         Ok(bytes) => bytes,

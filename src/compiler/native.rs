@@ -51,6 +51,19 @@ struct Encoder {
     result_slot: usize,
 }
 pub fn emit(m: &Module, target: Target) -> Result<Vec<u8>> {
+    let (encoder, live) = prepare(m, target)?;
+    encode(encoder, live, &m.funcs, &m.data)
+}
+
+// Linear compilation can release the IR for each function as soon as
+// its relocations have been recorded. The borrow-only API stays available
+// to callers that emit the same module for more than one target.
+pub fn emit_owned(m: Module, target: Target) -> Result<Vec<u8>> {
+    let (encoder, live) = prepare(&m, target)?;
+    encode(encoder, live, m.funcs, &m.data)
+}
+
+fn prepare(m: &Module, target: Target) -> Result<(Encoder, Vec<bool>)> {
     let mut e = Encoder {
         bytes: vec![0; entry_offset(target)],
         functions: Vec::new(),
@@ -104,19 +117,68 @@ pub fn emit(m: &Module, target: Target) -> Result<Vec<u8>> {
     if target.arch != Architecture::X86_64 {
         e.select_calls(m, &live);
     }
-    let mut starts = vec![0; m.funcs.len()];
-    for (id, f) in m.funcs.iter().enumerate() {
+    Ok((e, live))
+}
+
+// Keep temporary code buffers bounded on small heaps. A function is
+// always encoded into a single buffer, so its own branch fixups and jump
+// table offsets remain local. File relocations use cumulative positions.
+#[derive(Default)]
+struct Chunks {
+    offset: usize,
+    bytes: Vec<Vec<u8>>,
+    functions: Vec<(usize, usize)>,
+    globals: Vec<(usize, usize)>,
+}
+impl Chunks {
+    fn push(&mut self, e: &mut Encoder) {
+        for (items, saved) in [
+            (&mut e.functions, &mut self.functions),
+            (&mut e.globals, &mut self.globals),
+        ] {
+            saved.extend(items.drain(..).map(|(at, id)| (self.offset + at, id)));
+        }
+        self.offset += e.bytes.len();
+        e.bytes.shrink_to_fit();
+        self.bytes.push(core::mem::take(&mut e.bytes));
+    }
+    fn join(mut self, e: &mut Encoder, data: usize) {
+        self.push(e);
+        e.bytes = Vec::with_capacity(self.offset.next_multiple_of(e.target.page()) + data);
+        for chunk in self.bytes {
+            e.bytes.extend_from_slice(&chunk);
+        }
+        e.functions = self.functions;
+        e.globals = self.globals;
+    }
+}
+
+fn encode<F: core::borrow::Borrow<Function>>(
+    mut e: Encoder,
+    live: Vec<bool>,
+    functions: impl IntoIterator<Item = F>,
+    data: &[u8],
+) -> Result<Vec<u8>> {
+    let mut chunks = Chunks::default();
+    let mut starts = vec![0; live.len()];
+    for (id, f) in functions.into_iter().enumerate() {
         if !live[id] {
             continue;
         }
-        starts[id] = e.bytes.len();
+        if e.target == Target::RustLinux && e.bytes.len() >= 16 * 1024 {
+            chunks.push(&mut e);
+        }
+        starts[id] = chunks.offset + e.bytes.len();
         e.register_params = e.uses_registers(id);
-        e.function(f)?;
+        e.function(f.borrow())?;
+    }
+    if chunks.offset != 0 {
+        chunks.join(&mut e, data.len());
     }
     for (pos, id) in core::mem::take(&mut e.functions) {
         e.relocate(pos, starts[id])?;
     }
-    image(e, &m.data)
+    image(e, data)
 }
 fn startup(
     e: &mut Encoder,

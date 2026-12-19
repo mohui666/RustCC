@@ -231,7 +231,7 @@ pub fn entry() -> Result<u8> {
         Some("--emit-ir") => writeln!(io::stdout().lock(), "{}", program.ir())?,
         Some("-fsyntax-only") => {}
         _ => {
-            let bytes = program.executable(target).map_err(diagnostic)?;
+            let bytes = program.into_executable(target).map_err(diagnostic)?;
             publish(
                 &inputs,
                 Path::new(output.as_deref().unwrap_or(target.executable_name())),

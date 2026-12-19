@@ -139,26 +139,37 @@ impl Program {
                 Some((n, body.to_vec()))
             })
             .collect();
+        // Most functions do not contain an inlineable call. Preserve
+        // their existing allocation and avoid re-copying the IR.
+        let replacement = |op: &compiler::ir::Op| {
+            let Direct(id, n, _) = *op else { return None };
+            let (arity, body) = bodies[id].as_ref()?;
+            (*arity == n as usize).then_some(body.as_slice())
+        };
         for f in &mut self.0.funcs {
-            let mut replaced = false;
-            for op in core::mem::take(&mut f.ops) {
-                if let Direct(id, n, _) = op
-                    && let Some((arity, body)) = &bodies[id]
-                    && *arity == n as usize
-                {
+            let Some(first) = f.ops.iter().position(|op| replacement(op).is_some()) else {
+                continue;
+            };
+            let previous = core::mem::take(&mut f.ops);
+            f.ops.reserve_exact(previous.len());
+            f.ops.extend_from_slice(&previous[..first]);
+            for &op in &previous[first..] {
+                if let Some(body) = replacement(&op) {
                     f.ops.extend_from_slice(body);
-                    replaced = true;
                 } else {
                     f.ops.push(op);
                 }
             }
-            if replaced {
-                f.optimize();
-            }
+            drop(previous);
+            f.optimize();
         }
         self.0.propagate_arguments();
         self.0.fold_bit_loops();
         self.0.memoize_recursion();
+    }
+    /// Emit a single image, reclaiming each function during code generation.
+    pub fn into_executable(self, target: Target) -> Result<Vec<u8>> {
+        compiler::native::emit_owned(self.0, target)
     }
     pub fn executable(&self, target: Target) -> Result<Vec<u8>> {
         compiler::native::emit(&self.0, target)

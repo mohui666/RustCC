@@ -47,6 +47,23 @@ int main(void){
 ];
 
 #[test]
+fn consuming_and_reusable_images_agree() -> Result {
+    let source = include_str!("symbols.c");
+    for target in [Target::RustLinux, Target::DEFAULT] {
+        let mut program = rustcc::analyze_for_target(source, target)
+            .map_err(|e| e.render("symbols.c", source))?;
+        program.optimize_size_and_calls();
+        let expected = program.executable(target).map_err(|e| e.message)?;
+        let actual = program.into_executable(target).map_err(|e| e.message)?;
+        assert!(
+            expected == actual,
+            "encoder changed the image for {target:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn compare_vm_and_machine_code() -> Result {
     for (src, expected, status) in CASES {
         let mut program = analyze(src).map_err(|e| e.render("test.c", src))?;

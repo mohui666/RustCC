@@ -41,8 +41,11 @@ command {./symbols} {140 functions linked}
 if {$lua} {command {./lua test.lua} {Lua 5.1 workload OK}}
 command {rcc runtime.c -o full} {}
 command {./full} {ISO runtime OK}
-command {rcc symbols.c -o all} {}
-command {./all} {140 functions linked}
+foreach level {0 1 2} {
+    command "rcc -O$level symbols.c -o all" {}
+    command {./all} {140 functions linked}
+    command {rm all} {}
+}
 foreach {name expected} {
     values {first}
     hello {Hello from RustCC! fib(20) = 6765}
