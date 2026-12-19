@@ -281,6 +281,10 @@ fn tail_arguments(f: &mut Function) {
 }
 
 impl Function {
+    pub(crate) fn lower_local_stores(&mut self) {
+        local_stores(self, &[]);
+    }
+
     // Tail calls can discard the caller only if no pointer into that
     // frame or saved continuation could still be used by the callee.
     pub(super) fn reusable_frame(&self) -> bool {

@@ -934,5 +934,9 @@
 | overlapping constant block transfers with live arguments | 7.26.2.1, 7.26.2.3, 7.26.6.1 | run | PASS |
 | multiple paths assign a narrowed expression | 6.5.16, 6.5.17.2 | run | PASS |
 | use arithmetic flags after wrapping unsigned operations | 6.5.7, 6.8.5.2 | run | PASS |
+| comparison callback observes original array elements | 7.24.5, 7.24.5.2 | run | PASS |
+| ordered and reverse arrays and uneven merge runs | 7.24.5.2 | run | PASS |
+| a callback argument can be forwarded or modified | 6.5.3.3, 6.7.7.2 | run | PASS |
+| three-way comparisons and unsigned subtraction | 6.5.9, 6.5.10 | run | PASS |
 
-932 / 932 matched expectations.
+936 / 936 matched expectations.

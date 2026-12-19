@@ -361,15 +361,140 @@ void *realloc(void *ptr,size_t n){
     return copy;
 }
 /*@*/
-void qsort(void *base,size_t count,size_t width,__cmp cmp){
-    unsigned char *p=base,tmp;size_t gap,i,j,k;
-    for(gap=count/2;gap;gap/=2)for(i=gap;i<count;i++){
-        for(j=i;j>=gap&&cmp(p+(j-gap)*width,p+j*width)>0;j-=gap){
+// The fallback needs no allocation and has bounded stack usage.
+void __rcc_sort_heap(unsigned char *p,size_t count,size_t width,__cmp cmp){
+    size_t root=count/2,end=count,i,j,k;
+    unsigned char *a,*b,t;
+    for(;;) {
+        if(root)i=--root;
+        else {
+            if(--end==0)return;
             for(k=0;k<width;k++){
-                tmp=p[(j-gap)*width+k];p[(j-gap)*width+k]=p[j*width+k];p[j*width+k]=tmp;
+                t=p[k];p[k]=p[end*width+k];p[end*width+k]=t;
             }
+            i=0;
+        }
+        while(i<end/2){
+            j=i*2+1;
+            if(j+1<end&&cmp(p+j*width,p+(j+1)*width)<0)j++;
+            a=p+i*width;b=p+j*width;
+            if(cmp(a,b)>=0)break;
+            for(k=0;k<width;k++){t=a[k];a[k]=b[k];b[k]=t;}
+            i=j;
         }
     }
+}
+/*@*/
+// For frequent equal keys, remove one whole equality class at each
+// partition. Process the smaller side first so at most one interval
+// per bit of size_t is pending. Fall back to merging on excessive work.
+int __rcc_group_sort(unsigned char **order,size_t count,__cmp cmp){
+    size_t lo=0,hi=count,stack[128],n=0,budget=8*count,i,j,k;
+    unsigned char *pivot,*tmp;
+    int c;
+    for(;;){
+        while(hi-lo>1){
+            if(hi-lo>budget)return 0;
+            budget-=hi-lo;
+            pivot=order[lo+(hi-lo)/2];
+            i=lo;j=lo;k=hi;
+            while(j<k){
+                tmp=order[j];c=cmp(tmp,pivot);
+                if(c<0){
+                    order[j++]=order[i];order[i++]=tmp;
+                }else if(c>0){
+                    order[j]=order[--k];order[k]=tmp;
+                }else j++;
+            }
+            if(i-lo<hi-k){
+                if(k+1<hi){stack[n++]=k;stack[n++]=hi;}
+                hi=i;
+            }else{
+                if(lo+1<i){stack[n++]=lo;stack[n++]=i;}
+                lo=k;
+            }
+        }
+        if(!n)return 1;
+        hi=stack[--n];lo=stack[--n];
+    }
+}
+/*@*/
+// Compare original, correctly aligned elements. Only move records
+// after the last comparison, once per position in each permutation cycle.
+void qsort(void *base,size_t count,size_t width,__cmp cmp){
+    size_t i,j,k,span,left,mid,right,at;
+    unsigned char *p=base,*first,*from,*dst,*value;
+    unsigned char *small[64],buf[64],**order=small,**work,**swap,*tmp=buf;
+    void *storage=0;
+    if(count<2||!width)return;
+    for(i=1;i<count&&cmp(p+(i-1)*width,p+i*width)<=0;i++){}
+    if(i==count)return;
+    if(i==1){
+        for(i=2;i<count&&cmp(p+(i-1)*width,p+i*width)>=0;i++){}
+        if(i==count&&width<=sizeof buf){
+            for(i=0,j=count-1;i<j;i++,j--){
+                memcpy(buf,p+i*width,width);memcpy(p+i*width,p+j*width,width);memcpy(p+j*width,buf,width);
+            }
+            return;
+        }
+    }
+    if(count>32||width>sizeof buf){
+        if(count<=(~0UL-width)/(2*sizeof *order))storage=malloc(2*count*sizeof *order+width);
+        if(!storage){__rcc_sort_heap(p,count,width,cmp);return;}
+        order=storage;
+        tmp=(unsigned char *)(order+2*count);
+    }
+    work=order+count;
+    if(count>=64){
+        size_t ties=0;
+        for(i=0;i<32;i++){
+            value=p+i*width;
+            for(j=i;j&&cmp(order[j-1],value)>0;j--)order[j]=order[j-1];
+            order[j]=value;
+        }
+        for(i=1;i<32;i++)if(cmp(order[i-1],order[i])==0)ties++;
+        if(ties>=8){
+            for(i=32;i<count;i++)order[i]=p+i*width;
+            if(__rcc_group_sort(order,count,cmp))goto permute;
+        }
+    }
+    for(left=0;left<count;left=right){
+        right=count-left>8?left+8:count;
+        for(i=left;i<right;i++){
+            value=p+i*width;
+            for(j=i;j>left&&cmp(order[j-1],value)>0;j--)order[j]=order[j-1];
+            order[j]=value;
+        }
+    }
+    for(span=8;span<count;span*=2){
+        for(left=0;left<count;left=right){
+            mid=left+span;if(mid>count)mid=count;
+            right=mid+span;if(right>count)right=count;
+            i=left;j=mid;k=left;
+            while(i<mid&&j<right){
+                if(cmp(order[i],order[j])<=0)work[k++]=order[i++];
+                else work[k++]=order[j++];
+            }
+            while(i<mid)work[k++]=order[i++];
+            while(j<right)work[k++]=order[j++];
+        }
+        swap=order;order=work;work=swap;
+    }
+permute:
+    for(i=0;i<count;i++){
+        first=p+i*width;
+        if(order[i]==first)continue;
+        memcpy(tmp,first,width);
+        dst=first;at=i;
+        while((from=order[at])!=first){
+            order[at]=dst;
+            memcpy(dst,from,width);
+            dst=from;at=(size_t)(from-p)/width;
+        }
+        order[at]=dst;
+        memcpy(dst,tmp,width);
+    }
+    free(storage);
 }
 /*@*/
 void *bsearch(const void *key,const void *base,size_t n,size_t width,__cmp cmp){

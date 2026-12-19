@@ -504,6 +504,12 @@ impl Function {
                     out.truncate(out.len() - 2);
                     out.push(Kst(v));
                 }
+                (Bin(test, kind), code @ [.., Bin(..), Kst(_)])
+                    if let Some(op) = combined_order(code, test, kind) =>
+                {
+                    out.truncate(out.len() - 6);
+                    out.push(op);
+                }
                 (Load(k), [.., Addr(n)]) => {
                     let v = Local(*n, k);
                     out.pop();
@@ -896,14 +902,141 @@ impl Default for Module {
         }
     }
 }
+// Integer comparisons of the same two stable operands can observe
+// exactly three orderings. Evaluate the expression in each ordering
+// and replace it with a single predicate, including after inlining a
+// three-way comparison. Floating point also has unordered operands.
+fn combined_order(ops: &[Op], test: B, kind: K) -> Option<Op> {
+    use Op::*;
+    let [
+        ..,
+        a,
+        b,
+        Bin(first, k),
+        x,
+        y,
+        Bin(second, t),
+        Bin(combine, width),
+        Kst(rhs),
+    ] = *ops
+    else {
+        return None;
+    };
+    if k != t
+        || k.real()
+        || kind.real()
+        || !test.comparison()
+        || !first.comparison()
+        || !second.comparison()
+        || !matches!(combine, B::Sub | B::Add | B::And | B::Or | B::Xor)
+        || !matches!(width, K::I | K::U | K::L | K::UL)
+        || !matches!(a, Local(..) | Kst(_))
+        || !matches!(b, Local(..) | Kst(_))
+    {
+        return None;
+    }
+    let reversed = if (a, b) == (x, y) {
+        false
+    } else if (a, b) == (y, x) {
+        true
+    } else {
+        return None;
+    };
+    let check = |a, b| {
+        let lhs = first.eval(k, a, b)?;
+        let other = if reversed {
+            second.eval(k, b, a)
+        } else {
+            second.eval(k, a, b)
+        }?;
+        test.eval(kind, combine.eval(width, lhs, other)?, rhs)
+    };
+    let op = match (check(0, 1)?, check(0, 0)?, check(1, 0)?) {
+        (1, 0, 0) => B::Lt,
+        (1, 1, 0) => B::Le,
+        (0, 1, 0) => B::Eq,
+        (1, 0, 1) => B::Ne,
+        (0, 1, 1) => B::Ge,
+        (0, 0, 1) => B::Gt,
+        _ => return None,
+    };
+    Some(Bin(op, k))
+}
+
+// An address may reach an indirect call through a parameter even when
+// the callee was unknown at parse time. Track only function designators
+// still present on the current block's stack, never a PHI or memory load.
+fn resolve_callbacks(f: &mut Function, targets: &mut [bool]) -> bool {
+    use Op::*;
+    if !f.ops.iter().any(|op| matches!(op, Call(..))) {
+        return false;
+    }
+    let mut values = Vec::new();
+    let mut changed = false;
+    for i in 0..f.ops.len() {
+        let op = f.ops[i];
+        let (pop, push) = match op {
+            Func(id) => {
+                values.push(Some((i, id)));
+                continue;
+            }
+            Kst(_) | Local(..) | Global(_) | Addr(_) => (0, true),
+            Load(_) | Cast(..) | Immediate(..) | Offset(_) | LeadingZeros | SquareRoot => (1, true),
+            Bin(..) | Store(_) | Copy(_) => (2, true),
+            Save(..) | Clear(_) | Pop => (1, false),
+            Volatile | Update(..) => continue,
+            Direct(_, n, _) => (n as usize, true),
+            Call(n, property) => {
+                let need = n as usize + 1;
+                if let Some(at) = values.len().checked_sub(need)
+                    && let Some((pos, id)) = values[at]
+                {
+                    f.ops[pos] = Addr(0);
+                    f.ops[i] = Direct(id, n, property);
+                    targets[id] = true;
+                    changed = true;
+                }
+                (need, true)
+            }
+            _ => {
+                values.clear();
+                continue;
+            }
+        };
+        values.truncate(values.len().saturating_sub(pop));
+        if push {
+            values.push(None);
+        }
+    }
+    if changed {
+        f.ops.retain(|&op| op != Addr(0));
+    }
+    changed
+}
+
 impl Module {
-    /// Propagate literal arguments common to every call to a function in a
+    /// Propagate constants and symbolic addresses common to every call to a function in a
     /// complete program. An address-taken function may be reached by a
     /// callback. An address-taken parameter may be overwritten through an
     /// alias. Neither is eligible. Retain the argument evaluation and ABI.
     pub fn propagate_arguments(&mut self) {
+        let mut targets = vec![false; self.funcs.len()];
+        // Forwarded callbacks can expose another layer of direct calls.
+        // Bound the amount of work for deeply nested forwarding chains.
+        for _ in 0..4 {
+            let (forwarded, direct) = self.propagate_once(&mut targets);
+            if direct {
+                self.inline_targets(Some(&targets));
+                targets.fill(false);
+            }
+            if !forwarded {
+                break;
+            }
+        }
+    }
+    fn propagate_once(&mut self, targets: &mut [bool]) -> (bool, bool) {
         use Op::*;
-        let mut callers: Vec<Option<Vec<Option<i64>>>> = vec![None; self.funcs.len()];
+        let mut callers: Vec<Option<Vec<Option<Op>>>> = vec![None; self.funcs.len()];
         for f in &self.funcs {
             for (i, &op) in f.ops.iter().enumerate() {
                 let (id, n) = match op {
@@ -935,8 +1068,8 @@ impl Module {
                 for arg in candidates.iter_mut().rev() {
                     let literal = if known {
                         match before.next() {
-                            Some(Kst(x)) => Some(*x),
-                            Some(Addr(_) | Local(..) | Func(_) | Global(_)) => None,
+                            Some(&op @ (Kst(_) | Func(_) | Global(_))) => Some(op),
+                            Some(Addr(_) | Local(..)) => None,
                             _ => {
                                 known = false;
                                 None
@@ -951,9 +1084,15 @@ impl Module {
                 }
             }
         }
+        let mut forwarded = false;
+        let mut direct = false;
         for (f, entry) in self.funcs.iter_mut().zip(callers) {
             let Some(mut args) = entry else { continue };
-            if args.iter().all(Option::is_none) {
+            // Keep byte primitives identifiable until the caller's
+            // length and fill value have both been propagated.
+            if args.iter().all(Option::is_none)
+                || f.runtime && matches!(f.ops.as_slice(), [.., Memory(_), Ret])
+            {
                 continue;
             }
             for &op in &f.ops {
@@ -972,14 +1111,26 @@ impl Module {
                     && slot % 8 == 0
                     && let Some(value) = args[slot / 8 - 1]
                 {
-                    *op = Kst(k.normalize(value));
+                    *op = match value {
+                        Kst(n) => Kst(k.normalize(n)),
+                        Func(_) if !k.real() && k.size() == 8 => {
+                            forwarded = true;
+                            value
+                        }
+                        Global(_) if !k.real() && k.size() == 8 => value,
+                        _ => continue,
+                    };
                     changed = true;
                 }
             }
             if changed {
+                if forwarded {
+                    direct |= resolve_callbacks(f, targets);
+                }
                 f.optimize();
             }
         }
+        (forwarded, direct)
     }
     /// Reuse results for branching, pure integer recursion. A full-width key
     /// and a separate valid bit handle collisions and a zero first argument.

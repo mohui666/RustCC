@@ -10,10 +10,11 @@ struct Body {
     labels: usize,
     on_stack: bool,
     read_only: bool,
+    storage: usize,
 }
 
 impl Body {
-    fn plan(f: &Function, id: usize, uses: usize) -> Option<Box<Self>> {
+    fn plan(f: &Function, id: usize, uses: usize, exposed: bool) -> Option<Box<Self>> {
         let n = f.params.len();
         let [ops @ .., Ret] = f.ops.as_slice() else {
             return None;
@@ -23,14 +24,28 @@ impl Body {
             || f.returns_record
             || f.variadic
             || f.round_slot != 0
-            || ops.len() > if uses == 1 { 72 } else { 14 }
+            || ops.len()
+                > if uses == 1 {
+                    72
+                } else if exposed {
+                    32
+                } else {
+                    14
+                }
         {
             return None;
         }
         let mut read_only = true;
+        let mut storage = 0;
         let mut on_stack = ops.len() >= n;
         for (i, &op) in ops.iter().enumerate() {
             match op {
+                Local(pos, _) | Save(pos, _) | Update(pos, ..)
+                    if exposed && pos > 8 * n && pos % 8 == 0 =>
+                {
+                    storage = storage.max(pos - 8 * n);
+                    on_stack = false;
+                }
                 Local(pos, k) => {
                     if pos == 0 || pos % 8 != 0 || f.params.get(pos / 8 - 1) != Some(&k) {
                         return None;
@@ -54,7 +69,7 @@ impl Body {
         let code = if on_stack { &ops[n..] } else { ops };
         // A single-use body replaces the out-of-line copy. At multiple
         // call sites, limit the cost of captures and duplicated branches.
-        if uses > 1 && !on_stack && code.len() > 10 {
+        if uses > 1 && !on_stack && !exposed && code.len() > 10 {
             return None;
         }
         Some(Box::new(Self {
@@ -63,6 +78,7 @@ impl Body {
             labels: f.labels,
             on_stack,
             read_only,
+            storage,
         }))
     }
 }
@@ -109,11 +125,19 @@ impl Context {
             f.ops.push(Save(pos, k));
             self.args.push(Local(pos, k));
         }
+        let params = 8 * body.params.len();
+        let offset = f.frame;
+        if body.storage != 0 {
+            f.slot(body.storage);
+        }
         let start = f.labels;
         f.labels += body.labels;
         let mut end = None;
         for &op in body.code.iter() {
             let op = match op {
+                Local(pos, k) if pos > params => Local(offset + (pos - params), k),
+                Save(pos, k) => Save(offset + (pos - params), k),
+                Update(pos, k, n) => Update(offset + (pos - params), k, n),
                 Local(pos, _) => self.args[self.args.len() - pos / 8],
                 Label(l) => Label(start + l),
                 Jump(l) => Jump(start + l),
@@ -129,63 +153,75 @@ impl Context {
     }
 }
 
-// Lower fixed-size runtime operations before argument propagation can
-// obscure their bodies. Evaluate both addresses once. Copy reads all
+// Lower fixed-size runtime operations after propagating call arguments.
+// Evaluate both addresses once. Copy reads all
 // source bytes before writing for this range, including for memmove.
-fn fixed_memory(functions: &mut [Function]) {
-    let operations = functions
-        .iter()
-        .map(|f| match f.ops.as_slice() {
-            [Local(8, _), Local(16, _), Local(24, _), Memory(op), Ret] if f.runtime => Some(*op),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    for f in functions {
-        let code = &mut f.ops;
-        let mut out = 0;
-        let mut input = 0;
-        while input < code.len() {
-            let i = input;
-            input += 1;
-            let op = code[i];
-            let kind = match op {
-                Direct(id, 3, _) => operations[id],
-                Memory(op) => Some(op),
+impl Module {
+    pub(crate) fn fixed_memory(&mut self) {
+        let operations = self
+            .funcs
+            .iter()
+            .map(|f| match f.ops.as_slice() {
+                [Local(8, _), Local(16, _), Local(24, _), Memory(op), Ret] if f.runtime => {
+                    Some(*op)
+                }
                 _ => None,
-            };
-            if let Some(kind) = kind
-                && let [.., Kst(n @ 4..=96)] = code[..out]
-            {
-                match kind {
-                    Bytes::Copy | Bytes::Move => {
-                        code[out - 1] = Copy(n as usize);
-                        continue;
-                    }
-                    Bytes::Fill if out >= 2 && code[out - 2] == Kst(0) => {
-                        out -= 2;
-                        if matches!(code.get(i + 1), Some(Pop)) {
-                            input += 1;
-                        } else {
-                            code[out] = Dup;
-                            out += 1;
+            })
+            .collect::<Vec<_>>();
+        for f in &mut self.funcs {
+            let code = &mut f.ops;
+            let mut out = 0;
+            let mut input = 0;
+            while input < code.len() {
+                let i = input;
+                input += 1;
+                let op = code[i];
+                let kind = match op {
+                    Direct(id, 3, _) => operations[id],
+                    Memory(op) => Some(op),
+                    _ => None,
+                };
+                if let Some(kind) = kind
+                    && let [.., Kst(n @ 4..=96)] = code[..out]
+                {
+                    match kind {
+                        Bytes::Copy | Bytes::Move => {
+                            code[out - 1] = Copy(n as usize);
+                            continue;
                         }
-                        code[out] = Clear(n as usize);
-                        out += 1;
-                        continue;
+                        Bytes::Fill if out >= 2 && code[out - 2] == Kst(0) => {
+                            out -= 2;
+                            if matches!(code.get(i + 1), Some(Pop)) {
+                                input += 1;
+                            } else {
+                                code[out] = Dup;
+                                out += 1;
+                            }
+                            code[out] = Clear(n as usize);
+                            out += 1;
+                            continue;
+                        }
+                        _ => {}
                     }
-                    _ => {}
+                }
+                code[out] = op;
+                out += 1;
+            }
+            code.truncate(out);
+        }
+    }
+
+    pub(crate) fn inline_calls(&mut self) {
+        self.inline_targets(None);
+    }
+    pub(super) fn inline_targets(&mut self, targets: Option<&[bool]>) {
+        if let Some(exposed) = targets {
+            for (f, &known) in self.funcs.iter_mut().zip(exposed) {
+                if known && !f.volatile && f.ops.len() <= 72 {
+                    f.lower_local_stores();
                 }
             }
-            code[out] = op;
-            out += 1;
         }
-        code.truncate(out);
-    }
-}
-
-impl Module {
-    pub(crate) fn inline_calls(&mut self) {
-        fixed_memory(&mut self.funcs);
         let mut uses = vec![0usize; self.funcs.len()];
         for op in self.funcs.iter().flat_map(|f| &f.ops) {
             if let Direct(id, ..) | Func(id) = *op {
@@ -196,7 +232,13 @@ impl Module {
             .funcs
             .iter()
             .enumerate()
-            .map(|(id, f)| Body::plan(f, id, uses[id]))
+            .map(|(id, f)| {
+                if targets.is_none_or(|t| t[id]) {
+                    Body::plan(f, id, uses[id], targets.is_some())
+                } else {
+                    None
+                }
+            })
             .collect();
         let replacement = |op: &Op| {
             let Direct(id, n, _) = *op else { return None };

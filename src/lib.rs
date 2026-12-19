@@ -102,6 +102,7 @@ impl Optimization {
         if unit.is_none() {
             m.propagate_arguments();
         }
+        m.fixed_memory();
         m.fold_bit_loops();
         if unit.is_none() {
             m.memoize_recursion();
