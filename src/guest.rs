@@ -146,7 +146,8 @@ extern "C" fn _start(argc: usize, argv: *const *const u8) -> ! {
         .to_str()
         .unwrap_or_else(|_| fail("rcc: invalid input path"));
     let input = read_file(path, usize::MAX).unwrap_or_else(|| fail("rcc: cannot open input"));
-    let source = core::str::from_utf8(&input).unwrap_or_else(|_| fail("rcc: invalid UTF-8"));
+    let source =
+        alloc::string::String::from_utf8(input).unwrap_or_else(|_| fail("rcc: invalid UTF-8"));
     let mut pp = match Preprocessor::for_target(Target::RustLinux) {
         Ok(pp) => pp,
         Err(e) => fail(&e.message),
@@ -155,14 +156,15 @@ extern "C" fn _start(argc: usize, argv: *const *const u8) -> ! {
     pp.includes = includes;
     pp.timestamp = Some(syscall(13, 0, 0, 0).max(0) as u64);
 
-    let tokens = pp.process(source, path);
+    let mut sources = rustcc::SourceMap::default();
+    let tokens = sources.process(&mut pp, source, path);
     let warnings = core::mem::take(&mut pp.warnings);
     drop(pp);
     let result = tokens
         .and_then(|tokens| build_units(alloc::vec![tokens], false))
         .and_then(|mut program| {
             for w in warnings.into_iter().chain(program.take_warnings()) {
-                let text = w.render_as(src.to_str().unwrap_or("input"), source, "warning");
+                let text = sources.render(&w, "warning");
                 if !write(2, text.as_bytes()) || !write(2, b"\n") {
                     exit(2);
                 }
@@ -176,7 +178,7 @@ extern "C" fn _start(argc: usize, argv: *const *const u8) -> ! {
         });
     let bytes = match result {
         Ok(bytes) => bytes,
-        Err(e) => fail(&e.render(src.to_str().unwrap_or("input"), source)),
+        Err(e) => fail(&sources.render(&e, "error")),
     };
     // O_EXCL prevents an alias of the source from being truncated.
     let output = syscall(5, dest.as_ptr() as usize, 1 | 0o100 | 0o200, 0o755);

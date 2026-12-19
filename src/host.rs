@@ -139,8 +139,7 @@ pub fn entry() -> Result<u8> {
     let mut units = Vec::new();
     let mut objects = Vec::new();
     let mut printed = String::new();
-    let mut sources = Vec::new();
-    let mut start = 0;
+    let mut sources = rustcc::SourceMap::default();
     for input in &inputs {
         if input.ends_with(".o") || input.ends_with(".obj") {
             if mode.is_some() {
@@ -155,11 +154,11 @@ pub fn entry() -> Result<u8> {
 
         pp.process(&defines, "<command>")
             .map_err(|e| e.render("<command>", &defines))?;
-        let mut words = pp
-            .process(&source, input)
-            .map_err(|e| e.render(input, &source))?;
+        let words = sources
+            .process(&mut pp, source, input)
+            .map_err(|e| sources.render(&e, "error"))?;
         for w in pp.warnings {
-            eprintln!("{}", w.render_as(input, &source, "warning"));
+            eprintln!("{}", sources.render(&w, "warning"));
         }
         if mode.as_deref() == Some("-E") {
             printed.push_str(
@@ -172,13 +171,7 @@ pub fn entry() -> Result<u8> {
             printed.push('\n');
             continue;
         }
-        for w in &mut words {
-            w.at = start + w.at.min(source.len());
-        }
         units.push(words);
-        let end = start + source.len() + 1;
-        sources.push((start, input, source));
-        start = end;
     }
     if mode.as_deref() == Some("-E") {
         if let Some(file) = output {
@@ -188,20 +181,10 @@ pub fn entry() -> Result<u8> {
         }
         return Ok(0);
     }
-    let render = |mut e: rustcc::Diagnostic, kind: &str| {
-        if sources.is_empty() {
-            return e.message;
-        }
-        let (base, name, source) = &sources[sources
-            .partition_point(|v| v.0 <= e.offset)
-            .saturating_sub(1)];
-        e.offset -= base;
-        e.render_as(name, source, kind)
-    };
-    let diagnostic = |e| render(e, "error");
+    let diagnostic = |e| sources.render(&e, "error");
     let report = |warnings: Vec<rustcc::Diagnostic>| {
         for w in warnings {
-            eprintln!("{}", render(w, "warning"));
+            eprintln!("{}", sources.render(&w, "warning"));
         }
     };
     if matches!(mode.as_deref(), Some("-c" | "-S")) {

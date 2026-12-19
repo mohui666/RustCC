@@ -179,3 +179,58 @@ fn generated_nesting() -> Result {
     )?;
     program(&s, Path::new("generated.c"))
 }
+
+#[test]
+fn diagnostics_follow_includes_and_line_control() -> Result {
+    let dir = std::env::temp_dir().join(format!("rustcc-source-map-{}", std::process::id()));
+    fs::create_dir(&dir)?;
+    let compiler =
+        std::env::var_os("RUSTCC_TEST_BIN").unwrap_or_else(|| env!("CARGO_BIN_EXE_rcc").into());
+    let run = |header: &str, unit: &str| -> Result<String> {
+        fs::write(dir.join("first.c"), "int other(void){return 0;}\n")?;
+        fs::write(dir.join("second.c"), unit)?;
+        fs::write(dir.join("outer.h"), "#include \"inner.h\"\n")?;
+        fs::write(dir.join("inner.h"), header)?;
+        let out = std::process::Command::new(&compiler)
+            .current_dir(&dir)
+            .args(["-fsyntax-only", "first.c", "second.c"])
+            .output()?;
+        assert!(!out.status.success(), "{out:?}");
+        Ok(String::from_utf8(out.stderr)?.replace("\r\n", "\n"))
+    };
+    let unit = "#include \"outer.h\"\nint main(){return 0;}\n";
+    let d = run("int f(){\r    return bad;\r}\r", unit)?;
+    assert!(
+        d.contains("inner.h:2:12: error: undeclared variable 'bad'\n    return bad;\n           ^"),
+        "{d}"
+    );
+    let d = run(
+        "#line 7'1 \"virt\\165al.h\"\r\n#warning mark\r\n#line 110\r\nint f(){return missing;}\r\n",
+        unit,
+    )?;
+    assert!(
+        d.contains("virtual.h:71:1: warning: mark") && d.contains("virtual.h:110:16: error:"),
+        "{d}"
+    );
+    let d = run(
+        "#line 105 \"other.c\"\n\\\n\\\nint f(){return missing;}\n",
+        unit,
+    )?;
+    assert!(d.contains("other.c:107:16: error:"), "{d}");
+    let d = run("int ok;\n/* missing close", unit)?;
+    assert!(
+        d.contains("inner.h:2:1: error: unterminated comment"),
+        "{d}"
+    );
+    let d = run(
+        "#line 9 \"rewritten.h\"\nint ok;\n",
+        "#line 27 \"main.c\"\n#include \"outer.h\"\nint main(){int 名=0;return bad;}\n",
+    )?;
+    assert!(d.contains("main.c:28:27: error:"), "{d}");
+    let d = run("", "\u{feff}int main(){return \\\r\nunknown;}\r\n")?;
+    assert!(d.contains("second.c:2:1: error:"), "{d}");
+    let d = run("", "\u{feff}int main(){return unknown;}\n")?;
+    assert!(d.contains("second.c:1:19: error:"), "{d}");
+    fs::remove_dir_all(dir)?;
+    Ok(())
+}

@@ -9,6 +9,8 @@ use alloc::{
     vec::Vec,
 };
 
+mod locations;
+pub use locations::SourceMap;
 mod spelling;
 use spelling::Spelling;
 #[derive(Debug, Clone)]
@@ -111,17 +113,19 @@ pub fn ident(s: &str) -> bool {
 // CRLF already occupies two bytes of whitespace. Only a spliced newline
 // changes offsets, so unspliced files need no additional lookup table.
 struct Translated {
+    base: usize,
     text: String,
     splices: Vec<(usize, usize)>,
 }
 impl Translated {
     fn original(&self, at: usize) -> usize {
         let i = self.splices.partition_point(|p| p.0 <= at);
-        if i == 0 {
-            at
-        } else {
-            at + self.splices[i - 1].1
-        }
+        self.base + at + if i == 0 { 0 } else { self.splices[i - 1].1 }
+    }
+    // A leading splice belongs to the following logical line. Its
+    // diagnostic origin precedes all bytes removed from that line.
+    fn line_origin(&self, at: usize, splice: usize) -> usize {
+        self.base + at + self.splices[..splice].last().map_or(0, |p| p.1)
     }
     fn lex(
         &self,
@@ -137,7 +141,7 @@ impl Translated {
             } else {
                 self.splices[first_splice - 1].1
             };
-            return tokenize(line, at + delta, out);
+            return tokenize(line, self.base + at + delta, out);
         }
         let start = out.len();
         tokenize(line, at, out).map_err(|mut e| {
@@ -149,8 +153,9 @@ impl Translated {
             while i < last_splice && self.splices[i].0 <= word.at {
                 i += 1
             }
+            word.at += self.base;
             if i != 0 {
-                word.at += self.splices[i - 1].1
+                word.at += self.splices[i - 1].1;
             }
         }
         Ok(())
@@ -234,7 +239,11 @@ fn translate(src: &str) -> Result<Translated> {
         i += 1;
     }
     let text = String::from_utf8(bytes).map_err(|_| error(0, "invalid source encoding"))?;
-    Ok(Translated { text, splices })
+    Ok(Translated {
+        base: 0,
+        text,
+        splices,
+    })
 }
 pub fn tokens(line: &str, offset: usize) -> Result<Vec<Word>> {
     let mut out = Vec::new();
@@ -646,6 +655,14 @@ impl Preprocessor {
             .all(|(name, old)| !seen.insert(name) || old.as_ref() == self.defs.get(name))
     }
     pub fn process(&mut self, src: &str, path: &str) -> Result<Vec<Word>> {
+        self.process_source(Source::new(src, path, 0, None)?, path, None)
+    }
+    fn process_source(
+        &mut self,
+        mut source: Source,
+        path: &str,
+        mut map: Option<&mut SourceMap>,
+    ) -> Result<Vec<Word>> {
         #[cfg(not(target_os = "none"))]
         self.timestamp.get_or_insert_with(|| {
             std::env::var("SOURCE_DATE_EPOCH")
@@ -663,7 +680,6 @@ impl Preprocessor {
         self.line = 0;
         self.lines.clear();
         self.changes.clear();
-        let mut source = Source::new(src, path, 0, None)?;
         let mut parents: Vec<(Source, String, String, usize)> = Vec::new();
         let mut out: Vec<Word> = Vec::new();
         let mut pending = Vec::new();
@@ -863,6 +879,7 @@ impl Preprocessor {
                             .filter(|n| (1..=2147483647).contains(n))
                             .ok_or_else(|| error(pos, "bad #line"))?
                             - 1;
+                        let mut decoded = Vec::new();
                         if let Some(file) = t.get(1) {
                             if !file.s.starts_with('"') {
                                 return Err(error(
@@ -870,8 +887,17 @@ impl Preprocessor {
                                     "#line requires a character string literal",
                                 ));
                             }
-                            append_literal(&file.s, file.at, 1, &mut Vec::new())?;
+                            append_literal(&file.s, file.at, 1, &mut decoded)?;
                             self.file_literal = file.s.to_string();
+                        }
+                        if source.rebase.is_none()
+                            && let Some(map) = map.as_deref_mut()
+                        {
+                            map.set_line(
+                                text.line_origin(offset, source.splice),
+                                self.line + 1,
+                                t.get(1).map(|_| decoded.as_slice()),
+                            );
                         }
                     }
                     "embed" => {
@@ -884,9 +910,13 @@ impl Preprocessor {
                         let (file, next) = if let Some((file, bytes)) =
                             self.external(name, spec.starts_with('"'), usize::MAX, pos)?
                         {
-                            let input = core::str::from_utf8(&bytes)
+                            let input = String::from_utf8(bytes)
                                 .map_err(|_| error(pos, "invalid UTF-8 header"))?;
-                            let next = Source::new(input, &file, self.changes.len(), None)?;
+                            let next = if let Some(map) = map.as_deref_mut() {
+                                map.add(&file, input, self.changes.len())?
+                            } else {
+                                Source::new(&input, &file, self.changes.len(), None)?
+                            };
                             (file, next)
                         } else if let Some(header) = super::library::header(name) {
                             (
@@ -918,11 +948,13 @@ impl Preprocessor {
                     _ => return Err(error(pos, "unknown preprocessing directive")),
                 }
             } else if source.active {
-                self.lines.push((pos, first_line));
+                self.lines
+                    .push((text.line_origin(start, first_splice), first_line));
                 for (i, &(at, removed)) in
                     text.splices[first_splice..source.splice].iter().enumerate()
                 {
-                    self.lines.push((at + removed, first_line + i + 1));
+                    self.lines
+                        .push((text.base + at + removed, first_line + i + 1));
                 }
                 let first = pending.len();
                 text.lex(line, start, first_splice, source.splice, &mut pending)?;

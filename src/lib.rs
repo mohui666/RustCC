@@ -22,11 +22,33 @@ impl Diagnostic {
         self.render_as(path, source, "error")
     }
     pub fn render_as(&self, path: &str, source: &str, kind: &str) -> String {
-        let before = source.get(..self.offset).unwrap_or(source);
-        let line = before.bytes().filter(|&b| b == 10).count() + 1;
-        let prefix = before.rsplit('\n').next().unwrap_or("");
+        self.render_at(path, source, kind, self.offset, 1)
+    }
+    fn render_at(
+        &self,
+        path: &str,
+        source: &str,
+        kind: &str,
+        offset: usize,
+        mut line: usize,
+    ) -> String {
+        let end = source.floor_char_boundary(offset.min(source.len()));
+        let before = &source[..end];
+        let mut start = 0;
+        for (i, b) in before.bytes().enumerate() {
+            if matches!(b, b'\r' | b'\n') {
+                if b == b'\r' || i == 0 || before.as_bytes()[i - 1] != b'\r' {
+                    line += 1;
+                }
+                start = i + 1;
+            }
+        }
+        if start == 0 && before.starts_with('\u{feff}') {
+            start = 3;
+        }
+        let prefix = &before[start..];
         let col = prefix.chars().count() + 1;
-        let row = source.lines().nth(line - 1).unwrap_or("");
+        let row = source[start..].split(['\r', '\n']).next().unwrap_or("");
         let pad: String = prefix
             .chars()
             .map(|c| if c == '\t' { c } else { ' ' })
@@ -50,7 +72,7 @@ pub struct Program(compiler::ir::Module);
 pub use compiler::native::object::{
     link, link_with_warnings, relocatable, relocatable_with_warnings,
 };
-pub use compiler::pp::{Preprocessor, Word};
+pub use compiler::pp::{Preprocessor, SourceMap, Word};
 pub fn analyze(source: &str) -> Result<Program> {
     analyze_for_target(source, Target::DEFAULT)
 }
