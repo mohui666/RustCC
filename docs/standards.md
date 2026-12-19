@@ -812,5 +812,20 @@
 | domain exception for infinite remainder | 7.12.10.2 | run | PASS |
 | minimum and maximum opposite zeros | 7.12.12 | run | PASS |
 | quiet unordered comparison macros | 7.12.17 | run | PASS |
+| exponential range reduction last bit | 7.12.6.1 | run | PASS |
+| exponential base ten small differences | 7.12.6.3 | run | PASS |
+| exponent directed underflow | 7.12.6.4 | run | PASS |
+| exponential saturation from above | 7.12.6.5 | run | PASS |
+| logarithm domain and pole | 7.12.6.11 | run | PASS |
+| logarithm of exact powers | 7.12.6.15 | run | PASS |
+| logarithm correction near unity | 7.12.6.16 | run | PASS |
+| tiny float logarithm flags | 7.12.6.14 | run | PASS |
+| compound with full width multiplier | 7.12.7.2 | run | PASS |
+| odd negative principal root rounding | 7.12.7.8 | run | PASS |
+| exact integral principal roots | 7.12.7.8 | run | PASS |
+| cube root directed rounding | 7.12.7.1 | run | PASS |
+| reciprocal square root single rounding | 7.12.7.9 | run | PASS |
+| hypotenuse avoids intermediate overflow | 7.12.7.4 | run | PASS |
+| hypotenuse separated operands | 7.12.7.4 | run | PASS |
 
-810 / 810 matched expectations.
+825 / 825 matched expectations.

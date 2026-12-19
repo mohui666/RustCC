@@ -1649,30 +1649,6 @@ double sqrt(double x){
     return __rcc_sqrt(x);
 }
 /*@*/
-double __rcc_exp_scaled(double x,int scale){
-    int n,i;double a,r=1;
-    if(x!=x||x==__rcc_inf)return x;
-    if(x==-__rcc_inf)return 0;
-    if(x>711||x< -746)return ldexp(1,x>0?2200:-2200);
-    n=(int)(x*1.4426950408889634+(x>=0?0.5:-0.5));
-    a=(x-n*0.6931471803691238)-n*1.9082149292705877e-10;
-    for(i=18;i>0;i--)r=1+a*r/i;
-    return ldexp(r,n+scale);
-}
-/*@*/
-double exp(double x){return __rcc_exp_scaled(x,0);}
-/*@*/
-double log(double x){
-    int n,i;double z,t,r,a;
-    if(x<=0){__rcc_errno=x==0?34:33;return x==0?-__rcc_inf:__rcc_nan;}if(x==__rcc_inf)return x;
-    a=frexp(x,&n);if(a<0.7071067811865476){a*=2;n--;}
-    z=(a-1)/(a+1);t=z;r=z;
-    for(i=3;i<=29;i+=2){t*=z*z;r+=t/i;}
-    return 2*r+n*0.6931471805599453;
-}
-/*@*/
-double log10(double v){return log(v)*0.4342944819032518;}
-/*@*/
 double __rcc_domain(void){__rcc_errno=33;feraiseexcept(1);return __rcc_nan;}
 /*@*/
 // Return the rounding residual of a product of two normalized mantissas.
@@ -1694,11 +1670,11 @@ int __rcc_pow_mul(double *m,double *d,double b,double db){
 double __rcc_ipow(double x,double dx,long long n){
     unsigned long k=n<0?0UL-(unsigned long)n:(unsigned long)n;
     double a=fabs(x),r=1,dr=0,t,inv,err,sign=(n&1)?x:1.0;
-    int e,re=0;
+    int env,e,re=0;
     if(!n)return 1;
     if(x!=x)return x;
     if(!a){
-        if(n<0){__rcc_errno=34;return copysign(__rcc_inf,sign);}
+        if(n<0){__rcc_errno=34;feraiseexcept(4);return copysign(__rcc_inf,sign);}
         return copysign(0,sign);
     }
     if(a==__rcc_inf)return copysign(n<0?0.0:a,sign);
@@ -1708,6 +1684,7 @@ double __rcc_ipow(double x,double dx,long long n){
         if(!t||fabs(t)==__rcc_inf)__rcc_errno=34;
         return t;
     }
+    env=__rcc_eval_begin();
     a=frexp(a,&e);
     if(dx)dx=ldexp(dx,-e);
     for(;;){
@@ -1720,25 +1697,10 @@ double __rcc_ipow(double x,double dx,long long n){
     if(n<0){
         inv=1/r;t=inv*r;
         err=((1-t)-__rcc_product_error(inv,r,t))-inv*dr;
-        r=inv+inv*err;
+        dr=inv*err;r=inv;
         re=-re;
     }
-    return ldexp(copysign(r,sign),re);
-}
-/*@*/
-double pow(double x,double y){
-    double a=fabs(x),b=fabs(y);
-    if(!y||x==1)return 1;
-    if(x!=x||y!=y)return x+y;
-    if(b==__rcc_inf)return a==1?1:(a>1)==(y>0)?__rcc_inf:0;
-    if(b<0x1p63&&y==(long long)y)return __rcc_ipow(x,0,(long long)y);
-    if(!a){if(y<0){__rcc_errno=34;return __rcc_inf;}return 0;}
-    if(a==__rcc_inf)return y>0?a:0;
-    if(b>=0x1p63)return a==1?1:ldexp(1,(a>1)==(y>0)?2200:-2200);
-    if(x<0)return __rcc_domain();
-    if(y==0.5)return sqrt(x);
-    if(y==-0.5)return 1/sqrt(x);
-    return exp(y*log(x));
+    return __rcc_finish_scaled(copysign(r,sign),sign<0?-dr:dr,re,env);
 }
 /*@*/
 double __rcc_reduce(double x,int *quadrant){
@@ -2072,6 +2034,14 @@ float __rcc_math_float(double x){
     float result=x;
     if((!result&&x)||(fabsf(result)==__rcc_inf&&fabs(x)!=__rcc_inf))__rcc_errno=34;
     return result;
+}
+/*@*/
+// A tiny transcendental result can coincide with the input in binary64.
+// The subsequent exact conversion to binary32 then raises no hardware flag.
+float __rcc_inexact_float(double x){
+    float y=__rcc_math_float(x);
+    if(x&&fabsf(y)<0x1p-126f){__rcc_errno=34;feraiseexcept(48);}
+    return y;
 }
 /*@*/
 float sqrtf(float x){return sqrt(x);}
@@ -2609,26 +2579,6 @@ double fmaximum_mag_num(double x,double y){return x!=x?y:y!=y?x:fmaximum_mag(x,y
 /*@*/
 double fminimum_mag_num(double x,double y){return x!=x?y:y!=y?x:fminimum_mag(x,y);}
 /*@*/
-double exp2(double x){if(x>=-1074&&x<=1023&&x==(int)x)return ldexp(1,(int)x);return exp(x*0.6931471805599453);}
-/*@*/
-double exp10(double x){return pow(10,x);}
-/*@*/
-double expm1(double x){double r=1;int i;if(fabs(x)>0.5)return exp(x)-1;for(i=18;i>=2;i--)r=1+x*r/i;return x*r;}
-/*@*/
-double exp2m1(double x){return expm1(x*0.6931471805599453);}
-/*@*/
-double exp10m1(double x){return expm1(x*2.302585092994046);}
-/*@*/
-double log2(double x){int n;double a;if(x<=0)return log(x);a=frexp(x,&n);return n-1+log(2*a)*1.4426950408889634;}
-/*@*/
-double log1p(double x){double a=1+x;if(a==1)return x;if(x<=-1||a==__rcc_inf)return log(a);return log(a)*(x/(a-1));}
-/*@*/
-double logp1(double x){return log1p(x);}
-/*@*/
-double log2p1(double x){return log1p(x)*1.4426950408889634;}
-/*@*/
-double log10p1(double x){return log1p(x)*0.4342944819032518;}
-/*@*/
 int ilogb(double x){
     int n;
     if(!x||x!=x||fabs(x)==__rcc_inf){
@@ -2656,19 +2606,6 @@ double scalbn(double x,int n){return ldexp(x,n);}
 /*@*/
 double scalbln(double x,long n){return ldexp(x,n>2100?2101:n< -2100?-2101:n);}
 /*@*/
-double hypot(double x,double y){
-    double a=fabs(x),b=fabs(y),r;
-    if(a==__rcc_inf||b==__rcc_inf)return __rcc_inf;
-    if(a<b){r=a;a=b;b=r;}if(!a)return b;r=b/a;r=a*sqrt(1+r*r);
-    if(r==__rcc_inf)__rcc_errno=34;return r;
-}
-/*@*/
-double cbrt(double x){
-    double a=fabs(x),v;int i;
-    if(!x||a==__rcc_inf)return x;v=exp(log(a)/3);
-    for(i=0;i<3;i++)v=(2*v+a/(v*v))/3;return copysign(v,x);
-}
-/*@*/
 double asinh(double x){double a=fabs(x);return copysign(a>1e150?log(a)+0.6931471805599453:log1p(a+a*a/(1+hypot(1,a))),x);}
 /*@*/
 double acosh(double x){return x>1e150?log(x)+0.6931471805599453:log(x+sqrt(x-1)*sqrt(x+1));}
@@ -2689,8 +2626,6 @@ double atanpi(double x){return atan(x)/3.141592653589793;}
 /*@*/
 double atan2pi(double y,double x){return atan2(y,x)/3.141592653589793;}
 /*@*/
-double rsqrt(double x){if(!x)__rcc_errno=34;return 1.0/sqrt(x);}
-/*@*/
 double pown(double x,long long n){return __rcc_ipow(x,0,n);}
 /*@*/
 double powr(double x,double y){
@@ -2698,27 +2633,6 @@ double powr(double x,double y){
     if(x!=x||y!=y)return x+y;
     return pow(fabs(x),y);
 }
-/*@*/
-double rootn(double x,long long n){
-    double a=fabs(x),r;
-    if(!n||(x<0&&!(n&1)))return __rcc_domain();
-    if(n==1||n==-1)return pown(x,n);
-    if(!a||a==__rcc_inf)return pown((n&1)?x:a,n);
-    if(n==2||n==-2)r=sqrt(a);
-    else if(n==3||n==-3)r=cbrt(a);
-    else r=exp(log(a)/fabs((double)n));
-    return copysign(n<0?1/r:r,x);
-}
-/*@*/
-double compoundn(double x,long long n){
-    double a,d;
-    if(x< -1)return __rcc_domain();
-    if(x==__rcc_inf)return pown(x,n);
-    a=1+x;
-    d=fabs(x)>1?1-(a-x):x-(a-1);
-    return __rcc_ipow(a,d,n);
-}
-
 /*@*/
 int __rcc_unlocked_fwide(FILE *f,int mode){
     if(!f->orientation&&mode){f->orientation=mode>0?1:-1;f->utf8=__rcc_utf8;}

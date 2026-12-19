@@ -1473,6 +1473,16 @@ impl Compiler {
             self.emit(Global(p));
             return Ok(val(self.types.pointer(UINT, Qualifiers::CONST)));
         }
+        if self.runtime && matches!(name.as_str(), "__rcc_exp_grid" | "__rcc_log_grid") {
+            let data: &[u8] = if name == "__rcc_log_grid" {
+                include_bytes!(concat!(env!("OUT_DIR"), "/log-grid.bin"))
+            } else {
+                include_bytes!(concat!(env!("OUT_DIR"), "/exp-grid.bin"))
+            };
+            let p = self.module.data(data);
+            self.emit(Global(p));
+            return Ok(val(self.types.pointer(DOUBLE, Qualifiers::CONST)));
+        }
         if self.runtime && matches!(name.as_str(), "__rcc_power_table" | "__rcc_two_over_pi") {
             let bytes: &[u8] = if name == "__rcc_two_over_pi" {
                 include_bytes!(concat!(env!("OUT_DIR"), "/invpi.bin"))

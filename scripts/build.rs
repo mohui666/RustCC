@@ -1,9 +1,16 @@
+mod math_tables;
 fn main() {
     // Generate the 70 addressable functions from the same operation table
     // used by the type-generic macros. Keep on-demand runtime selection.
     let mut runtime = String::from(include_str!("../src/libc/runtime.c"));
     runtime.push_str(
         include_str!("../src/libc/wide.c")
+            .split_once("*/")
+            .unwrap()
+            .1,
+    );
+    runtime.push_str(
+        include_str!("../src/libc/elementary.c")
             .split_once("*/")
             .unwrap()
             .1,
@@ -38,6 +45,7 @@ fn main() {
         }
     }
     let dest = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+    math_tables::build(&dest);
     unicode_tables(&dest);
     wide_tables(&dest);
     std::fs::write(dest.join("powers.bin"), decimal_powers()).unwrap();
@@ -158,7 +166,28 @@ fn main() {
                     .collect::<Vec<_>>()
                     .join(",");
                 let call = format!("{name}({args})");
-                let result = if ret == "float" {
+                let result = if ret == "float"
+                    && matches!(
+                        name,
+                        "sin"
+                            | "tan"
+                            | "asin"
+                            | "atan"
+                            | "sinh"
+                            | "tanh"
+                            | "asinh"
+                            | "atanh"
+                            | "expm1"
+                            | "exp2m1"
+                            | "exp10m1"
+                            | "log1p"
+                            | "logp1"
+                            | "log2p1"
+                            | "log10p1"
+                            | "erf"
+                    ) {
+                    format!("__rcc_inexact_float({call})")
+                } else if ret == "float" {
                     format!("__rcc_math_float({call})")
                 } else {
                     call
@@ -239,7 +268,16 @@ fn main() {
     ]
     .map(|(name, alt)| {
         let (_, body) = functions.remove(alt).unwrap();
-        (name, body.replacen(alt, name, 1))
+        let replacement = body.replacen(alt, name, 1);
+        let declaration = functions[name].0;
+        assert_eq!(
+            replacement.split_once('{').unwrap().0.trim(),
+            declaration.trim()
+        );
+        (
+            name,
+            replacement[replacement.find('{').unwrap()..].to_owned(),
+        )
     });
     let mut exports =
         String::from("pub fn exports(header: &str) -> Option<&'static str> {Some(match header {\n");
@@ -298,6 +336,7 @@ fn main() {
     let mut callers = vec![Vec::new(); indices.len()];
     for (name, (decl, body)) in functions {
         let deps = dependencies(body, name);
+        let body = &body[decl.len()..];
         for &dep in &deps {
             callers[dep].push(indices[name]);
         }

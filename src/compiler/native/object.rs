@@ -79,7 +79,7 @@ fn compile(
     c.prelude(prefix)?;
     if runtime {
         for body in bodies {
-            c.runtime_unit(library::runtime_tokens(body)?)?;
+            c.runtime_definition(body)?;
         }
     } else {
         c.imports_only();

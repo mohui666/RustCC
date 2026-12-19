@@ -50,9 +50,8 @@ fn span(code: &mut String, start: usize, n: usize) {
 // The format has already been validated by plain(). Long, repetitive
 // formats are cheaper to parse with the shared formatter at runtime.
 pub(super) fn specialize(text: &str, budget: usize) -> Option<String> {
-    let mut code = String::from(
-        "int printf(const char *fmt,...){va_list args=__rcc_va();int n=0;char buf[65],*s;long v;unsigned long u,k;",
-    );
+    let mut code =
+        String::from("{va_list args=__rcc_va();int n=0;char buf[65],*s;long v;unsigned long u,k;");
     let mut chars = text.bytes().peekable();
     let (mut start, mut offset) = (0, 0);
     while let Some(c) = chars.next() {

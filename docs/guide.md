@@ -166,6 +166,8 @@ shutdown
 
 [标准库导出表](../src/libc/exports.tsv)按头文件划分作用域。[构建脚本](../scripts/build.rs)生成函数依赖表、位操作函数和泛型数学分派。编译时只选取源文件提到的函数及其传递依赖。
 
+[初等函数](../src/libc/elementary.c)用两个双精度数保留主值与修正值。指数和对数先缩小自变量范围，最后按调用者的舍入方向合并并缩放，次正规数使用单独的舍入路径。[常量表生成器](../scripts/math_tables.rs)用整数定点运算生成计算所需的表，不调用宿主数学库。
+
 ```sh
 cargo test --offline --locked
 ./scripts/certify

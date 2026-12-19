@@ -4,8 +4,9 @@ mod printf;
 use super::pp::{Word, tokens};
 use crate::Result;
 use alloc::borrow::Cow;
-pub fn runtime_tokens(source: Cow<'static, str>) -> Result<Vec<Word>> {
-    tokens(&source, 0)
+pub(super) struct Definition {
+    pub name: &'static str,
+    pub body: Cow<'static, str>,
 }
 use alloc::{string::String, vec::Vec};
 
@@ -103,7 +104,7 @@ fn real_snprintf(tokens: &[Word], decimal: &mut bool) -> bool {
     false
 }
 
-pub fn select(units: &[Vec<Word>]) -> Result<(Vec<Word>, Vec<Cow<'static, str>>)> {
+pub fn select(units: &[Vec<Word>]) -> Result<(Vec<Word>, Vec<Definition>)> {
     let mut selected = [false; FUNCTIONS.len()];
     let mut work = Vec::new();
     let mut request = |name: &str| {
@@ -243,7 +244,10 @@ pub fn select(units: &[Vec<Word>]) -> Result<(Vec<Word>, Vec<Cow<'static, str>>)
         } else {
             None
         };
-        bodies.push(specialized.map_or(Cow::Borrowed(body), Cow::Owned));
+        bodies.push(Definition {
+            name: f.name,
+            body: specialized.map_or(Cow::Borrowed(body), Cow::Owned),
+        });
         // Normal termination runs callbacks first, then closes every
         // open stream. Select this even for indirect calls from libc.
         if matches!(f.name, "__rcc_output" | "__rcc_attach" | "freopen") {

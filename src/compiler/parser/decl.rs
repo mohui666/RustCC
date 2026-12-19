@@ -1153,7 +1153,7 @@ impl Compiler {
         self.scope().names.insert(name.into(), sym);
         Ok(id)
     }
-    fn function(&mut self, id: usize, ty: T) -> Result<()> {
+    pub(super) fn function(&mut self, id: usize, ty: T) -> Result<()> {
         if !self.parsing_inline() && !self.module.funcs[id].ops.is_empty() {
             return Err(self.err("duplicate function definition"));
         }

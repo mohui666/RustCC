@@ -17,7 +17,7 @@ pub fn build(mut units: Vec<Vec<pp::Word>>, check: bool) -> Result<ir::Module> {
         compiler.unit(unit)?;
     }
     for body in bodies {
-        compiler.runtime_unit(library::runtime_tokens(body)?)?;
+        compiler.runtime_definition(body)?;
     }
     compiler.finish(check)
 }

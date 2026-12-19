@@ -51,7 +51,7 @@ pub fn wide(t: T) -> bool {
 // of their compatible integer type in the high byte so arithmetic and
 // promotion do not require a type-table lookup.
 const ENUM_SHIFT: u32 = usize::BITS - 8;
-fn type_index(t: T) -> usize {
+pub(super) fn type_index(t: T) -> usize {
     t & ((1 << ENUM_SHIFT) - 1)
 }
 pub fn underlying(t: T) -> T {
@@ -225,6 +225,22 @@ impl core::ops::Index<T> for Types {
     }
 }
 impl Types {
+    // Remove types private to a compiled library body. A cached pointer
+    // can have an older pointee, so retire it by its own ID, not the
+    // pointee ID. The retained parts of the caches stay usable.
+    pub fn discard_local_types(&mut self, start: usize) {
+        for ty in self.entries.drain(start..) {
+            if let Type::Ptr(t, q) = ty {
+                if precision(t).is_some() || q.0 > 1 {
+                    self.sparse_pointers.remove(&(t, q));
+                } else {
+                    self.pointers[type_index(t)][usize::from(q.0)] = 0;
+                }
+            }
+        }
+        self.pointers.truncate(start);
+        self.origins.retain(|&id, _| id < start);
+    }
     pub fn begin_unit(&mut self) {
         self.units.push(self.entries.len());
     }

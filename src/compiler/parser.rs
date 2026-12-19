@@ -357,7 +357,38 @@ impl Compiler {
         self.runtime = false;
         Ok(())
     }
-    pub fn unit(&mut self, ts: Vec<Word>) -> Result<()> {
+    // Library declarations and bodies come from a single source. The
+    // prelude already owns the parameter names and types of each function.
+    pub fn runtime_definition(&mut self, definition: super::library::Definition) -> Result<()> {
+        let Some(&Symbol {
+            ty,
+            loc: Loc::Function(id),
+            ..
+        }) = self.builtins.names.get(definition.name)
+        else {
+            return Err(error(0, "missing runtime declaration"));
+        };
+        self.runtime = true;
+        let marker = 0u8;
+        self.begin_unit(pp::tokens(&definition.body, 0)?, &marker);
+        let first = self.types.entries.len();
+        let globals = self.globals.names.len();
+        self.function(id, ty)?;
+        // All interfaces live in the prelude. No other function can
+        // reference types local to this body unless it declared an extern.
+        if globals == self.globals.names.len() {
+            self.types.discard_local_types(first);
+            self.marks.types.retain(|&t, _| type_index(t) < first);
+            self.bounds.retain(|&t, _| t < first);
+        }
+        if self.i != self.ts.len() {
+            return Err(self.err("expected a single runtime function body"));
+        }
+        self.ts = Vec::new();
+        self.runtime = false;
+        Ok(())
+    }
+    fn begin_unit(&mut self, ts: Vec<Word>, marker: &u8) {
         self.ts = ts;
         self.i = 0;
         self.fp = fenv::Environment::default();
@@ -368,14 +399,17 @@ impl Compiler {
                 .functions
                 .retain(|id, _| *id < self.builtin_count);
         }
-        let marker = 0u8;
-        self.stack_origin = core::ptr::from_ref(&marker).addr();
+        self.stack_origin = core::ptr::from_ref(marker).addr();
         // Leave headroom for diagnostics and the host's thread builder.
         self.stack_budget = if cfg!(target_os = "none") {
             144 * 1024
         } else {
             384 * 1024
         };
+    }
+    pub fn unit(&mut self, ts: Vec<Word>) -> Result<()> {
+        let marker = 0u8;
+        self.begin_unit(ts, &marker);
         while self.i < self.ts.len() {
             if self.fp_pragmas() {
                 continue;
