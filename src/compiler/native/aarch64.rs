@@ -213,7 +213,12 @@ impl Arm<'_> {
             }
             return;
         } else {
-            self.emit(0xeb00001f | y << 16 | x << 5);
+            let cmp = if k.size() == 4 {
+                0x6b00001f
+            } else {
+                0xeb00001f
+            };
+            self.emit(cmp | y << 16 | x << 5);
         }
         if !flags {
             self.emit(0x9a9f07e0 | ((condition(op, k) ^ 1) << 12) | d);
@@ -298,7 +303,11 @@ impl Machine for Arm<'_> {
     const FIRST: u32 = 4;
     const COUNT: u32 = 12;
     fn capacity(&self) -> u32 {
-        if self.locals.leaf { 6 } else { Self::COUNT }
+        if self.locals.leaf || !self.locals.scratch.is_empty() {
+            6
+        } else {
+            Self::COUNT
+        }
     }
     fn encoder(&mut self) -> &mut Encoder {
         self.e
@@ -459,6 +468,37 @@ impl Machine for Arm<'_> {
         } else {
             self.normalize(b, 0);
         }
+    }
+    // A W-register operation preserves the low word and clears the high
+    // word. Omit SXTW only where the next consumer ignores those high bits.
+    fn result_kind(&self, b: B, k: K, tail: &[super::super::ir::Op]) -> K {
+        if k != K::I
+            || !matches!(
+                b,
+                B::Add | B::Sub | B::Mul | B::And | B::Or | B::Xor | B::Shl
+            )
+        {
+            return k;
+        }
+        let low = match tail {
+            [Jz(_), ..] => true,
+            [Store(t), Pop, ..] | [StoreAt(t, _), ..] => t.size() <= 4,
+            [Save(s, t), rest @ ..] => {
+                t.size() <= 4
+                    && self.locals.slot(*s).is_none()
+                    && rest.first() != Some(&Local(*s, *t))
+            }
+            [Cast(_, t), ..] => !t.real() && (t.size() < 4 || *t == K::U),
+            [Immediate(op, K::I | K::U, _), ..] => matches!(
+                op,
+                B::Add | B::Sub | B::Mul | B::Shl | B::And | B::Or | B::Xor
+            ),
+            [Bin(cmp, K::I | K::U), ..] | [Kst(_) | Local(..), Bin(cmp, K::I | K::U), ..] => {
+                cmp.comparison()
+            }
+            _ => false,
+        };
+        if low { K::U } else { k }
     }
     fn immediate(&mut self, op: B, k: K, n: i32, d: u32, x: u32) {
         let word = k == K::U;
@@ -653,7 +693,10 @@ impl Machine for Arm<'_> {
             return;
         }
         self.preserve(true);
-        self.code(&[0x910003bf, 0xa8c17bfd, 0xd65f03c0]);
+        if self.locals.adjust.is_none() {
+            self.emit(0x910003bf);
+        }
+        self.code(&[0xa8c17bfd, 0xd65f03c0]);
     }
     fn mem(&mut self, load: bool, k: K, r: u32, base: u32, off: i64) {
         Arm::mem(self, load, k, r, base, off);
@@ -714,11 +757,12 @@ impl Machine for Arm<'_> {
         }
     }
     fn compare_imm(&mut self, b: B, k: K, x: u32, v: i64, near: bool) -> usize {
+        let sf = if k.size() == 4 { 0 } else { 1 << 31 };
         if near && v == 0 && matches!(b, B::Eq | B::Ne) {
-            return self.hole(if b == B::Eq { 0xb5000000 } else { 0xb4000000 } | x);
+            return self.hole(if b == B::Eq { 0x35000000 } else { 0x34000000 } | sf | x);
         }
         if v.unsigned_abs() < 4096 {
-            let cmp = if v >= 0 { 0xf100001f } else { 0xb100001f };
+            let cmp = sf | if v >= 0 { 0x7100001f } else { 0x3100001f };
             self.emit(cmp | (v.unsigned_abs() as u32) << 10 | x << 5);
             self.jump_flags(condition(b, k), near)
         } else {

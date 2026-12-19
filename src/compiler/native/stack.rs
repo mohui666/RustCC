@@ -120,6 +120,9 @@ pub(super) trait Machine {
         self.normalize(k, d);
     }
     fn cast(&mut self, a: K, b: K);
+    fn result_kind(&self, _b: B, k: K, _tail: &[Op]) -> K {
+        k
+    }
     fn immediate(&mut self, op: B, k: K, n: i32, d: u32, x: u32);
     fn div_shift(&mut self, b: B, k: K, d: u32, x: u32, s: u32) {
         if k.unsigned() && b == B::Div {
@@ -266,15 +269,6 @@ impl Values {
         }
         self.next(a)
     }
-    fn writable<M: Machine>(&mut self, a: &mut M, fallback: u32) -> u32 {
-        let r = self.take(a, fallback);
-        if r == fallback || r == M::FIRST + self.len {
-            return r;
-        }
-        let d = M::FIRST + self.len;
-        a.mov(d, r);
-        d
-    }
     // Argument registers never alias the evaluation cache. Consume operands
     // before flushing live values so intrinsics avoid a stack round trip.
     fn argument<M: Machine>(&mut self, a: &mut M, reg: u32) {
@@ -285,6 +279,29 @@ impl Values {
         let d = self.next(a);
         a.mov(d, reg);
     }
+}
+
+// A value-producing store has the type of its destination. Only an
+// immediately preceding producer can establish that its high bits already
+// have that representation. A label, call or stack permutation breaks it.
+fn canonical(producer: Op, k: K) -> bool {
+    if k.size() == 8 {
+        return true;
+    }
+    let from = match producer {
+        Kst(v) => return k.normalize(v) == v,
+        Bin(b, _) if b.comparison() => return true,
+        Load(t)
+        | Local(_, t)
+        | Store(t)
+        | ReadBytes(t, _)
+        | Cast(_, t)
+        | Bin(_, t)
+        | Immediate(_, t, _)
+        | Select(_, t) => t,
+        _ => return false,
+    };
+    from == k || Encoder::trivial_cast(from, k)
 }
 
 fn field(ops: &[Op]) -> Option<(usize, i64, K)> {
@@ -448,7 +465,11 @@ pub(super) fn function<M: Machine>(mut a: M, f: &Function, near: bool) -> Result
                 a.mem(false, k, x, M::FP, -(slot as i64));
                 if a.local_reg(slot).is_none() && f.ops.get(pc) == Some(&Local(slot, k)) {
                     let d = values.next(&mut a);
-                    a.extend_to(k, d, x);
+                    if pc > 1 && canonical(f.ops[pc - 2], k) {
+                        a.mov(d, x);
+                    } else {
+                        a.extend_to(k, d, x);
+                    }
                     pc += 1;
                 }
             }
@@ -459,11 +480,16 @@ pub(super) fn function<M: Machine>(mut a: M, f: &Function, near: bool) -> Result
                 pc += 1;
             }
             Store(k) => {
-                let x = values.writable(&mut a, r0);
+                let x = values.take(&mut a, r0);
                 let p = values.take(&mut a, r1);
                 a.mem(false, k, x, p, 0);
-                a.normalize(k, x);
-                values.save(&mut a, x);
+                let ready = pc > 1 && canonical(f.ops[pc - 2], k);
+                let d = values.destination(&mut a, &f.ops, &mut pc, k);
+                if ready {
+                    a.mov(d, x);
+                } else {
+                    a.extend_to(k, d, x);
+                }
             }
             Pair(k, slot) => {
                 let y = values.take(&mut a, r2);
@@ -570,14 +596,16 @@ pub(super) fn function<M: Machine>(mut a: M, f: &Function, near: bool) -> Result
                     pc += 1;
                 } else {
                     let ty = if b.comparison() { K::I } else { k };
+                    let emit = a.result_kind(b, k, &f.ops[pc..]);
                     let d = values.destination(&mut a, &f.ops, &mut pc, ty);
-                    a.bin(b, k, d, x, y);
+                    a.bin(b, emit, d, x, y);
                 }
             }
             Immediate(b, k, n) => {
                 let x = values.take(&mut a, r0);
+                let emit = a.result_kind(b, k, &f.ops[pc..]);
                 let d = values.destination(&mut a, &f.ops, &mut pc, k);
-                a.immediate(b, k, n, d, x);
+                a.immediate(b, emit, n, d, x);
             }
             Update(slot, k, n) if let Some(r) = a.local_reg(slot) => {
                 values.preserve(&mut a, r);

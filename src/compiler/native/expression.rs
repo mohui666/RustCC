@@ -794,8 +794,11 @@ impl Encoder {
                     let prefix = depth.saturating_sub(n as usize);
                     let reg_call = self.uses_registers(id);
                     for j in 0..prefix {
-                        if matches!(live[j], Register) {
+                        // An earlier operand may still borrow a caller-saved
+                        // register, even after the local itself becomes dead.
+                        if matches!(live[j], Register | Saved(8..=11)) {
                             self.spill_arg(live[j], REGS[j]);
+                            live[j] = Register;
                         }
                     }
                     if reg_call {

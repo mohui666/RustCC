@@ -93,6 +93,50 @@ fn solve(
     None
 }
 
+// Return the candidates whose values must survive a call. At most one
+// word is needed for a shortlist of register candidates. An unknown
+// fixed point conservatively keeps every candidate out of scratch registers.
+pub(super) fn across_calls(f: &Function, order: impl Iterator<Item = usize>) -> u64 {
+    let index = order
+        .take(u64::BITS as usize)
+        .enumerate()
+        .map(|(i, s)| (s, i as u8))
+        .collect::<BTreeMap<_, _>>();
+    let mut across = 0;
+    let ids = f
+        .ops
+        .iter()
+        .map(|&op| match op {
+            Local(s, _) | Save(s, _) | Update(s, ..) => index.get(&s).copied().unwrap_or(NONE),
+            Addr(s) => {
+                if let Some(&i) = index.get(&s) {
+                    across |= 1u64 << i;
+                }
+                NONE
+            }
+            _ => NONE,
+        })
+        .collect::<Vec<_>>();
+    let Some(incoming) = solve(f, &ids, 0..f.ops.len()) else {
+        return u64::MAX;
+    };
+    let mut live = 0u64;
+    for (&op, &id) in f.ops.iter().zip(&ids).rev() {
+        if id != NONE {
+            if matches!(op, Save(..)) {
+                live &= !(1u64 << id);
+            } else {
+                live |= 1u64 << id;
+            }
+        } else if matches!(op, Call(..) | Direct(..)) {
+            across |= live;
+        } else {
+            live = edge(f, op, &incoming, live);
+        }
+    }
+    across
+}
+
 pub(super) fn compact(f: &mut Function) {
     if !f.ops.iter().any(|op| matches!(op, Save(..))) {
         return;
@@ -315,6 +359,10 @@ fn forward(
     }
     let mut immutable = !written;
     let mut values = vec![None::<(Op, u8)>; n];
+    // Facts about copies of mutable sources are valid only up to
+    // their next write, and never across a control-flow boundary.
+    let mut users = vec![0u64; n];
+    let mut stable = 0u64;
     let mut known = 0u64;
     let mut entry = true;
     for i in events {
@@ -326,11 +374,15 @@ fn forward(
                 Label(_) | Jz(_) | Jump(_) | Dispatch(_) | Ret | RetCopy(_)
             ) {
                 entry = false;
-                known &= immutable;
+                known &= stable;
             }
             continue;
         }
         let mask = 1u64 << id;
+        if matches!(op, Save(..) | Update(..)) {
+            known &= !(mask | users[id as usize]);
+            users[id as usize] = 0;
+        }
         match op {
             Local(..) if known & mask != 0 => {
                 let (v, source) = values[id as usize].unwrap();
@@ -338,7 +390,6 @@ fn forward(
                 ids[i] = source;
             }
             Save(_, k) if i > 0 => {
-                known &= !mask;
                 let rhs = f.ops[i - 1];
                 let source = ids[i - 1];
                 let value = match rhs {
@@ -347,7 +398,9 @@ fn forward(
                         Some((rhs, NONE))
                     }
                     Local(_, t)
-                        if t == k && source != NONE && immutable & (1u64 << source) != 0 =>
+                        if source != NONE
+                            && source != id
+                            && (t == k || Encoder::trivial_cast(t, k)) =>
                     {
                         Some((rhs, source))
                     }
@@ -357,11 +410,15 @@ fn forward(
                     immutable |= mask;
                 }
                 if let Some(v) = value {
+                    if v.1 != NONE && immutable & (1u64 << v.1) == 0 {
+                        users[v.1 as usize] |= mask;
+                    } else if immutable & mask != 0 {
+                        stable |= mask;
+                    }
                     values[id as usize] = Some(v);
                     known |= mask;
                 }
             }
-            Update(..) | Save(..) => known &= !mask,
             _ => {}
         }
     }

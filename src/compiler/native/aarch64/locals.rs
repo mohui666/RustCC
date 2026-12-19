@@ -24,8 +24,10 @@ pub(super) struct Locals {
     base: usize,
     pub(super) leaf: bool,
     pub(super) frameless: bool,
+    pub(super) adjust: Option<usize>,
     extended: bool,
     narrow: [Option<K>; EXTENDED],
+    pub(super) scratch: Vec<(usize, Option<K>)>,
 }
 
 impl Locals {
@@ -34,12 +36,12 @@ impl Locals {
         let mut labels = vec![usize::MAX; f.labels];
         let mut ranges = Vec::new();
         let mut leaf = !f.volatile && !f.variadic && !f.returns_record;
+        let mut scratch = leaf;
         for (i, &op) in f.ops.iter().enumerate() {
             match op {
                 Op::Label(l) => labels[l] = i,
-                Op::Call(..)
-                | Op::Direct(..)
-                | Op::Trap(_)
+                Op::Call(..) | Op::Direct(..) => leaf = false,
+                Op::Trap(_)
                 | Op::Atomic(_)
                 | Op::ThreadLocal
                 | Op::StackAlloc(_)
@@ -49,20 +51,24 @@ impl Locals {
                 | Op::Memory(_)
                 | Op::Copy(_)
                 | Op::RetCopy(_)
-                | Op::Clear(_) => leaf = false,
+                | Op::Clear(_) => {
+                    leaf = false;
+                    scratch = false;
+                }
                 Op::Jump(l) | Op::Jz(l) if labels[l] < i => ranges.push(labels[l]..i),
                 _ => {}
             }
         }
-        if leaf && !ranges.is_empty() {
+        if scratch && !ranges.is_empty() {
             // Counted kernels own all caller-saved registers.
             use super::super::patterns::{ByteLoop, Counted};
-            leaf = !f.ops.iter().enumerate().any(|(i, op)| {
+            scratch = !f.ops.iter().enumerate().any(|(i, op)| {
                 matches!(op, Op::Label(_))
                     && (ByteLoop::parse(&f.ops[i..]).is_some()
                         || Counted::parse(&f.ops[i..]).is_some())
             });
         }
+        leaf &= scratch;
         if !leaf && f.ops.len() < 10 {
             return Self::default();
         }
@@ -145,6 +151,7 @@ impl Locals {
                         (true, Slot(_)) => 1,
                         (true, GlobalAddress(_)) => 4,
                         (true, Frame) => unreachable!(),
+                        (false, Slot(_)) if scratch => 2,
                         (false, _) => 3,
                     }
             })
@@ -164,13 +171,41 @@ impl Locals {
             base,
             leaf,
             frameless: false,
+            adjust: None,
             extended,
             narrow: [None; EXTENDED],
+            scratch: Vec::new(),
         };
-        for (i, (key, c)) in scored.into_iter().take(limit).enumerate() {
-            locals.registers.push(key);
-            if !c.mixed {
-                locals.narrow[i] = c.kind;
+        let across = if scratch && !leaf {
+            super::super::slots::across_calls(
+                f,
+                scored.iter().filter_map(|(key, _)| match key {
+                    Slot(s) => Some(*s),
+                    _ => None,
+                }),
+            )
+        } else {
+            u64::MAX
+        };
+        let mut next = 0;
+        for (key, c) in scored {
+            let kind = if c.mixed { None } else { c.kind };
+            if let Slot(s) = key
+                && !leaf
+            {
+                let i = next;
+                next += 1;
+                if locals.scratch.len() < 6 && i < 64 && across & (1u64 << i) == 0 {
+                    locals.scratch.push((s, kind));
+                    continue;
+                }
+                if c.score < 3 {
+                    continue;
+                }
+            }
+            if locals.registers.len() < limit {
+                locals.narrow[locals.registers.len()] = kind;
+                locals.registers.push(key);
             }
         }
         locals.frameless = leaf
@@ -204,10 +239,18 @@ impl Locals {
         self.lookup(Input::GlobalAddress(n))
     }
     pub(super) fn kind(&self, reg: u32) -> Option<K> {
+        if !self.leaf && reg < 16 {
+            return self.scratch[(reg - 10) as usize].1;
+        }
         self.narrow[(reg - self.first()) as usize]
     }
     pub(super) fn slot(&self, n: usize) -> Option<u32> {
-        self.lookup(Input::Slot(n))
+        self.lookup(Input::Slot(n)).or_else(|| {
+            self.scratch
+                .iter()
+                .position(|(s, _)| *s == n)
+                .map(|i| 10 + i as u32)
+        })
     }
 }
 
@@ -222,7 +265,18 @@ impl Arm<'_> {
             } else {
                 (count * 8).next_multiple_of(16)
             };
-            self.add(31, 31, -((base + extra) as i64));
+            let size = base + extra;
+            let limit = if count.is_multiple_of(2) { 496 } else { 240 };
+            if (size == 0 || extra != 0 && size <= limit)
+                && !f
+                    .ops
+                    .iter()
+                    .any(|op| matches!(op, Op::StackAlloc(_) | Op::StackFree(_) | Op::Trap(_)))
+            {
+                self.locals.adjust = Some(size);
+            } else {
+                self.add(31, 31, -(size as i64));
+            }
             self.preserve(false);
         }
         if self.locals.registers.first() == Some(&Input::Frame) {
@@ -234,15 +288,51 @@ impl Arm<'_> {
             }
         }
     }
+    // At a normal return the evaluation stack is balanced. For a fixed,
+    // small frame, the bottom save can also reserve and release its space.
+    // A single saved register occupies the bottom of the padded pair.
+    fn bottom(&mut self, restore: bool) -> usize {
+        let n = self.locals.registers.len();
+        let Some(bytes) = self.locals.adjust else {
+            return n;
+        };
+        if bytes == 0 {
+            return n;
+        }
+        let off = if restore {
+            bytes as u32
+        } else {
+            0u32.wrapping_sub(bytes as u32)
+        };
+        let prefix = (n - 1) & !1;
+        let r = self.locals.first() + prefix as u32;
+        if n == prefix + 1 {
+            let inst = if restore { 0xf8400400 } else { 0xf8000c00 };
+            self.emit(inst | (off & 511) << 12 | 31 << 5 | r);
+        } else {
+            let inst = if restore { 0xa8c00000 } else { 0xa9800000 };
+            self.emit(inst | ((off >> 3) & 127) << 15 | (r + 1) << 10 | 31 << 5 | r);
+        }
+        prefix
+    }
+
     pub(super) fn preserve(&mut self, restore: bool) {
         if self.locals.leaf {
             return;
         }
+        let count = self.locals.registers.len();
+        let end = if !restore {
+            self.bottom(false)
+        } else if self.locals.adjust.is_some_and(|n| n != 0) {
+            (count - 1) & !1
+        } else {
+            count
+        };
         let mut i = 0;
-        while i < self.locals.registers.len() {
+        while i < end {
             let n = self.locals.base + 8 * i;
             let r = self.locals.first() + i as u32;
-            if i + 1 < self.locals.registers.len() && n + 16 <= 512 {
+            if i + 1 < end && n + 16 <= 512 {
                 let pair = if restore { 0xa9400000 } else { 0xa9000000 };
                 let offset = (128 - ((n + 16) as u32 / 8)) & 127;
                 self.emit(pair | offset << 15 | (r + 1) << 10 | 29 << 5 | r);
@@ -251,6 +341,9 @@ impl Arm<'_> {
                 self.mem(restore, K::UL, r, 29, -((n + self.e.incoming + 8) as i64));
                 i += 1;
             }
+        }
+        if restore {
+            self.bottom(true);
         }
     }
 }

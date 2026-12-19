@@ -33,6 +33,13 @@ pub(super) fn simplify(f: &mut Function) {
                         out -= 1;
                         op = Immediate(b, k, n);
                     }
+                    [.., Kst(x)] if b == B::And && x == u32::MAX as i64 && k.size() == 8 => {
+                        out -= 1;
+                        if discard_cast(&code[i + 1..], K::U) {
+                            continue;
+                        }
+                        op = Cast(k, K::U);
+                    }
                     [.., Kst(x)] if let Ok(n) = i32::try_from(x) => {
                         out -= 1;
                         op = Immediate(b, k, n);

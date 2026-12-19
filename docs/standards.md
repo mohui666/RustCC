@@ -908,5 +908,11 @@
 | signed field comparisons preserve promotions | 6.3.1.1+6.5.9 | run | PASS |
 | loaded fields are read at their declared width | 6.5.7+6.5.9 | run | PASS |
 | unsigned division above immediate width | 6.5.6 | run | PASS |
+| mutable copy expires after a source write | 6.5.17+6.8.5.2 | run | PASS |
+| forwarded narrow values keep their original sign | 6.3.1.1+6.5.17 | run | PASS |
+| call operands survive nested direct and indirect calls | 6.5.3.3+6.5.7 | run | PASS |
+| live ranges across calls on switch and loop edges | 6.5.3.3+6.8.5.3+6.8.6.4 | run | PASS |
+| signed comparison after a narrow operation | 6.3.1.3+6.5.9 | run | PASS |
+| assignment expression with a masked long | 6.5.11+6.5.17 | run | PASS |
 
-906 / 906 matched expectations.
+912 / 912 matched expectations.

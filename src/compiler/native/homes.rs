@@ -1,15 +1,14 @@
 //! Register homes for nonescaping scalars in the private x86-64 ABI.
-//! Leaf functions own R8..R11. If no live code needs the process registers
+//! R8..R11 hold locals that never cross a call. Without process registers
 //! or a saved context, R12..R14 can also survive nested calls.
 use super::*;
 use alloc::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
 pub(super) struct Homes {
-    slots: [usize; 4],
-    first: u8,
+    slots: [usize; 7],
     frame: usize,
-    kinds: [Option<K>; 4],
+    kinds: [Option<K>; 7],
     pub(super) frameless: bool,
 }
 
@@ -34,19 +33,13 @@ impl Homes {
         })
     }
     pub fn get(&self, n: usize) -> Option<u8> {
-        if self.first == 0 || n == 0 {
+        if n == 0 {
             return None;
         }
-        self.slots
-            .iter()
-            .position(|&s| s == n)
-            .map(|i| i as u8 + self.first)
+        self.slots.iter().position(|&s| s == n).map(|i| i as u8 + 8)
     }
     fn preserved(&self) -> usize {
-        if self.first != 12 {
-            return 0;
-        }
-        self.slots.iter().take_while(|&&n| n != 0).count()
+        self.slots[4..].iter().take_while(|&&n| n != 0).count()
     }
 }
 impl Encoder {
@@ -58,6 +51,7 @@ impl Encoder {
         // Volatile accesses keep their Addr/Volatile pair and are excluded
         // individually below. Other slots in the same function can be cached.
         let mut leaf = !self.cooperative && !f.volatile;
+        let mut scratch = leaf;
         let mut scores = BTreeMap::new();
         let mut bad = BTreeSet::new();
         for (i, &op) in f.ops.iter().enumerate() {
@@ -88,6 +82,7 @@ impl Encoder {
                         .or_else(|| patterns::Counted::parse(part).map(|c| c.len));
                     if let Some(n) = n {
                         leaf = false;
+                        scratch = false;
                         for op in &part[..n] {
                             if let Local(s, _) | Addr(s) | Update(s, ..) = *op {
                                 bad.insert(s);
@@ -104,10 +99,16 @@ impl Encoder {
             }
             *score += cost;
         }
-        if !leaf && !self.spare {
+        if !scratch && !self.spare {
             return;
         }
-        let threshold = if leaf { 1 } else { 7 };
+        let threshold = if leaf {
+            1
+        } else if scratch {
+            2
+        } else {
+            7
+        };
         let total = scores.len();
         let mut order = scores
             .into_iter()
@@ -119,18 +120,34 @@ impl Encoder {
         order.sort_unstable_by_key(|(slot, (_, n))| (core::cmp::Reverse(*n), *slot));
         self.homes.frameless =
             leaf && bad.is_empty() && total <= 4 && (f.params.is_empty() || self.register_params);
-        self.homes.first = if leaf { 8 } else { 12 };
         self.homes.frame = frame;
-        for (i, (slot, (k, _))) in order.into_iter().take(if leaf { 4 } else { 3 }).enumerate() {
-            self.homes.slots[i] = slot;
-            self.homes.kinds[i] = Some(k);
+        let across = if leaf {
+            0
+        } else if scratch {
+            slots::across_calls(f, order.iter().map(|x| x.0))
+        } else {
+            u64::MAX
+        };
+        let (mut temp, mut keep) = (0, 4);
+        for (i, (slot, (k, score))) in order.into_iter().enumerate() {
+            let j = if temp < 4 && i < 64 && across & (1u64 << i) == 0 {
+                temp += 1;
+                temp - 1
+            } else if !leaf && self.spare && keep < 7 && score >= 7 {
+                keep += 1;
+                keep - 1
+            } else {
+                continue;
+            };
+            self.homes.slots[j] = slot;
+            self.homes.kinds[j] = Some(k);
         }
     }
     pub(super) fn register_inputs(&mut self, n: usize) {
         for (i, &src) in super::expression::REGS.iter().enumerate().take(n) {
             let slot = 8 * (i + 1);
             if let Some(r) = self.homes.get(slot) {
-                let k = self.homes.kinds[(r - self.homes.first) as usize].unwrap();
+                let k = self.homes.kinds[(r - 8) as usize].unwrap();
                 self.load_ext(k, 4);
                 self.raw(&[0xc0 | ((r & 7) << 3) | src]);
             } else if !self.homes.frameless {
@@ -140,10 +157,12 @@ impl Encoder {
         }
     }
     pub(super) fn enter_homes(&mut self, f: &Function) {
-        for i in 0..4 {
-            let Some(k) = self.homes.kinds[i] else { break };
-            let r = self.homes.first + i as u8;
-            if self.homes.first == 12 {
+        for i in 0..self.homes.slots.len() {
+            let Some(k) = self.homes.kinds[i] else {
+                continue;
+            };
+            let r = 8 + i as u8;
+            if r >= 12 {
                 self.raw(&[0x41, 0x50 + (r & 7)]);
             }
             let slot = self.homes.slots[i];
