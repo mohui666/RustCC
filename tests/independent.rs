@@ -4,7 +4,7 @@ use rustcc::{Target, analyze, compile};
 use std::{fs, process::Command};
 
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
-const CASES: [(&str, &str, i32); 7] = [
+const CASES: [(&str, &str, i32); 8] = [
     (include_str!("values.c"), "values OK\nsecond\nfirst\n", 0),
     (
         include_str!("runtime.c"),
@@ -31,6 +31,18 @@ const CASES: [(&str, &str, i32); 7] = [
         include_str!("ops.c"),
         "30 6 -4 -3 -2147483648 -1 1 A %\nOK\n",
         37,
+    ),
+    (
+        r#"#include <stdlib.h>
+int main(void){
+#ifdef _WIN32
+    return system("exit /b 7")!=7;
+#else
+    return system("exit 7")!=7*256;
+#endif
+}"#,
+        "",
+        0,
     ),
 ];
 
@@ -63,6 +75,38 @@ fn compare_vm_and_machine_code() -> Result {
     }
     Ok(())
 }
+#[cfg(unix)]
+#[test]
+fn native_system_inherits_environment() -> Result {
+    let src = r#"#include <stdlib.h>
+int main(void){return system("test \"$RCC_SHELL_TEST\" = ok") != 0;}"#;
+    if let Some(target) = Target::NATIVE {
+        let image = compile(src, target).map_err(|e| e.render("shell.c", src))?;
+        assert!(run_native("env", &image, &[])?.status.success());
+    }
+    Ok(())
+}
+
+#[test]
+fn interpreter_clock_has_per_run_epoch_and_propagates_failure() -> Result {
+    use std::sync::atomic::{AtomicI64, Ordering};
+    static T: AtomicI64 = AtomicI64::new(7_000_000);
+    let src = "#include <time.h>\nint main(void){clock_t a=clock(); if(a==-1)return 7; clock_t b=clock();return a!=120||b!=240;}";
+    let program = analyze(src).map_err(|e| e.render("clock.c", src))?;
+    let argv = [String::from("clock")];
+    for _ in 0..2 {
+        let exit = program
+            .run_interactive_with_clock(&argv, || T.fetch_add(120, Ordering::Relaxed))
+            .map_err(|e| e.message)?;
+        assert_eq!(exit, 0);
+    }
+    let exit = program
+        .run_interactive_with_clock(&argv, || -1)
+        .map_err(|e| e.message)?;
+    assert_eq!(exit, 7);
+    Ok(())
+}
+
 #[test]
 fn reject_invalid_sources() {
     for src in [
@@ -843,7 +887,11 @@ fn run_native(name: &str, elf: &[u8], args: &[&str]) -> Result<std::process::Out
         fs::write(&path, elf)?;
         #[cfg(unix)]
         fs::set_permissions(&path, fs::Permissions::from_mode(0o700))?;
-        Command::new(&path).args(args).env_clear().output()
+        Command::new(&path)
+            .args(args)
+            .env_clear()
+            .env("RCC_SHELL_TEST", "ok")
+            .output()
     })();
     fs::remove_file(&path)?;
     Ok(output?)

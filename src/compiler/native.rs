@@ -1114,7 +1114,8 @@ impl Encoder {
         let opt = self.hole();
         self.raw(&[0x50, 0x48, 0x8d, 0x3d]);
         let sh = self.hole();
-        self.raw(&[0x57, 0x48, 0x89, 0xe6, 0x31, 0xd2]);
+        // execve("/bin/sh", argv, envp). R14 carries the startup environment.
+        self.raw(&[0x57, 0x48, 0x89, 0xe6, 0x4c, 0x89, 0xf2]);
         self.syscall(59, 11);
         self.raw(&[0xbf, 127, 0, 0, 0]);
         self.syscall(60, 1);

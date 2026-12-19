@@ -61,13 +61,30 @@ impl Encoder {
                 self.raw(&[0x5e, 0x5f]);
                 self.syscall(35, 0);
             }
+            Sleep => {
+                // RustLinux sleeps in 100 Hz ticks. Round nanoseconds up
+                // and allow a tick for the partially elapsed interval.
+                self.raw(&[0x5e, 0x5e, 0x8b, 0x46, 8, 0x05]);
+                self.int(9_999_999);
+                self.raw(&[0x31, 0xd2, 0xb9]);
+                self.int(10_000_000);
+                self.raw(&[0xf7, 0xf1, 0x48, 0x6b, 0x3e, 100, 0x0f, 0x80]);
+                let overflow = self.hole();
+                self.raw(&[0x48, 0x8d, 0x7c, 0x07, 1]);
+                self.syscall(0, 103);
+                self.raw(&[0xe9]);
+                let done = self.hole();
+                self.here(overflow);
+                self.raw(&[0x6a, 0xea, 0x58]); // -EINVAL
+                self.here(done);
+            }
             Context if !linux => self.switch_thread(),
             // The runtime selects the available path with __rcc_parallel.
-            Context | Spawn | Sleep | WaitThread | Yield | ThreadExit => {
+            Context | Spawn | WaitThread | Yield | ThreadExit => {
                 let bytes = match sys {
                     Context => 40,
                     Spawn => 32,
-                    Sleep | WaitThread => 16,
+                    WaitThread => 16,
                     _ => 0,
                 };
                 if bytes != 0 {

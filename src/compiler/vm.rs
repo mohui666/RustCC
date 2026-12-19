@@ -43,7 +43,7 @@ struct Vm<'a> {
     scheduler: Option<usize>,
     next_tick: u64,
     fp: i64,
-    started: std::time::Instant,
+    cpu_clock: Option<(fn() -> i64, i64)>,
 }
 fn fault() -> Diagnostic {
     error(0, "invalid memory or evaluation stack access")
@@ -65,7 +65,12 @@ fn strings(mem: &mut Vec<u8>, values: impl Iterator<Item = String>) -> i64 {
     }
     base as i64
 }
-pub fn run(m: &Module, argv: &[String], capture: Option<&mut Vec<u8>>) -> Result<i32> {
+pub fn run(
+    m: &Module,
+    argv: &[String],
+    capture: Option<&mut Vec<u8>>,
+    clock: Option<fn() -> i64>,
+) -> Result<i32> {
     let labels = m
         .funcs
         .iter()
@@ -119,7 +124,7 @@ pub fn run(m: &Module, argv: &[String], capture: Option<&mut Vec<u8>>) -> Result
         scheduler: None,
         next_tick: 0,
         fp: 0x1f80,
-        started: std::time::Instant::now(),
+        cpu_clock: clock.map(|read| (read, read())),
     };
     let mut status = 0;
     for id in [Some(0), Some(m.main), m.finish].into_iter().flatten() {
@@ -582,7 +587,18 @@ impl Vm<'_> {
                 self.write(p + 8, K::L, i64::from(now.subsec_nanos()))?;
                 Ok(0)
             }
-            Sys::Spawn | Sys::WaitThread | Sys::Sleep | Sys::ThreadExit => Err(fault()),
+            Sys::Sleep => {
+                self.pop()?;
+                let p = self.ptr()?;
+                let seconds = self.read(p, K::L)?;
+                let nanos = self.read(p + 8, K::L)?;
+                if seconds < 0 || !(0..1_000_000_000).contains(&nanos) {
+                    return Ok(-22);
+                }
+                std::thread::sleep(std::time::Duration::new(seconds as u64, nanos as u32));
+                Ok(0)
+            }
+            Sys::Spawn | Sys::WaitThread | Sys::ThreadExit => Err(fault()),
             Sys::GetFp => Ok(self.fp),
             Sys::SetFp => {
                 self.fp = (self.pop()? & 0x603d) | 0x1f80;
@@ -602,7 +618,19 @@ impl Vm<'_> {
                 let addr = self.ptr()?;
                 self.mem.unmap(addr, len)
             }
-            Sys::Clock => Ok(self.started.elapsed().as_micros() as i64),
+            Sys::Clock => {
+                let Some((read, start)) = self.cpu_clock else {
+                    // A library user may run multiple interpreters in one
+                    // process. Give each its own virtual processor clock.
+                    return Ok(i64::try_from(self.steps).unwrap_or(-1));
+                };
+                let now = read();
+                Ok(if start < 0 || now < start {
+                    -1
+                } else {
+                    now - start
+                })
+            }
             Sys::Time => Ok(std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |d| d.as_secs() as i64)),
@@ -622,13 +650,26 @@ impl Vm<'_> {
                 shell.arg("-c");
                 shell.arg(String::from_utf8_lossy(&args).as_ref());
                 let status = if let Some(out) = self.capture.as_mut() {
-                    let result = shell.output().map_err(|_| fault())?;
+                    let Ok(result) = shell.output() else {
+                        return Ok(-1);
+                    };
                     out.extend(result.stdout);
                     result.status
                 } else {
-                    shell.status().map_err(|_| fault())?
+                    let Ok(status) = shell.status() else {
+                        return Ok(-1);
+                    };
+                    status
                 };
-                Ok(i64::from(status.code().unwrap_or(1)) << 8)
+                #[cfg(unix)]
+                {
+                    use std::os::unix::process::ExitStatusExt;
+                    Ok(i64::from(status.into_raw()))
+                }
+                #[cfg(not(unix))]
+                {
+                    Ok(i64::from(status.code().unwrap_or(-1)))
+                }
             }
             Sys::Open => {
                 self.pop()?;

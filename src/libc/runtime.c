@@ -3529,7 +3529,8 @@ int thrd_sleep(const struct timespec *duration,struct timespec *remaining){
     struct timespec end;
     long r;
     if(!duration||duration->tv_sec<0||duration->tv_nsec<0||duration->tv_nsec>=1000000000)return -2;
-    if(__rcc_parallel()){
+    if(!duration->tv_sec&&!duration->tv_nsec)return 0;
+    if(__rcc_parallel()||__live==1){
         r=__rcc_sleep(duration,remaining);
         return r==0?0:r==-4?-1:-2;
     }

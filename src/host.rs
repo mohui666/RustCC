@@ -1,3 +1,4 @@
+mod clock;
 use rustcc::Target;
 use std::{
     env, fs,
@@ -239,7 +240,9 @@ pub fn entry() -> Result<u8> {
     match mode.as_deref() {
         Some("--run") => {
             argv.insert(0, inputs[0].clone());
-            let code = program.run_interactive(&argv).map_err(diagnostic)?;
+            let code = program
+                .run_interactive_with_clock(&argv, clock::process_time)
+                .map_err(diagnostic)?;
             return Ok(code as u8);
         }
         Some("--emit-ir") => writeln!(io::stdout().lock(), "{}", program.ir())?,

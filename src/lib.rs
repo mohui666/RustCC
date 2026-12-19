@@ -141,6 +141,8 @@ impl Program {
     pub fn executable(&self, target: Target) -> Result<Vec<u8>> {
         compiler::native::emit(&self.0, target)
     }
+    /// Run with captured output. The interpreter's default virtual CPU
+    /// clock advances one tick per instruction, independently for each run.
     #[cfg(not(target_os = "none"))]
     pub fn run(&self) -> Result<(i32, Vec<u8>)> {
         self.run_with_args(&[String::from("a.out")])
@@ -148,14 +150,20 @@ impl Program {
     #[cfg(not(target_os = "none"))]
     pub fn run_with_args(&self, argv: &[String]) -> Result<(i32, Vec<u8>)> {
         let mut output = Vec::new();
-        let code = compiler::vm::run(&self.0, argv, Some(&mut output))?;
+        let code = compiler::vm::run(&self.0, argv, Some(&mut output), None)?;
         Ok((code, output))
     }
     /// Interpret using the host's stdin, stdout and stderr. Unlike
     /// run_with_args, this preserves stream identity and flush timing.
     #[cfg(not(target_os = "none"))]
     pub fn run_interactive(&self, argv: &[String]) -> Result<i32> {
-        compiler::vm::run(&self.0, argv, None)
+        compiler::vm::run(&self.0, argv, None, None)
+    }
+    /// Interpret with a process CPU clock in microseconds. The VM
+    /// subtracts the starting reading and propagates -1 for unavailable time.
+    #[cfg(not(target_os = "none"))]
+    pub fn run_interactive_with_clock(&self, argv: &[String], clock: fn() -> i64) -> Result<i32> {
+        compiler::vm::run(&self.0, argv, None, Some(clock))
     }
     #[cfg(not(target_os = "none"))]
     pub fn ir(&self) -> String {
