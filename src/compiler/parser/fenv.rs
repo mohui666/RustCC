@@ -60,7 +60,7 @@ impl Compiler {
     // in Table 7.1 get a scoped change, after argument evaluation.
     pub(super) fn emit_call(&mut self, op: Op, callee: usize, generic: bool) -> Result<()> {
         if let Some(round) = self.fp.state.round
-            && let Direct(id, _) = op
+            && let Direct(id, _, _) = op
             && id < self.builtin_count
             && (generic
                 || self.ts[callee].s == self.module.funcs[id].name && !self.ts[callee].suppressed)
@@ -77,7 +77,7 @@ impl Compiler {
             Cast(a, b) => a.real() || b.real(),
             Bin(_, k) => k.real(),
             SquareRoot => true,
-            Direct(id, _) if fp.round.is_some() => matches!(
+            Direct(id, _, _) if fp.round.is_some() => matches!(
                 self.module.funcs[id].name.as_str(),
                 "__rcc_wide_float" | "__rcc_cprod" | "__rcc_cquot"
             ),

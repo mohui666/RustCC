@@ -57,7 +57,7 @@ impl Encoder {
             match *op {
                 Local(n, K::I | K::U) => slots.add(n, false)?,
                 Addr(n) if n != index => slots.add(n, true)?,
-                Local(..) | Addr(_) | Call(_) | Direct(..) | Trap(_) | Ret | RetCopy(_)
+                Local(..) | Addr(_) | Call(..) | Direct(..) | Trap(_) | Ret | RetCopy(_)
                 | Update(..) => return None,
                 _ => {}
             }

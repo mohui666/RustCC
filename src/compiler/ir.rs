@@ -296,7 +296,16 @@ pub enum Bytes {
     Find,
     Length,
 }
-#[derive(Debug, Clone, Copy)]
+// The stronger C23 property implies the weaker one. Keeping the
+// property on each call preserves its lexical scope, also through pointers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Property {
+    #[default]
+    Ordinary,
+    Reproducible,
+    Unsequenced,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Op {
     // Marks a volatile access. It has no machine instruction of its own,
     // but keeps loads/stores visible to every pattern-based optimization.
@@ -334,12 +343,34 @@ pub enum Op {
     Jump(usize),
     Jz(usize),
     Label(usize),
-    Call(u32),
-    Direct(usize, u32),
+    Call(u32, Property),
+    Direct(usize, u32, Property),
     Ret,
     RetCopy(usize),
     Va,
     Trap(Sys),
+}
+impl Op {
+    pub fn direct(id: usize, argc: u32) -> Self {
+        Self::Direct(id, argc, Property::Ordinary)
+    }
+    // Only two immediately consecutive calls with identical immutable
+    // inputs can be coalesced here. A discarded first call still has to
+    // execute: neither property guarantees termination.
+    fn repeated(self, code: &[Self]) -> Option<usize> {
+        use Op::*;
+        let n = match self {
+            Direct(_, n, p) if p != Property::Ordinary => n as usize,
+            Call(n, p) if p != Property::Ordinary => n as usize + 1,
+            _ => return None,
+        };
+        let (prior, inputs) = code.split_at_checked(code.len().checked_sub(n)?)?;
+        let (call, args) = prior.split_last()?;
+        (*call == self
+            && args.ends_with(inputs)
+            && inputs.iter().all(|op| matches!(op, Kst(_) | Local(..))))
+        .then_some(n)
+    }
 }
 // The opcode and its operands fit two machine words, including direct calls.
 const _: () = assert!(size_of::<Op>() <= 16);
@@ -414,6 +445,13 @@ impl Function {
         let mut out = Vec::with_capacity(self.ops.len());
         for op in core::mem::take(&mut self.ops) {
             match (op, out.as_slice()) {
+                (Direct(..) | Call(..), prev)
+                    if !self.volatile
+                        && let Some(n) = op.repeated(prev) =>
+                {
+                    out.truncate(out.len() - n);
+                    out.push(Dup);
+                }
                 (LeadingZeros, [.., Kst(x)]) => {
                     let zeros = x.leading_zeros();
                     out.pop();
@@ -780,7 +818,7 @@ impl Module {
                         callers[id] = Some(Vec::new());
                         continue;
                     }
-                    Direct(id, n) if n != 0 => (id, n as usize),
+                    Direct(id, n, _) if n != 0 => (id, n as usize),
                     _ => continue,
                 };
                 let callee = &self.funcs[id];
@@ -876,7 +914,7 @@ impl Module {
                 Kst(_) | Label(_) | Jump(_) | Jz(_) | Ret | Dup | Swap | Rot | Pop => true,
                 Local(8, k) | Immediate(_, k, _) | Bin(_, k) => !k.real(),
                 Cast(a, b) => !a.real() && !b.real(),
-                Direct(callee, 1) if callee == id => {
+                Direct(callee, 1, _) if callee == id => {
                     recursive += 1;
                     true
                 }
@@ -1006,4 +1044,85 @@ fn volatile_accesses_survive_optimization() {
         .windows(2)
         .filter(|w| matches!(w, [Op::Volatile, Op::Load(_) | Op::Store(_)]));
     assert_eq!(access.count(), 5);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Op::{Call, Direct};
+    use crate::{Program, analyze};
+    use alloc::format;
+    fn calls(p: &Program) -> usize {
+        p.0.funcs[p.0.main]
+            .ops
+            .iter()
+            .filter(|op| matches!(op, Direct(..) | Call(..)))
+            .count()
+    }
+    #[test]
+    fn repeatable_calls() {
+        for (definitions, body, before, after) in [
+            (
+                "typedef int F(int);F [[unsequenced]] f;int f(int x){return x*x;}",
+                "int n=3;return f(n)+f(n);",
+                2,
+                1,
+            ),
+            (
+                "int f(void)[[reproducible]]{return 4;}",
+                "return f()+f();",
+                2,
+                1,
+            ),
+            (
+                "int f(int x){return x*x;}typedef int F(int)[[reproducible]];",
+                "F *p=f;int(*q)(int)=f;auto h=1?q:p;int x=3;return h(x)+h(x);",
+                2,
+                1,
+            ),
+            (
+                "int f(int x)[[unsequenced]]{return x*x;}",
+                "volatile int n=3;return f(n)+f(n);",
+                2,
+                2,
+            ),
+            (
+                "int f(int x)[[reproducible]]{return x*x;}",
+                "return f(2)+f(3);",
+                2,
+                2,
+            ),
+            (
+                "int c;int arg(void){return ++c;}int f(int x)[[unsequenced]]{return x*x;}",
+                "return f(arg())+f(arg());",
+                4,
+                4,
+            ),
+            (
+                "int f(int *x)[[reproducible]]{return *x;}",
+                "int n=3,*p=&n;return f(p)+f(p);",
+                2,
+                2,
+            ),
+            (
+                "typedef int F(void);F [[reproducible]] f; F g; int g(void){return 1;}",
+                "return g()+g();",
+                2,
+                2,
+            ),
+            (
+                "int f(void)[[unsequenced]]{return 3;}",
+                "f();return 0;",
+                1,
+                1,
+            ),
+        ] {
+            let src = format!("{definitions} int main(void){{{body}}}");
+            let mut p = analyze(&src).unwrap();
+            assert_eq!(calls(&p), before, "{src}");
+            let reference = p.run().unwrap();
+            p.optimize();
+            assert_eq!(calls(&p), after, "{src}");
+            assert_eq!(p.run().unwrap(), reference, "{src}");
+        }
+    }
 }

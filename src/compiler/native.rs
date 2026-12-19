@@ -94,7 +94,7 @@ pub fn emit(m: &Module, target: Target) -> Result<Vec<u8>> {
             continue;
         }
         for op in &m.funcs[i].ops {
-            if let Func(id) | Direct(id, _) = *op
+            if let Func(id) | Direct(id, _, _) = *op
                 && !live[id]
             {
                 work.push(id);
@@ -502,7 +502,7 @@ impl Encoder {
                     | Offset(_)
                     | Bin(..)
                     | Immediate(..)
-                    | Call(_)
+                    | Call(..)
                     | Direct(..)
             );
             if !cached
@@ -804,12 +804,12 @@ impl Encoder {
                     branches.push((self.hole(), n));
                 }
                 Label(n) => dest[n] = self.bytes.len(),
-                Direct(id, n) => {
+                Direct(id, n, _) => {
                     self.direct(id, n as usize);
                     self.pop_args(n);
                     self.raw(&[0x50]);
                 }
-                Call(n) => {
+                Call(n, _) => {
                     self.raw(&[0x41, 0xba]);
                     self.int(n as i32);
                     if n < 16 {

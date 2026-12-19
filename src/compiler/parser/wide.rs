@@ -27,7 +27,7 @@ impl Compiler {
             let slot = self.slot(self.types.size(ty))?;
             self.emit(Addr(slot));
         }
-        self.emit(Direct(id, n + u32::from(out.is_some())));
+        self.emit(Op::direct(id, n + u32::from(out.is_some())));
         Ok(())
     }
     pub(super) fn wide_convert(&mut self, from: T, to: T) -> Result<()> {

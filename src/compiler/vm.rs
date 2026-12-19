@@ -492,18 +492,18 @@ impl Vm<'_> {
                         }
                     }
                 }
-                Call(n) | Direct(_, n) => {
+                Call(n, _) | Direct(_, n, _) => {
                     let n = n as usize;
                     let start = self.stack.len().checked_sub(n).ok_or_else(fault)?;
 
-                    let target = if let Direct(id, _) = op {
+                    let target = if let Direct(id, _, _) = op {
                         id
                     } else {
                         offset(*self.stack.get(start.wrapping_sub(1)).ok_or_else(fault)?)?
                             .checked_sub(1)
                             .ok_or_else(fault)?
                     };
-                    self.enter(target, n, matches!(op, Call(_)))?;
+                    self.enter(target, n, matches!(op, Call(..)))?;
                 }
                 Ret | RetCopy(_) => {
                     let mut result = self.pop()?;

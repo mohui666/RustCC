@@ -755,3 +755,40 @@ prior array bound rejects excess elements	6.2.7, 6.7.11	reject	extern int a[2];i
 star in definition after bound composition	6.7.7.3	reject	int g(int (*p)[4],int *x);int g(int (*p)[],int x[*]){return 0;}\nint main(void){return 0;}	star bound requires a prototype
 composite prototype with variable parameter stride	6.2.7, 6.7.7.3	run	int g(int n,int (*p)[4],int x[][n]);int g(int n,int (*p)[],int x[][n]){return sizeof *p != sizeof(int)*4 || sizeof *x != sizeof(int)*n;}\nint main(void){int x[2][3]={};return g(3,0,x);}
 composite prototype executes each bound once	6.2.7, 6.9.2	run	int calls;int g(int (*a)[2],int *b);int g(int (*a)[],int b[++calls]){return calls!=1;}\nint main(void){int b[2]={};return g(0,b);}
+fallthrough bypasses the other branch	6.7.13.6	run	int main(void){int n=0;switch(0){case 0:if(1){[[fallthrough]];}else{break;}case 1:n++;}return n-1;}
+fallthrough after else	6.7.13.6	run	int main(void){int n=0;switch(0){case 0:if(0){break;}else{[[fallthrough]];} case 1:n++;}return n-1;}
+fallthrough bypasses else but hits declaration	6.7.13.6	reject	int main(void){switch(0){case 0:if(0){[[fallthrough]];}else{break;}int a=3;case 1:break;}return 0;}	fallthrough must lead
+fallthrough requires an attribute declaration	6.7.13.6	reject	int main(void){int n=0;switch(0){case 0:if(1) [[fallthrough]];case 1:n++;}return n-1;}	invalid placement of fallthrough
+fallthrough within an iteration	6.7.13.6	run	int main(void){int n=0;switch(0){case 0:while(n<1){n++;[[fallthrough]];case 1:break;}}return n-1;}
+fallthrough before ordinary label	6.7.13.6	reject	int main(void){switch(0){case 0: [[fallthrough]]; next: case 1:break;}return 0;}	fallthrough must lead
+function property on pointer name	6.7.13.8.1	reject	int main(void){int (*p [[unsequenced]])(int);return 0;}	invalid placement of function type
+function property on integer type	6.7.13.8.1	reject	int [[unsequenced]] f(int);\nint main(void){return 0;}	invalid placement of function type
+function property on adjusted parameter	6.7.13.8.1	run	int g(int x){return x*x;}int f(int op(int)[[reproducible]],int v){return op(v)+op(v);}\nint main(void){return f(g,3)!=18;}
+function property on abstract declarator	6.7.13.8.1	run	int g(int n){return n;}\nint main(void){auto p = (int (*)(int)[[reproducible]]) g; return p(8)-8;}
+underscored properties and redeclaration	6.7.13.8.1	run	typedef int F(int);F [[__unsequenced__]] f; int f(int i)[[__reproducible__]]{return i*i;}\nint main(void){return f(5)!=25;}
+unsequenced call through a redeclaration	6.7.13.8.3	run	typedef int F(int);F [[unsequenced]] g; int g(int x){ return x*x+1;}\nint main(void){int x=3;return (g(x)+g(x))!=20;}
+reproducible function pointer calls	6.7.13.8.2	run	int g(int x){return x*x;}typedef int Fun(int)[[reproducible]];\nint main(void){Fun *p=g;int n=3;return p(n)+p(n)!=18;}
+composite function pointer attribute	6.2.7, 6.7.13.8.2	run	int g(int x){return x*x;}typedef int Fun(int)[[reproducible]];\nint main(void){Fun *p=g;int (*q)(int)=g;int n=3;auto h = 1?q:p;return h(n)+h(n)!=18;}
+unsequenced calls preserve argument effects	6.7.13.8.3	run	int c;int side(void){return ++c;}int g(int x)[[unsequenced]]{return x*x;}\nint main(void){return g(side())+g(side())!=5||c!=2;}
+reproducible calls with different arguments	6.7.13.8.2	run	int g(int x,int y)[[reproducible]]{return x*y;}\nint main(void){int n=3;return (g(n,4)+g(n,4))!=24 || (g(n,3)+g(n,4))!=21;}
+decorated function typedef leaves other users alone	6.7.13.8.2	run	typedef int F(void); F [[reproducible]] g; int g(void){return 1;} F h; int c;int h(void){return ++c;}\nint main(void){return h()+h()!=3||g()+g()!=2;}
+definition requires function declarator	6.9.2	reject	typedef int F(void);F f{return 1;}\nint main(void){return f()-1;}	single function declarator
+incomplete function result in definition	6.9.2	reject	struct S;struct S f(void){for(;;){}}\nint main(void){return 0;}	complete return type
+empty integer declaration	6.7.1	reject	int main(void){int;return 0;}	declaration requires a declarator
+anonymous record without declarator	6.7.1	reject	struct {int a;};\nint main(void){return 0;}	declaration requires a declarator
+typedef name alone declares nothing	6.7.1	reject	typedef int Q;Q;\nint main(void){return 0;}	declaration requires a declarator
+bare enum reference does not declare a tag	6.7.1	reject	enum E{A};enum E;\nint main(void){return 0;}	declaration requires a declarator
+typeof operand does not declare a tag	6.7.1	reject	struct S{int x;}; typeof(struct S);\nint main(void){return 0;}	declaration requires a declarator
+empty attribute sequence on record reference	6.7.3.2	reject	struct [[]] X *p;\nint main(void){return 0;}	attribute sequence requires
+prefixed attribute sequence on record reference	6.7.3.2	reject	struct S{struct [[other::A]] X *x;};\nint main(void){return 0;}	attribute sequence requires
+typeof operand cannot declare anonymous member	6.7.3.2	reject	struct S{typeof(struct {int x;});int z;};\nint main(void){return 0;}	missing member declarator
+mixed object declaration and function definition	6.9.2	reject	int x,f(int n){return n;}\nint main(void){return 0;}	single function declarator
+void parameter through typedef	6.7.7.4	run	typedef void V;int f(V){return 0;}\nint main(void){return f();}
+named void parameter through typedef	6.9.2	reject	typedef void V;int f(V a){return 0;}\nint main(void){return 0;}	invalid void parameter
+function returning pointer to function typedef	6.9.2	run	typedef int F(void);int g(void){return 42;} F *f(void){return g;}\nint main(void){return f()()-42;}
+return type completed after prototype	6.9.2	run	struct X;struct X f(void);struct X{int x;};struct X f(void){return(struct X){42};}\nint main(void){return f().x-42;}
+wide static assertion message in member list	6.7.12	run	struct S{static_assert(true,L"OK");int x;};\nint main(void){return 0;}
+UTF8 static assertion message	6.7.12	run	int main(void){static_assert(1,u8"正常");return 0;}
+decoded concatenated static assertion message	6.7.12	reject	int main(void){static_assert(0,"fail " U"连接");return 0;}	fail 连接
+concatenated UTF16 nodiscard reason	6.7.13.3	warn	[[nodiscard("take " u"值")]] int f(int x){return x;}\nint main(void){f(1);return 0;}	nodiscard call: take 值
+concatenated UTF32 deprecation reason	6.7.13.5	warn	[[deprecated("use " U"替代")]] int f(int x){return x;}\nint main(void){return f(1)-1;}	is deprecated: use 替代

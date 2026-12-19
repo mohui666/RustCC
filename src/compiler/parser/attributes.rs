@@ -5,6 +5,7 @@ use super::*;
 #[derive(Clone, Copy, Default)]
 pub(super) struct Attrs {
     bits: u8,
+    pub(super) property: Property,
     pub(super) deprecated: u32,
     pub(super) nodiscard: u32,
 }
@@ -38,6 +39,7 @@ impl Attrs {
     }
     pub(super) fn merge(mut self, rhs: Self) -> Self {
         self.bits |= rhs.bits;
+        self.property = self.property.max(rhs.property);
         if rhs.deprecated != 0 {
             self.deprecated = rhs.deprecated;
         }
@@ -85,36 +87,40 @@ impl Compiler {
         }
         Ok(())
     }
-    fn attribute_message(&mut self, clause: bool) -> Result<u32> {
-        let msg = if clause {
-            let Some(ty) = self.string_type() else {
-                return Err(self.err("expected attribute string"));
-            };
-            let text = self.literal()?;
-            self.need(")")?;
-            let width = self.types.size(ty);
-            let bytes = &text[..text.len() - width];
-            match width {
-                1 => String::from_utf8_lossy(bytes).into_owned(),
-                2 => char::decode_utf16(
-                    bytes
-                        .as_chunks::<2>()
-                        .0
-                        .iter()
-                        .map(|u| u16::from_le_bytes(*u)),
-                )
-                .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
-                .collect(),
-                _ => bytes
-                    .as_chunks::<4>()
+    // Diagnostics use the common encoding of all adjacent literals.
+    pub(super) fn message_text(&mut self) -> Result<String> {
+        let (ty, text) = self.string_data()?;
+        let width = self.types.size(ty);
+        let bytes = &text[..text.len() - width];
+        Ok(match width {
+            1 => String::from_utf8_lossy(bytes).into_owned(),
+            2 => char::decode_utf16(
+                bytes
+                    .as_chunks::<2>()
                     .0
                     .iter()
-                    .map(|u| {
-                        char::from_u32(u32::from_le_bytes(*u))
-                            .unwrap_or(char::REPLACEMENT_CHARACTER)
-                    })
-                    .collect(),
+                    .map(|u| u16::from_le_bytes(*u)),
+            )
+            .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
+            .collect(),
+            _ => bytes
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|u| {
+                    char::from_u32(u32::from_le_bytes(*u)).unwrap_or(char::REPLACEMENT_CHARACTER)
+                })
+                .collect(),
+        })
+    }
+    fn attribute_message(&mut self, clause: bool) -> Result<u32> {
+        let msg = if clause {
+            if self.string_type().is_none() {
+                return Err(self.err("expected attribute string"));
             }
+            let text = self.message_text()?;
+            self.need(")")?;
+            text
         } else {
             String::new()
         };
@@ -151,7 +157,14 @@ impl Compiler {
                         "maybe_unused" => UNUSED,
                         "fallthrough" => FALLTHROUGH,
                         "noreturn" => NORETURN,
-                        "reproducible" | "unsequenced" => FUNCTION_TYPE,
+                        "reproducible" => {
+                            a.property = a.property.max(Property::Reproducible);
+                            FUNCTION_TYPE
+                        }
+                        "unsequenced" => {
+                            a.property = Property::Unsequenced;
+                            FUNCTION_TYPE
+                        }
                         _ => return Err(error(self.ts[start].at, "unknown standard attribute")),
                     };
                     match kind {
@@ -257,7 +270,7 @@ impl Compiler {
                 match ops[i] {
                     Ret | RetCopy(_) => return true,
                     Trap(Sys::Exit | Sys::Restore | Sys::ThreadExit) => break,
-                    Direct(id, _)
+                    Direct(id, _, _)
                         if self
                             .marks
                             .functions

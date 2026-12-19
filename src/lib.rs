@@ -102,7 +102,7 @@ impl Program {
         self.optimize();
         let mut uses = alloc::vec![0usize;self.0.funcs.len()];
         for op in self.0.funcs.iter().flat_map(|f| &f.ops) {
-            if let Direct(id, _) | Func(id) = *op {
+            if let Direct(id, _, _) | Func(id) = *op {
                 uses[id] += 1;
             }
         }
@@ -142,7 +142,7 @@ impl Program {
         for f in &mut self.0.funcs {
             let mut replaced = false;
             for op in core::mem::take(&mut f.ops) {
-                if let Direct(id, n) = op
+                if let Direct(id, n, _) = op
                     && let Some((arity, body)) = &bodies[id]
                     && *arity == n as usize
                 {

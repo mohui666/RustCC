@@ -11,6 +11,19 @@ enum Storage {
     ThreadStatic,
     ThreadExtern,
 }
+#[derive(PartialEq, Eq)]
+enum Declares {
+    None,
+    AnonymousRecord,
+    TagOrEnumerators,
+}
+struct Specifiers {
+    ty: T,
+    storage: Storage,
+    align: Option<usize>,
+    frozen: bool,
+    declares: Declares,
+}
 const INFER: T = usize::MAX;
 const ATOMIC_INFER: T = usize::MAX - 1;
 pub(super) struct Cast {
@@ -34,6 +47,7 @@ enum Derived {
         Vec<Param>,
         bool,
         Option<alloc::boxed::Box<(Function, bool)>>,
+        Property,
     ),
 }
 impl Compiler {
@@ -85,16 +99,17 @@ impl Compiler {
                 })
             )
     }
-    fn spec(&mut self) -> Result<(T, Storage, Option<usize>, bool)> {
+    fn spec(&mut self) -> Result<Specifiers> {
         let mut attrs = Attrs::default();
         let out = self.spec_with(&mut attrs)?;
         attrs.check(0, self)?;
         Ok(out)
     }
-    fn spec_with(&mut self, attrs: &mut Attrs) -> Result<(T, Storage, Option<usize>, bool)> {
+    fn spec_with(&mut self, attrs: &mut Attrs) -> Result<Specifiers> {
         self.nested(|c| c.spec_inner(attrs))
     }
-    fn spec_inner(&mut self, attrs: &mut Attrs) -> Result<(T, Storage, Option<usize>, bool)> {
+    fn spec_inner(&mut self, attrs: &mut Attrs) -> Result<Specifiers> {
+        let mut declares = Declares::None;
         let mut frozen = false;
         let mut atomic = false;
         let mut thread = false;
@@ -282,7 +297,7 @@ impl Compiler {
                 "void" => base = Some(VOID),
                 "char" => base = Some(CHAR),
                 "struct" | "union" | "enum" => {
-                    base = Some(self.aggregate()?);
+                    base = Some(self.aggregate(&mut declares)?);
 
                     continue;
                 }
@@ -394,6 +409,7 @@ impl Compiler {
                 _ => return Err(self.err("invalid thread_local storage")),
             };
         }
+        let mut ty = ty;
         if self.s() == "[" && self.next() == "[" {
             let a = self.attributes()?;
             a.check(
@@ -404,6 +420,16 @@ impl Compiler {
                 },
                 self,
             )?;
+            if a.has(FUNCTION_TYPE) {
+                // Do not change another declaration sharing this typedef.
+                let mut decorated = self.types[ty].clone();
+                if let Type::Function { property, .. } = &mut decorated
+                    && *property < a.property
+                {
+                    *property = a.property;
+                    ty = self.types.add(decorated);
+                }
+            }
         }
         if qualifiers.contains(Qualifiers::RESTRICT)
             && !matches!(ty, INFER | ATOMIC_INFER)
@@ -412,7 +438,13 @@ impl Compiler {
             return Err(self.err("restrict requires a pointer to an object type"));
         }
         self.qualifiers = qualifiers;
-        Ok((ty, storage, requested, frozen))
+        Ok(Specifiers {
+            ty,
+            storage,
+            align: requested,
+            frozen,
+            declares,
+        })
     }
     fn atomic_type(&mut self, t: T) -> Result<T> {
         if matches!(
@@ -442,11 +474,13 @@ impl Compiler {
         }
         Ok(())
     }
-    fn aggregate(&mut self) -> Result<T> {
+    fn aggregate(&mut self, declares: &mut Declares) -> Result<T> {
         let union = self.s() == "union";
         let enumeration = self.s() == "enum";
         self.i += 1;
+        let start = self.i;
         let attrs = self.attributes()?;
+        let attributed = self.i != start;
         let at = self.at();
         let tag = if pp::ident(self.s()) {
             self.id()?
@@ -464,7 +498,13 @@ impl Compiler {
         if enumeration {
             let fixed = if self.eat(":") {
                 if self.is_type() {
-                    let (t, storage, align, frozen) = self.spec()?;
+                    let Specifiers {
+                        ty: t,
+                        storage,
+                        align,
+                        frozen,
+                        ..
+                    } = self.spec()?;
                     if frozen
                         || !(BOOL..=ULLONG).contains(&t)
                         || storage != Storage::Default
@@ -481,11 +521,20 @@ impl Compiler {
             } else {
                 None
             };
+            if fixed.is_some() || self.s() == "{" {
+                *declares = Declares::TagOrEnumerators;
+            }
             return self.enumeration(tag, existing, fixed, attrs, at);
         }
         let standalone = self.s() == ";";
-        if self.s() != "{" && !standalone {
+        *declares = if tag.is_empty() {
+            Declares::AnonymousRecord
+        } else {
+            Declares::TagOrEnumerators
+        };
+        if self.s() != "{" && !standalone && attributed {
             attrs.check(0, self)?;
+            return Err(self.err("attribute sequence requires a record declaration or definition"));
         }
         if tag.is_empty() && self.s() != "{" {
             return Err(self.err("expected record tag or definition"));
@@ -568,12 +617,15 @@ impl Compiler {
                 self.declare(false)?;
                 continue;
             }
-            let spec_start = self.i;
-            let (base, storage, alignment_spec, frozen) = self.spec()?;
+            let Specifiers {
+                ty: base,
+                storage,
+                align: alignment_spec,
+                frozen,
+                declares,
+            } = self.spec()?;
             let requested = alignment_spec.unwrap_or(0);
-            let specified_record = self.ts[spec_start..self.i]
-                .iter()
-                .any(|w| matches!(w.s.as_str(), "struct" | "union"));
+            let specified_record = declares == Declares::AnonymousRecord;
             if frozen || storage != Storage::Default {
                 return Err(self.err("invalid member storage class"));
             }
@@ -761,14 +813,12 @@ impl Compiler {
             loop {
                 if self.s() == "[" && self.next() == "[" {
                     let a = self.attributes()?;
-                    a.check(
-                        if matches!(chain.last(), Some(Derived::Function(..))) {
-                            FUNCTION_TYPE
-                        } else {
-                            0
-                        },
-                        self,
-                    )?;
+                    if let Some(Derived::Function(_, _, _, property)) = chain.last_mut() {
+                        a.check(FUNCTION_TYPE, self)?;
+                        *property = (*property).max(a.property);
+                    } else {
+                        a.check(0, self)?;
+                    }
                 }
                 if self.eat("[") {
                     let mut bound = false;
@@ -855,7 +905,13 @@ impl Compiler {
                             }
                             let (name, ty, attrs, register) = {
                                 let prefix = self.attributes()?;
-                                let (b, storage, align, frozen) = self.spec()?;
+                                let Specifiers {
+                                    ty: b,
+                                    storage,
+                                    align,
+                                    frozen,
+                                    ..
+                                } = self.spec()?;
                                 if frozen
                                     || !matches!(storage, Storage::Default | Storage::Register)
                                     || align.is_some()
@@ -877,6 +933,9 @@ impl Compiler {
                                 _ => ty,
                             };
                             if ty == VOID {
+                                if params.is_empty() && name.is_empty() && self.s() == ")" {
+                                    break;
+                                }
                                 return Err(self.err("invalid void parameter"));
                             }
                             if !name.is_empty() {
@@ -909,7 +968,7 @@ impl Compiler {
                     let has_star = core::mem::replace(&mut self.prototype_star, star);
                     let init = (!bounds.ops.is_empty() || has_star)
                         .then(|| alloc::boxed::Box::new((bounds, has_star)));
-                    chain.push(Derived::Function(params, va, init));
+                    chain.push(Derived::Function(params, va, init, Property::Ordinary));
                 } else {
                     break;
                 }
@@ -969,7 +1028,7 @@ impl Compiler {
                     }
                     self.types.add(Type::Array(ty, n))
                 }
-                Derived::Function(params, varargs, bounds) => {
+                Derived::Function(params, varargs, bounds, property) => {
                     if matches!(
                         self.types[ty],
                         Type::Array(..) | Type::Vla(..) | Type::Function { .. }
@@ -980,6 +1039,7 @@ impl Compiler {
                         ret: ty,
                         params,
                         varargs,
+                        property,
                     });
                     if let Some(init) = bounds {
                         self.bounds.insert(t, *init);
@@ -992,7 +1052,13 @@ impl Compiler {
         Ok((name, ty, attrs))
     }
     pub(super) fn cast_type(&mut self) -> Result<Cast> {
-        let (base, storage, alignment, frozen) = self.spec()?;
+        let Specifiers {
+            ty: base,
+            storage,
+            align: alignment,
+            frozen,
+            ..
+        } = self.spec()?;
         let (name, ty, attrs) = self.declarator(base)?;
         attrs.check(0, self)?;
         let register = storage == Storage::Register;
@@ -1018,7 +1084,13 @@ impl Compiler {
         })
     }
     pub(super) fn type_name(&mut self) -> Result<T> {
-        let (base, storage, align, frozen) = self.spec()?;
+        let Specifiers {
+            ty: base,
+            storage,
+            align,
+            frozen,
+            ..
+        } = self.spec()?;
         if frozen || storage != Storage::Default || align.is_some() {
             return Err(self.err("invalid type name"));
         }
@@ -1089,10 +1161,14 @@ impl Compiler {
             ret,
             params,
             varargs,
+            ..
         } = self.types[ty].to_owned()
         else {
             return Err(self.err("expected function"));
         };
+        if ret != VOID && self.types.size(ret) == 0 {
+            return Err(self.err("function definition requires a complete return type"));
+        }
         self.need("{")?;
         if self.parsing_inline() {
             self.f.name = self.module.funcs[id].name.clone();
@@ -1322,12 +1398,10 @@ impl Compiler {
             self.truth(e)?;
             let v = self.fold(mark)?;
             let message = if self.eat(",") {
-                if !self.s().starts_with('"') {
+                if self.string_type().is_none() {
                     return Err(self.err("expected assertion message"));
                 }
-                let text = self.s().to_string();
-                self.literal()?;
-                text
+                self.message_text()?
             } else {
                 String::new()
             };
@@ -1338,7 +1412,13 @@ impl Compiler {
             }
             return Ok(());
         }
-        let (base, mut storage, alignment_spec, frozen) = self.spec_with(&mut prefix)?;
+        let Specifiers {
+            ty: base,
+            mut storage,
+            align: alignment_spec,
+            frozen,
+            declares,
+        } = self.spec_with(&mut prefix)?;
         let requested = alignment_spec.unwrap_or(0);
         if file && matches!(storage, Storage::Automatic | Storage::Register) {
             return Err(self.err("invalid storage class at file scope"));
@@ -1371,8 +1451,12 @@ impl Compiler {
             if frozen {
                 return Err(self.err("constexpr requires an initializer"));
             }
+            if declares != Declares::TagOrEnumerators {
+                return Err(self.err("declaration requires a declarator, tag or enumerator list"));
+            }
             return Ok(());
         }
+        let mut first = true;
         let qualifier = self.qualifiers;
         loop {
             self.qualifiers = qualifier;
@@ -1483,6 +1567,11 @@ impl Compiler {
                 )?;
                 let marks = self.function_attrs(id, attrs, earlier)?;
                 if file && self.s() == "{" {
+                    if base == ty || !first {
+                        return Err(
+                            self.err("function definition requires a single function declarator")
+                        );
+                    }
                     self.marks.deprecated_context |= marks.deprecated != 0;
                     let composite = self.statics.names[&name].ty;
                     // Parameter initialization belongs to the definition. Its
@@ -1630,6 +1719,7 @@ impl Compiler {
             if !self.eat(",") {
                 break;
             }
+            first = false;
             if inferred {
                 return Err(self.err("auto inference requires exactly one declarator"));
             }

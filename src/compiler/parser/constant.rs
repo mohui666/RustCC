@@ -320,12 +320,12 @@ impl Compiler {
                     values.push(Number(x.low()));
                 }
                 Addr(_)
-                    if let Some(&Direct(id, _)) = ops.get(pc)
+                    if let Some(&Direct(id, _, _)) = ops.get(pc)
                         && self.module.funcs[id].name.starts_with("__rcc_wide_") =>
                 {
                     values.push(Value::Destination)
                 }
-                Direct(id, n) if self.module.funcs[id].name.starts_with("__rcc_wide_") => {
+                Direct(id, n, _) if self.module.funcs[id].name.starts_with("__rcc_wide_") => {
                     let split = values.len().checked_sub(n as usize).ok_or_else(invalid)?;
                     let v = wide_call(&self.module.funcs[id].name, &values[split..], fp)
                         .ok_or_else(invalid)?;
@@ -359,7 +359,7 @@ impl Compiler {
                     pc += 3;
                 }
                 Local(slot, K::UL) => values.push(spills.get(&slot).ok_or_else(invalid)?.clone()),
-                Addr(_) if let Some(&Direct(id, 5)) = ops.get(pc) => {
+                Addr(_) if let Some(&Direct(id, 5, _)) = ops.get(pc) => {
                     let split = values.len().checked_sub(4).ok_or_else(invalid)?;
                     let name = &self.module.funcs[id].name;
                     let pair = muldiv(name, &values[split..]).ok_or_else(invalid)?;

@@ -211,7 +211,7 @@ impl Encoder {
                 Addr(_) | Global(_) | Func(_) | Kst(_) | Local(..) => depth += 1,
                 Offset(_) | Load(_) | Cast(..) | Immediate(..) | LeadingZeros if depth != 0 => {}
                 Bin(..) if depth >= 2 => depth -= 1,
-                Direct(_, n) if depth >= n as usize => depth = depth + 1 - n as usize,
+                Direct(_, n, _) if depth >= n as usize => depth = depth + 1 - n as usize,
                 Store(k) if depth == 1 && matches!(rhs.get(i + 1), Some(Pop)) => {
                     return Some((i, k));
                 }

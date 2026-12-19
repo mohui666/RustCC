@@ -1003,6 +1003,7 @@ impl Compiler {
             mut ret,
             params,
             varargs,
+            property,
         } = self.types[func].to_owned()
         else {
             return Err(self.err("not callable"));
@@ -1083,8 +1084,20 @@ impl Compiler {
             argc += 1;
         }
         let argc = u32::try_from(argc).map_err(|_| self.err("too many arguments"))?;
+        let scalar_integer = |t| integral(t) && !wide(t);
+        // Only scalar integer calls are candidates. Pointer parameters
+        // may update their targets, and floating operations can raise flags.
+        let property = if property != Property::Ordinary
+            && !varargs
+            && scalar_integer(ret)
+            && params.iter().all(|p| scalar_integer(p.ty))
+        {
+            property
+        } else {
+            Property::Ordinary
+        };
         self.emit_call(
-            direct.map_or(Call(argc), |id| Direct(id, argc)),
+            direct.map_or(Call(argc, property), |id| Direct(id, argc, property)),
             callee,
             generic,
         )?;
@@ -1129,7 +1142,7 @@ impl Compiler {
             }
             self.f
                 .ops
-                .extend([Kst(width as i64), Kst(op), Direct(id, 3)]);
+                .extend([Kst(width as i64), Kst(op), Op::direct(id, 3)]);
             return Ok(val(match op {
                 10 => BOOL,
                 12 | 13 => t,
@@ -1166,7 +1179,7 @@ impl Compiler {
             Kst(flags),
             Kst((8 * self.types.size(dst)) as i64),
             Kst(op),
-            Direct(id, 6),
+            Op::direct(id, 6),
         ]);
         Ok(val(BOOL))
     }

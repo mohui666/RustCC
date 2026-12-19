@@ -26,6 +26,7 @@ impl Types {
                         ret,
                         mut params,
                         varargs,
+                        property,
                     } = self[a].clone()
                     else {
                         unreachable!()
@@ -33,13 +34,14 @@ impl Types {
                     let Function {
                         ret: s,
                         params: other,
+                        property: prior,
                         ..
                     } = self[b].clone()
                     else {
                         unreachable!()
                     };
                     let r = self.merge(ret, s, records);
-                    let mut changed = r != ret;
+                    let mut changed = r != ret || property < prior;
                     for (p, q) in params.iter_mut().zip(other) {
                         let t = self.merge(p.ty, q.ty, records);
                         changed |= p.ty != t;
@@ -50,6 +52,7 @@ impl Types {
                             ret: r,
                             params,
                             varargs,
+                            property: property.max(prior),
                         })
                     } else {
                         a

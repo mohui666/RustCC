@@ -29,7 +29,7 @@ impl Encoder {
             for &op in &f.ops {
                 match op {
                     Func(id) => self.register_calls[id] = false,
-                    Direct(id, n) if n as usize != m.funcs[id].params => {
+                    Direct(id, n, _) if n as usize != m.funcs[id].params => {
                         self.register_calls[id] = false
                     }
                     _ => {}
@@ -400,8 +400,8 @@ pub(super) fn function<M: Machine>(mut a: M, f: &Function, near: bool) -> Result
                     branches.push((a.jump(), l));
                 }
             }
-            Direct(_, n) | Call(n) => {
-                let id = if let Direct(id, _) = op {
+            Direct(_, n, _) | Call(n, _) => {
+                let id = if let Direct(id, _, _) = op {
                     Some(id)
                 } else {
                     None

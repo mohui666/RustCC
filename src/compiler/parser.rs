@@ -2,7 +2,7 @@ use super::{
     ir::{
         A, B, Bytes, Function, K, Layout, Module,
         Op::{self, *},
-        Sys,
+        Property, Sys,
     },
     pp::{self, Word},
     types::*,
@@ -438,7 +438,7 @@ impl Compiler {
                     Global(base),
                     Kst(size as i64),
                     Kst(align as i64),
-                    Direct(*id, 3),
+                    Op::direct(*id, 3),
                     Pop,
                 ]);
             }
@@ -462,7 +462,7 @@ impl Compiler {
         }
         for f in &self.module.funcs {
             for op in &f.ops {
-                if let Func(id) | Direct(id, _) = *op
+                if let Func(id) | Direct(id, _, _) = *op
                     && self.module.funcs[id].ops.is_empty()
                 {
                     return Err(error(

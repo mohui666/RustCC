@@ -235,7 +235,16 @@ impl Compiler {
             if self.eat("else") {
                 let end = self.label();
                 self.f.ops.extend([Jump(end), Label(alt)]);
+                // A fallthrough at the end of the true branch bypasses
+                // the other branch. Check the next item after the whole if.
+                let pending = self
+                    .switches
+                    .last_mut()
+                    .is_some_and(|sw| core::mem::take(&mut sw.fallthrough));
                 self.statement()?;
+                if pending && let Some(sw) = self.switches.last_mut() {
+                    sw.fallthrough = true;
+                }
                 self.emit(Label(end));
             } else {
                 self.emit(Label(alt));

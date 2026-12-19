@@ -197,7 +197,7 @@ fn adapter(e: &mut Encoder) -> Result<Adapter> {
         f.optimize();
         for &op in &f.ops {
             match op {
-                Direct(other, n) => {
+                Direct(other, n, _) => {
                     arity[other] = n as usize;
                     work.push(other);
                 }

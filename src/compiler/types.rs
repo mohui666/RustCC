@@ -1,5 +1,5 @@
 mod composite;
-use super::ir::K;
+use super::ir::{K, Property};
 use alloc::{collections::BTreeMap, string::String, vec, vec::Vec};
 pub type T = usize;
 pub const VOID: T = 0;
@@ -161,6 +161,7 @@ pub enum Type {
         ret: T,
         params: Vec<Param>,
         varargs: bool,
+        property: Property,
     },
 }
 // Each pointee can have one cached pointer type per qualification.
@@ -491,11 +492,13 @@ impl Types {
                     ret: r,
                     params: x,
                     varargs: v,
+                    ..
                 },
                 Type::Function {
                     ret: s,
                     params: y,
                     varargs: w,
+                    ..
                 },
             ) => {
                 v == w

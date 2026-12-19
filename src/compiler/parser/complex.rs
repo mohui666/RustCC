@@ -146,7 +146,7 @@ impl Compiler {
                 }
             }
             let out = self.slot(16)?;
-            self.f.ops.extend([Addr(out), Direct(id, 5)]);
+            self.f.ops.extend([Addr(out), Op::direct(id, 5)]);
             self.convert(CDOUBLE, ty)?;
             return Ok(ty);
         }

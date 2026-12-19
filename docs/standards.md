@@ -758,5 +758,42 @@
 | star in definition after bound composition | 6.7.7.3 | reject `star bound requires a prototype` | PASS |
 | composite prototype with variable parameter stride | 6.2.7, 6.7.7.3 | run | PASS |
 | composite prototype executes each bound once | 6.2.7, 6.9.2 | run | PASS |
+| fallthrough bypasses the other branch | 6.7.13.6 | run | PASS |
+| fallthrough after else | 6.7.13.6 | run | PASS |
+| fallthrough bypasses else but hits declaration | 6.7.13.6 | reject `fallthrough must lead` | PASS |
+| fallthrough requires an attribute declaration | 6.7.13.6 | reject `invalid placement of fallthrough` | PASS |
+| fallthrough within an iteration | 6.7.13.6 | run | PASS |
+| fallthrough before ordinary label | 6.7.13.6 | reject `fallthrough must lead` | PASS |
+| function property on pointer name | 6.7.13.8.1 | reject `invalid placement of function type` | PASS |
+| function property on integer type | 6.7.13.8.1 | reject `invalid placement of function type` | PASS |
+| function property on adjusted parameter | 6.7.13.8.1 | run | PASS |
+| function property on abstract declarator | 6.7.13.8.1 | run | PASS |
+| underscored properties and redeclaration | 6.7.13.8.1 | run | PASS |
+| unsequenced call through a redeclaration | 6.7.13.8.3 | run | PASS |
+| reproducible function pointer calls | 6.7.13.8.2 | run | PASS |
+| composite function pointer attribute | 6.2.7, 6.7.13.8.2 | run | PASS |
+| unsequenced calls preserve argument effects | 6.7.13.8.3 | run | PASS |
+| reproducible calls with different arguments | 6.7.13.8.2 | run | PASS |
+| decorated function typedef leaves other users alone | 6.7.13.8.2 | run | PASS |
+| definition requires function declarator | 6.9.2 | reject `single function declarator` | PASS |
+| incomplete function result in definition | 6.9.2 | reject `complete return type` | PASS |
+| empty integer declaration | 6.7.1 | reject `declaration requires a declarator` | PASS |
+| anonymous record without declarator | 6.7.1 | reject `declaration requires a declarator` | PASS |
+| typedef name alone declares nothing | 6.7.1 | reject `declaration requires a declarator` | PASS |
+| bare enum reference does not declare a tag | 6.7.1 | reject `declaration requires a declarator` | PASS |
+| typeof operand does not declare a tag | 6.7.1 | reject `declaration requires a declarator` | PASS |
+| empty attribute sequence on record reference | 6.7.3.2 | reject `attribute sequence requires` | PASS |
+| prefixed attribute sequence on record reference | 6.7.3.2 | reject `attribute sequence requires` | PASS |
+| typeof operand cannot declare anonymous member | 6.7.3.2 | reject `missing member declarator` | PASS |
+| mixed object declaration and function definition | 6.9.2 | reject `single function declarator` | PASS |
+| void parameter through typedef | 6.7.7.4 | run | PASS |
+| named void parameter through typedef | 6.9.2 | reject `invalid void parameter` | PASS |
+| function returning pointer to function typedef | 6.9.2 | run | PASS |
+| return type completed after prototype | 6.9.2 | run | PASS |
+| wide static assertion message in member list | 6.7.12 | run | PASS |
+| UTF8 static assertion message | 6.7.12 | run | PASS |
+| decoded concatenated static assertion message | 6.7.12 | reject `fail 连接` | PASS |
+| concatenated UTF16 nodiscard reason | 6.7.13.3 | warn `nodiscard call: take 值` | PASS |
+| concatenated UTF32 deprecation reason | 6.7.13.5 | warn `is deprecated: use 替代` | PASS |
 
-756 / 756 matched expectations.
+793 / 793 matched expectations.

@@ -97,7 +97,7 @@ rcc=target/release/rcc
 
 单精度值在解释器和机器码中直接以 32 位浮点位型传递，定参调用、原子交换和符号操作保留 NaN 载荷。可变参数调用按语言规则将 `float` 提升为 `double`。浮点常量按目标精度直接舍入。栈调用约定更新后，旧目标文件需从源码重新编译。
 
-[标准属性](../src/compiler/parser/attributes.rs)按声明位置检查参数和适用对象。丢弃 `[[nodiscard]]` 结果、使用 `[[deprecated]]` 实体或存在可返回路径的 `[[noreturn]]` 定义会产生警告。显式转换到 `void` 表示有意忽略返回值。`[[fallthrough]]` 后必须在当前循环的同一次迭代中到达同一 `switch` 的 `case` 或 `default`。`[[unsequenced]]` 和 `[[reproducible]]` 暂用于检查函数类型上的写法。
+[标准属性](../src/compiler/parser/attributes.rs)按声明位置检查参数和适用对象。丢弃 `[[nodiscard]]` 结果、使用 `[[deprecated]]` 实体或存在可返回路径的 `[[noreturn]]` 定义会产生警告。显式转换到 `void` 表示有意忽略返回值。`[[fallthrough]]` 后必须在当前循环的同一次迭代中到达同一 `switch` 的 `case` 或 `default`。函数类型上的 `[[unsequenced]]` 和 `[[reproducible]]` 会随可见声明合成，保留到直接调用和函数指针调用的中间代码。优化器能复用相邻两次相同调用的结果。当前限固定参数、整数参数与整数返回值，实参只含相同常量或局部读取。保留首次调用以及带副作用的实参求值。
 
 [内存分配器](../src/libc/runtime.c)按大小管理空闲块，合并相邻空闲区域，尽量原地调整 `realloc` 大小。`malloc` 提供 16 字节对齐，`aligned_alloc` 接受最大 1 GiB 的二次幂对齐值，实际分配还受平台内存限制。Linux 使用匿名映射扩充内存池，解释器把独立映射与主栈分开管理，释放映射会归还内存。[解释器文件系统](../src/compiler/vm/file.rs)按被写入的页分配空间，删除或改名不影响已有打开的文件。RustLinux 中的编译器和 C 程序都通过 `brk` 使用镜像末端到用户栈保护页之间的剩余空间，由内核按需分配物理页。零字节申请按最小块处理。
 
