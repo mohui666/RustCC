@@ -6,6 +6,7 @@ mod aarch64;
 mod atomic;
 mod bytes;
 mod compact;
+mod control;
 mod darwin;
 mod expression;
 mod homes;
@@ -18,6 +19,7 @@ mod patterns;
 mod pe;
 mod registers;
 mod riscv64;
+mod slots;
 mod stack;
 mod threads;
 mod vector;
@@ -121,7 +123,7 @@ fn prepare(m: &Module, target: Target) -> Result<(Encoder, Vec<bool>)> {
         }
     }
     e.select_calls(m, &live);
-    if target.arch == Architecture::X86_64 {
+    if matches!(target.arch, Architecture::X86_64 | Architecture::Aarch64) {
         e.spare = homes::Homes::available(m, &live);
     }
     Ok((e, live))
@@ -590,6 +592,12 @@ impl Encoder {
             }
             match op {
                 Volatile => {}
+                Save(n, k) => self.store_to(Addr(n), k, false),
+                Select(b, k) => {
+                    self.raw(&[0x59, 0x58]);
+                    self.select_pair(0, 1, b, k);
+                    self.raw(&[0x50]);
+                }
                 Atomic(a) => self.atomic(a),
                 Pair(kind, slot) => {
                     // The top of the expression stack is [imaginary,real].

@@ -620,6 +620,11 @@ impl Machine for Arm<'_> {
     fn bin(&mut self, b: B, k: K, d: u32, x: u32, y: u32) {
         self.binary(b, k, d, x, y, false);
     }
+    fn select(&mut self, b: B, k: K, d: u32, x: u32, y: u32) -> Result<()> {
+        self.emit(0xeb00001f | y << 16 | x << 5);
+        self.emit(0x9a800000 | y << 16 | condition(b, k) << 12 | x << 5 | d);
+        Ok(())
+    }
     fn clz(&mut self, d: u32, x: u32) {
         self.emit(0xdac01000 | x << 5 | d);
     }

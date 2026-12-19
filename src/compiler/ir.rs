@@ -324,6 +324,10 @@ pub enum Op {
     Func(usize),
     Load(K),
     Store(K),
+    // Pop a value and write it directly to a frame slot.
+    Save(usize, K),
+    // Consume x and y, select x when x op y, otherwise y.
+    Select(B, K),
     Copy(usize),
     Clear(usize),
     StackAlloc(usize),
@@ -573,8 +577,7 @@ impl Function {
                     Store(dst),
                     Pop,
                     rest @ ..,
-                ] if !self.volatile
-                    && k == t
+                ] if k == t
                     && t == dst
                     && !k.real()
                     && matches!(b, B::Add | B::Sub)
@@ -706,7 +709,7 @@ impl Function {
     }
     // Find reachable instructions after folding constant conditions. A
     // backwards goto or switch dispatch can revive a block after a return.
-    fn remove_unreachable(&mut self) {
+    pub(super) fn remove_unreachable(&mut self) {
         use Op::*;
         if self.labels == 0 {
             if let Some(end) = self
@@ -941,7 +944,7 @@ impl Module {
                 continue;
             }
             for &op in &f.ops {
-                if let Addr(slot) | Update(slot, _, _) = op
+                if let Addr(slot) | Save(slot, _) | Update(slot, _, _) = op
                     && slot > 0
                     && slot <= 8 * f.params
                 {

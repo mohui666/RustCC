@@ -1,0 +1,417 @@
+//! Late control-flow layout. Keep the private labels of counted kernels
+//! intact until instruction selection. All other basic blocks may refer
+//! to each other by label, including jumps into and out of a loop.
+use super::*;
+use crate::compiler::ir::Op;
+use core::ops::Range;
+
+struct Loop {
+    test: Range<usize>,
+    step: Range<usize>,
+    body: usize,
+    end: usize,
+}
+
+impl Loop {
+    fn parse(ops: &[Op], at: usize, offsets: &[usize]) -> Option<Self> {
+        let Label(head) = ops[at] else { return None };
+        for i in at + 1..ops.len().min(at + 41) {
+            let Jz(exit) = ops[i] else {
+                if matches!(ops[i], Label(_) | Jump(_) | Dispatch(_) | Ret | RetCopy(_)) {
+                    return None;
+                }
+                continue;
+            };
+            let end = offsets[exit].checked_sub(1)?;
+            if end <= i || end >= ops.len() {
+                continue;
+            }
+            if ops[end] == Jump(head) {
+                return Some(Self {
+                    test: at..i + 1,
+                    step: 0..0,
+                    body: i + 1,
+                    end,
+                });
+            }
+            // In a for statement the update precedes the body in
+            // source order. Continue jumps to the update, not the test.
+            if let [Jump(body), Label(step), ..] = ops[i + 1..]
+                && let entry = offsets[body]
+                && i + 2 < entry
+                && entry < end
+                && ops[entry - 1] == Jump(head)
+                && ops[end] == Jump(step)
+            {
+                return Some(Self {
+                    test: at..i + 1,
+                    step: i + 2..entry - 1,
+                    body: entry + 1,
+                    end,
+                });
+            }
+        }
+        None
+    }
+}
+
+fn layout(f: &mut Function) {
+    let ops = core::mem::take(&mut f.ops);
+    let mut offsets = vec![usize::MAX; f.labels];
+    for (i, &op) in ops.iter().enumerate() {
+        if let Label(id) = op {
+            offsets[id] = i;
+        }
+    }
+    let mut delayed = Vec::<(Loop, usize)>::new();
+    let mut pc = 0;
+    let mut out = Vec::with_capacity(ops.len());
+    while pc < ops.len() {
+        if delayed.last().is_some_and(|(lp, _)| lp.end == pc) {
+            let (lp, body) = delayed.pop().unwrap();
+            out.extend_from_slice(&ops[lp.step]);
+            out.extend_from_slice(&ops[lp.test]);
+            out.push(Jump(body));
+        } else if let Label(head) = ops[pc]
+            && let Some(lp) = Loop::parse(&ops, pc, &offsets)
+            && delayed.last().is_none_or(|(outer, _)| lp.end < outer.end)
+        {
+            let body = if lp.step.is_empty() {
+                f.label()
+            } else if let Label(id) = ops[lp.body - 1] {
+                id
+            } else {
+                unreachable!()
+            };
+            out.extend([Jump(head), Label(body)]);
+            pc = lp.body;
+            delayed.push((lp, body));
+            continue;
+        } else {
+            out.push(ops[pc]);
+        }
+        pc += 1;
+    }
+    debug_assert!(delayed.is_empty());
+    f.ops = out;
+}
+
+// Invert a branch over a jump. For floating-point inequalities the
+// unordered result rules out replacing the comparison by its opposite.
+fn invert(code: &mut Vec<Op>) {
+    if let [.., Kst(0), Bin(B::Eq, K::UL)] = **code {
+        code.truncate(code.len() - 2);
+        return;
+    }
+    if let Some(Bin(b, k)) = code.last_mut()
+        && b.comparison()
+        && !k.real()
+    {
+        *b = opposite(*b);
+    } else {
+        code.extend([Kst(0), Bin(B::Eq, K::UL)]);
+    }
+}
+
+fn simplify(f: &mut Function) {
+    let mut next: Vec<_> = (0..f.labels).collect();
+    let mut dest = None;
+    for &op in f.ops.iter().rev() {
+        dest = match op {
+            Jump(to) => Some(to),
+            Label(l) => {
+                next[l] = dest.unwrap_or(l);
+                Some(next[l])
+            }
+            _ => None,
+        };
+    }
+    // Bound the work even if the source contains cyclic goto chains.
+    for _ in 0..4 {
+        let mut changed = false;
+        for i in 0..next.len() {
+            let through = next[next[i]];
+            if through != next[i] {
+                next[i] = through;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    let mut used = vec![false; f.labels];
+    let mut edge = |id: &mut usize| {
+        *id = next[*id];
+        used[*id] = true;
+    };
+    for op in &mut f.ops {
+        if let Jz(id) | Jump(id) = op {
+            edge(id);
+        }
+    }
+    for table in &mut f.tables {
+        edge(&mut table.fallback);
+        table.labels.iter_mut().for_each(&mut edge);
+    }
+    f.ops.retain(|op| !matches!(*op,Label(l) if !used[l]));
+    f.remove_unreachable();
+    let old = core::mem::take(&mut f.ops);
+    let mut ops = Vec::with_capacity(old.len());
+    let mut i = 0;
+    while i < old.len() {
+        if let [Jz(a), Jump(b), Label(c), ..] = old[i..]
+            && a == c
+        {
+            invert(&mut ops);
+            ops.push(Jz(b));
+            i += 2;
+            continue;
+        }
+        if let [Jz(a), Label(b), ..] = old[i..]
+            && a == b
+        {
+            ops.push(Pop);
+        } else {
+            ops.push(old[i]);
+        }
+        i += 1;
+    }
+    used.fill(false);
+    for &op in &ops {
+        match op {
+            Jz(id) | Jump(id) => used[id] = true,
+            Dispatch(n) => {
+                for l in f.tables[n].targets() {
+                    used[l] = true;
+                }
+            }
+            _ => {}
+        }
+    }
+    ops.retain(|op| !matches!(*op,Label(l) if !used[l]));
+    f.ops = ops;
+}
+
+impl Module {
+    pub(crate) fn optimize_flow(&mut self) {
+        // The cooperative guest scheduler relies on unconditional back edges.
+        let scheduler = self
+            .funcs
+            .iter()
+            .any(|f| f.runtime && f.name == "thrd_create");
+        for f in &mut self.funcs {
+            if f.labels != 0
+                && !f.volatile
+                && f.ops.iter().enumerate().any(|(i, op)| {
+                    matches!(op, Label(_))
+                        && (patterns::Counted::parse(&f.ops[i..]).is_some()
+                            || patterns::ByteLoop::parse(&f.ops[i..]).is_some())
+                })
+            {
+                continue;
+            }
+            if f.labels != 0 && !scheduler {
+                layout(f);
+                simplify(f);
+                select_values(f);
+            }
+            local_stores(f);
+            slots::compact(f);
+        }
+    }
+}
+
+// A local address that survives unchanged below an expression is needed
+// only by its final store. Keep the destination on the opcode instead of
+// the evaluation stack. A control-flow join or a volatile access discards
+// the proof. Ordinary aliasing of the stored object remains legal.
+fn local_stores(f: &mut Function) {
+    let mut addresses = Vec::<Option<usize>>::new();
+    let mut pc = 0;
+    let mut any = false;
+    while pc < f.ops.len() {
+        match f.ops[pc] {
+            Addr(_) => addresses.push(Some(pc)),
+            Kst(_) | Local(..) | Func(_) | Global(_) => addresses.push(None),
+            Offset(_) | Load(_) | Cast(..) | Immediate(..) | LeadingZeros | SquareRoot => {
+                if let Some(top) = addresses.last_mut() {
+                    *top = None;
+                }
+            }
+            Bin(..) | Select(..) => {
+                addresses.truncate(addresses.len().saturating_sub(2));
+                addresses.push(None);
+            }
+            Direct(_, n, _) | Call(n, _) => {
+                let args = n as usize + usize::from(matches!(f.ops[pc], Call(..)));
+                addresses.truncate(addresses.len().saturating_sub(args));
+                addresses.push(None);
+            }
+            Store(k) => {
+                addresses.pop();
+                if let Some(Some(pos)) = addresses.pop()
+                    && let Addr(slot) = f.ops[pos]
+                    && f.ops.get(pc + 1) == Some(&Pop)
+                {
+                    f.ops[pos] = slots::REMOVED;
+                    f.ops[pc] = Save(slot, k);
+                    f.ops[pc + 1] = slots::REMOVED;
+                    pc += 1;
+                    any = true;
+                } else {
+                    addresses.push(None);
+                }
+            }
+            Pop | Save(..) => {
+                addresses.pop();
+            }
+            Update(..) => {}
+            _ => addresses.clear(),
+        }
+        pc += 1;
+    }
+    if any {
+        f.ops.retain(|&op| op != slots::REMOVED);
+    }
+}
+
+fn opposite(b: B) -> B {
+    match b {
+        B::Eq => B::Ne,
+        B::Ne => B::Eq,
+        B::Lt => B::Ge,
+        B::Le => B::Gt,
+        B::Gt => B::Le,
+        B::Ge => B::Lt,
+        _ => unreachable!(),
+    }
+}
+
+// A conditional that selects one of the very operands it just compared
+// need not load either operand again. Only match the complete expression:
+// no calls, volatile markers, stores or FP conversions are movable.
+fn operand(ops: &[Op]) -> bool {
+    let [Kst(_) | Local(..) | Addr(_) | Global(_), tail @ ..] = ops else {
+        return false;
+    };
+    tail.iter().all(|op| match *op {
+        Load(_) | Offset(_) => true,
+        Cast(from, to) => !from.real() && !to.real(),
+        Immediate(_, k, _) => !k.real(),
+        _ => false,
+    })
+}
+fn selection(before: &[Op], after: &[Op], refs: &[usize]) -> Option<(Op, usize)> {
+    let [Bin(b, k), Jz(alt), rest @ ..] = after else {
+        return None;
+    };
+    if k.real() || !b.comparison() || refs[*alt] != 1 {
+        return None;
+    }
+    let n = rest.iter().take(8).position(|op| matches!(op, Jump(_)))?;
+    let (yes, rest) = rest.split_at(n);
+    let [Jump(join), Label(other), rest @ ..] = rest else {
+        return None;
+    };
+    if other != alt || refs[*join] != 1 {
+        return None;
+    }
+    let m = rest.iter().take(8).position(|op| *op == Label(*join))?;
+    let no = &rest[..m];
+    if !operand(yes) || !operand(no) {
+        return None;
+    }
+    let pair = |x: &[Op], y: &[Op]| before.strip_suffix(y).is_some_and(|p| p.ends_with(x));
+    let condition = if pair(yes, no) {
+        *b
+    } else if pair(no, yes) {
+        opposite(*b)
+    } else {
+        return None;
+    };
+    Some((Select(condition, *k), 5 + n + m))
+}
+fn select_values(f: &mut Function) {
+    let mut refs = vec![0usize; f.labels];
+    for &op in &f.ops {
+        match op {
+            Jz(id) | Jump(id) => refs[id] += 1,
+            Dispatch(i) => {
+                for id in f.tables[i].targets() {
+                    refs[id] += 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = 0;
+    let mut i = 0;
+    while i < f.ops.len() {
+        if matches!(f.ops[i], Bin(..))
+            && let Some((select, n)) = selection(&f.ops[..out], &f.ops[i..], &refs)
+        {
+            f.ops[out] = select;
+            i += n;
+        } else {
+            f.ops[out] = f.ops[i];
+            i += 1;
+        }
+        out += 1;
+    }
+    f.ops.truncate(out);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hoist_only_already_evaluated_operands() {
+        let mut p = crate::analyze(
+            "
+            int min(int *a,int b){return *a<b?*a:b;}
+            int guarded(int *p,int t){return t?*p:8;}
+            int vol(volatile int *a,int b){return *a>b?*a:b;}
+            int main(){int x=3;return min(&x,5)!=3||guarded(0,0)!=8||vol(&x,7)!=7;}
+        ",
+        )
+        .unwrap();
+        p.optimize_size_and_calls();
+        for (name, select) in [("min", true), ("guarded", false), ("vol", false)] {
+            let f = p.0.funcs.iter().find(|f| f.name == name).unwrap();
+            assert_eq!(
+                f.ops.iter().any(|op| matches!(op, Select(..))),
+                select,
+                "{name}"
+            );
+        }
+        assert_eq!(p.run().unwrap().0, 0);
+    }
+
+    #[test]
+    fn rotated_loop_has_only_a_conditional_back_edge() {
+        let mut p = crate::analyze(
+            "
+            int sum(int *p,int n){int s=0;for(int i=0;i<n;i++){s+=p[i];}return s;}
+            int main(){int v[3]={4,5,6};return sum(v,3)!=15 || sum(v,0)!=0;}
+        ",
+        )
+        .unwrap();
+        p.optimize_size_and_calls();
+        let f = p.0.funcs.iter().find(|f| f.name == "sum").unwrap();
+        let mut seen = vec![false; f.labels];
+        let mut conditional = 0;
+        for &op in &f.ops {
+            match op {
+                Label(l) => seen[l] = true,
+                Jump(l) => assert!(!seen[l]),
+                Jz(l) if seen[l] => conditional += 1,
+                _ => {}
+            }
+        }
+        assert_eq!(conditional, 1);
+        assert!(f.ops.iter().any(|op| matches!(op, Save(..))));
+        assert_eq!(p.run().unwrap().0, 0);
+    }
+}

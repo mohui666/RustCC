@@ -62,7 +62,7 @@ impl Encoder {
         let mut bad = BTreeSet::new();
         for (i, &op) in f.ops.iter().enumerate() {
             let (slot, k, cost) = match op {
-                Local(slot, k) => (slot, k, 1usize),
+                Local(slot, k) | Save(slot, k) => (slot, k, 1usize),
                 Update(slot, k, _) if k.size() >= 4 => (slot, k, 3),
                 Addr(slot) if let Some((_, k)) = Self::local_destination(&f.ops[i + 1..]) => {
                     (slot, k, 1)

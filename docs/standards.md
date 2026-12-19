@@ -863,5 +863,19 @@
 | postfix result survives local update and store | 6.5.3.5 | run | PASS |
 | index scaling and signed byte fields | 6.5.3.2+6.5.3.4 | run | PASS |
 | temporary address across conditional call | 6.5.16+6.5.3.3 | run | PASS |
+| rotated for loop reevaluates side effects | 6.8.6.4+6.8.7.3 | run | PASS |
+| zero trip and nested loop back edges | 6.8.6.2+6.8.6.4 | run | PASS |
+| goto enters loop past its first condition | 6.8.7.2+6.8.6.4 | run | PASS |
+| conditional branch with unordered operands | 6.8.6.3+6.5.9 | run | PASS |
+| switch values live across fallthrough and continue | 6.8.5.3+6.8.7.3 | run | PASS |
+| conditional minimum reuses unsigned and signed operands | 6.5.16 | run | PASS |
+| nonselected expression has no volatile access or call | 6.5.16+6.7.4 | run | PASS |
+| local aliases survive store elimination | 6.5.17+6.5.4.3 | run | PASS |
+| assignment side effects survive dead destinations | 6.5.17 | run | PASS |
+| variable reuse excludes live input copies | 6.8.3+6.5.17 | run | PASS |
+| scratch space beyond one liveness word | 6.8.3 | run | PASS |
+| byte alias preserves other bytes of integer | 6.5.1+6.3.2.3 | run | PASS |
+| mixed width stores to promoted local | 6.5.1+6.3.2.3 | run | PASS |
+| register destination preserves old operands | 6.5.17+6.5.3.3 | run | PASS |
 
-861 / 861 matched expectations.
+875 / 875 matched expectations.

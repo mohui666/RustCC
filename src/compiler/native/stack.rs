@@ -142,6 +142,14 @@ pub(super) trait Machine {
         self.compare(b, k, x, Self::ARG + 1, near)
     }
     fn bin(&mut self, b: B, k: K, d: u32, x: u32, y: u32);
+    fn select(&mut self, b: B, k: K, d: u32, x: u32, y: u32) -> Result<()> {
+        let otherwise = self.compare(b, k, x, y, true);
+        self.mov(d, x);
+        let done = self.jump();
+        self.patch(otherwise, self.pos())?;
+        self.mov(d, y);
+        self.patch(done, self.pos())
+    }
     fn clz(&mut self, d: u32, x: u32);
     fn sqrt(&mut self, d: u32, x: u32);
 }
@@ -216,6 +224,19 @@ impl Values {
             self.read(self.len)
         }
     }
+    // A promoted local can be the destination of the instruction
+    // producing its value. Preserve any earlier use still on the stack.
+    fn destination<M: Machine>(&mut self, a: &mut M, code: &[Op], pc: &mut usize, k: K) -> u32 {
+        if let Some(&Save(slot, t)) = code.get(*pc)
+            && (k == t || Encoder::trivial_cast(k, t))
+            && let Some(r) = a.source_reg(slot, t)
+        {
+            self.preserve(a, r);
+            *pc += 1;
+            return r;
+        }
+        self.next(a)
+    }
     fn writable<M: Machine>(&mut self, a: &mut M, fallback: u32) -> u32 {
         let r = self.take(a, fallback);
         if r == fallback || r == M::FIRST + self.len {
@@ -276,18 +297,18 @@ pub(super) fn function<M: Machine>(mut a: M, f: &Function, near: bool) -> Result
             && let Some(base) = a.local_reg(slot)
             && let Some((n, offset, k)) = field(&f.ops[pc + 1..])
         {
-            let d = values.next(&mut a);
-            a.mem(true, k, d, base, offset);
             pc += n + 1;
+            let d = values.destination(&mut a, &f.ops, &mut pc, k);
+            a.mem(true, k, d, base, offset);
             continue;
         }
         if matches!(op, Offset(_) | Immediate(..))
             && let Some((n, offset, k)) = field(&f.ops[pc..])
         {
             let p = values.take(&mut a, r0);
-            let d = values.next(&mut a);
-            a.mem(true, k, d, p, offset);
             pc += n;
+            let d = values.destination(&mut a, &f.ops, &mut pc, k);
+            a.mem(true, k, d, p, offset);
             continue;
         }
         if matches!(op, Label(_)) {
@@ -313,6 +334,14 @@ pub(super) fn function<M: Machine>(mut a: M, f: &Function, near: bool) -> Result
                 branches.push((a.compare_imm(b, k, x, v, near), label));
                 pc += 2;
             }
+            Kst(v)
+                if let Some(&Save(slot, k)) = f.ops.get(pc)
+                    && let Some(r) = a.local_reg(slot) =>
+            {
+                values.preserve(&mut a, r);
+                a.imm(r, k.normalize(v));
+                pc += 1;
+            }
             Kst(v) => {
                 let d = values.next(&mut a);
                 a.imm(d, v);
@@ -333,13 +362,20 @@ pub(super) fn function<M: Machine>(mut a: M, f: &Function, near: bool) -> Result
             }
             Local(slot, k) if let Some(r) = a.source_reg(slot, k) => values.borrow(&mut a, r),
             Local(slot, k) => {
-                let d = values.next(&mut a);
+                let d = values.destination(&mut a, &f.ops, &mut pc, k);
                 a.mem(true, k, d, M::FP, -(slot as i64));
             }
             Load(k) => {
                 let p = values.take(&mut a, r0);
-                let d = values.next(&mut a);
+                let d = values.destination(&mut a, &f.ops, &mut pc, k);
                 a.mem(true, k, d, p, 0);
+            }
+            Save(slot, k) => {
+                let x = values.take(&mut a, r0);
+                if let Some(r) = a.local_reg(slot) {
+                    values.preserve(&mut a, r);
+                }
+                a.mem(false, k, x, M::FP, -(slot as i64));
             }
             Store(k) => {
                 let x = values.writable(&mut a, r0);
@@ -362,7 +398,7 @@ pub(super) fn function<M: Machine>(mut a: M, f: &Function, near: bool) -> Result
             }
             Offset(n) => {
                 let x = values.take(&mut a, r0);
-                let d = values.next(&mut a);
+                let d = values.destination(&mut a, &f.ops, &mut pc, K::UL);
                 a.add(d, x, n);
             }
             Dup => {
@@ -413,6 +449,12 @@ pub(super) fn function<M: Machine>(mut a: M, f: &Function, near: bool) -> Result
                 let d = values.next(&mut a);
                 a.sqrt(d, x);
             }
+            Select(b, k) => {
+                let y = values.take(&mut a, r1);
+                let x = values.take(&mut a, r0);
+                let d = values.destination(&mut a, &f.ops, &mut pc, k);
+                a.select(b, k, d, x, y)?;
+            }
             Bin(b, k) => {
                 let y = values.take(&mut a, r1);
                 let x = values.take(&mut a, r0);
@@ -423,13 +465,14 @@ pub(super) fn function<M: Machine>(mut a: M, f: &Function, near: bool) -> Result
                     branches.push((a.compare(b, k, x, y, near), l));
                     pc += 1;
                 } else {
-                    let d = values.next(&mut a);
+                    let ty = if b.comparison() { K::I } else { k };
+                    let d = values.destination(&mut a, &f.ops, &mut pc, ty);
                     a.bin(b, k, d, x, y);
                 }
             }
             Immediate(b, k, n) => {
                 let x = values.take(&mut a, r0);
-                let d = values.next(&mut a);
+                let d = values.destination(&mut a, &f.ops, &mut pc, k);
                 a.immediate(b, k, n, d, x);
             }
             Update(slot, k, n) if let Some(r) = a.local_reg(slot) => {

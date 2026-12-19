@@ -302,6 +302,10 @@ impl Vm<'_> {
                     self.push(self.read(p, k)?);
                 }
                 Local(n, k) => self.push(self.read(f.end - n, k)?),
+                Save(slot, k) => {
+                    let x = self.pop()?;
+                    self.write(f.end - slot, k, x)?;
+                }
                 Store(k) => {
                     let x = self.pop()?;
                     let p = self.ptr()?;
@@ -460,6 +464,15 @@ impl Vm<'_> {
                 Immediate(b, k, n) => {
                     let x = self.stack.last_mut().ok_or_else(fault)?;
                     *x = b.eval(k, *x, i64::from(n)).ok_or_else(fault)?;
+                }
+                Select(b, k) => {
+                    let y = self.pop()?;
+                    let x = self.pop()?;
+                    self.push(if b.eval(k, x, y).ok_or_else(fault)? != 0 {
+                        x
+                    } else {
+                        y
+                    });
                 }
                 Bin(b, k) => {
                     let y = self.pop()?;

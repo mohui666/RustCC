@@ -176,6 +176,7 @@ impl Program {
         self.0.propagate_arguments();
         self.0.fold_bit_loops();
         self.0.memoize_recursion();
+        self.0.optimize_flow();
     }
     /// Emit a single image, reclaiming each function during code generation.
     pub fn into_executable(self, target: Target) -> Result<Vec<u8>> {

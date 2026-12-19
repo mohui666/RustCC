@@ -91,7 +91,7 @@ fn offset(op: Op) -> Option<i32> {
 // operand falls back to the full-width stack comparison.
 fn low_word(ops: &[Op], slot: usize) -> bool {
     match ops {
-        [Store(k), Pop, ..] => k.size() <= 4,
+        [Store(k), Pop, ..] | [Save(_, k), ..] => k.size() <= 4,
         [Cast(K::I, k), ..] => !k.real() && k.size() < 4,
         [Immediate(_, K::I | K::U, _), ..] => true,
         [Bin(b, K::I | K::U), ..] if slot > 0 => *b == B::Mul || alu(*b).is_some(),
@@ -284,6 +284,11 @@ impl Encoder {
         }
     }
 
+    pub(super) fn select_pair(&mut self, left: u8, right: u8, b: B, k: K) {
+        let cc = condition(b, k.unsigned()).expect("integer comparison");
+        let pair = 0xc0 | (left << 3) | right;
+        self.raw(&[0x48, 0x3b, pair, 0x48, 0x0f, (cc ^ 0xc1), pair]);
+    }
     fn reg_alu(&mut self, b: B, k: K) {
         self.width_prefix(k);
         if b == B::Mul {
@@ -557,6 +562,32 @@ impl Encoder {
                         return Some((i + 1 + n, false));
                     }
                     live[d - 1] = Register;
+                    depth -= 1;
+                }
+                Select(b, k) if depth >= 2 => {
+                    let r = REGS[d - 1];
+                    self.materialize(live[d - 1], r);
+                    self.materialize(live[d], top);
+                    self.select_pair(r, top, b, k);
+                    live[d - 1] = Register;
+                    depth -= 1;
+                }
+                Save(slot, k) if depth > 0 => {
+                    if let Some(reg) = self.homes.get(slot) {
+                        for j in 0..d {
+                            if matches!(live[j], Saved(r) if r==reg) {
+                                self.materialize(live[j], REGS[j]);
+                                live[j] = Register;
+                            }
+                        }
+                        let src = self.source(live[d], top);
+                        if src != reg {
+                            self.load_ext(k, 4 | (src >> 3));
+                            self.raw(&[0xc0 | ((reg & 7) << 3) | (src & 7)]);
+                        }
+                    } else {
+                        self.write_value(Frame(slot), 0, live[d], top, k);
+                    }
                     depth -= 1;
                 }
                 Update(slot, k, delta) => {
