@@ -457,6 +457,21 @@ impl Function {
                     out.pop();
                     out.push(Kst(i64::from(zeros)));
                 }
+                // A same-width signedness change can use the extending
+                // load itself. Volatile accesses must keep their width.
+                (Cast(a, b), [.., Local(slot, k)])
+                    if *k == a && !a.real() && !b.real() && a.size() == b.size() =>
+                {
+                    let v = Local(*slot, b);
+                    out.pop();
+                    out.push(v);
+                }
+                (Cast(a, b), [.., Load(k)])
+                    if *k == a && !a.real() && !b.real() && a.size() == b.size() =>
+                {
+                    out.pop();
+                    out.push(Load(b));
+                }
                 (Cast(a, b), [.., Kst(x)]) => {
                     let v = a.cast(*x, b);
                     out.pop();
@@ -538,6 +553,13 @@ impl Function {
                     }) =>
                 {
                     code.push(Update(*n, *k, delta));
+                    input = rest;
+                }
+                // The duplicated address in a compound assignment is
+                // needed for the store only. Read the value directly.
+                [Addr(slot), Dup, Load(k), rest @ ..] => {
+                    code.push(Addr(*slot));
+                    code.push(Local(*slot, *k));
                     input = rest;
                 }
                 [Kst(x), Bin(b, k), rest @ ..]

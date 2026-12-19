@@ -7,6 +7,16 @@ impl Arm<'_> {
             && off < 0
             && let Some(slot) = self.locals.slot((-off) as usize)
         {
+            if let Some(t) = self.locals.kind(slot)
+                && (!load || k == t)
+            {
+                if load {
+                    self.mov(r, slot);
+                    return;
+                }
+                self.extend(slot, r, t);
+                return;
+            }
             if load {
                 match k {
                     K::L | K::UL | K::D => self.mov(r, slot),
@@ -26,6 +36,11 @@ impl Arm<'_> {
             self.e.stack_offset((-off) as usize)
         } else {
             off
+        };
+        let (base, off) = if base == 29 {
+            self.locals.frame(off).unwrap_or((base, off))
+        } else {
+            (base, off)
         };
         let size = k.size() as i64;
         let op = if load {

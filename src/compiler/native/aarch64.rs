@@ -148,6 +148,18 @@ impl Arm<'_> {
     fn float_out(&mut self, k: K) {
         self.emit(if k == K::F { 0x1e260000 } else { 0x9e660000 });
     }
+    fn extend(&mut self, d: u32, r: u32, k: K) {
+        let op = match k {
+            K::I8 => 0x93401c00,
+            K::I16 => 0x93403c00,
+            K::I => 0x93407c00,
+            K::U8 => 0xd3401c00,
+            K::U16 => 0xd3403c00,
+            K::U | K::F => 0xd3407c00,
+            _ => return self.mov(d, r),
+        };
+        self.emit(op | r << 5 | d);
+    }
     fn binary(&mut self, op: B, k: K, d: u32, x: u32, y: u32, flags: bool) {
         use B::*;
         if k.real() {
@@ -276,6 +288,9 @@ impl Machine for Arm<'_> {
     const ARG: u32 = 0;
     const FIRST: u32 = 4;
     const COUNT: u32 = 12;
+    fn capacity(&self) -> u32 {
+        if self.locals.leaf { 6 } else { Self::COUNT }
+    }
     fn encoder(&mut self) -> &mut Encoder {
         self.e
     }
@@ -356,6 +371,10 @@ impl Machine for Arm<'_> {
             self.emit(0x8b306000 | minus | from << 5 | to);
         }
     }
+    fn source_reg(&self, slot: usize, k: K) -> Option<u32> {
+        let reg = self.locals.slot(slot)?;
+        (self.locals.kind(reg) == Some(k)).then_some(reg)
+    }
     fn local_reg(&self, slot: usize) -> Option<u32> {
         self.locals.slot(slot)
     }
@@ -401,16 +420,7 @@ impl Machine for Arm<'_> {
         self.add(31, 31, ((n + usize::from(target.is_none())) * 16) as i64);
     }
     fn normalize(&mut self, k: K, r: u32) {
-        let op = match k {
-            K::I8 => 0x93401c00,
-            K::I16 => 0x93403c00,
-            K::I => 0x93407c00,
-            K::U8 => 0xd3401c00,
-            K::U16 => 0xd3403c00,
-            K::U | K::F => 0xd3407c00,
-            _ => return,
-        };
-        self.emit(op | r << 5 | r);
+        self.extend(r, r, k);
     }
     fn cast(&mut self, a: K, b: K) {
         if a == b {
@@ -498,7 +508,6 @@ impl Machine for Arm<'_> {
         }
     }
     fn prologue(&mut self, f: &Function) -> usize {
-        self.code(&[0xa9bf7bfd, 0x910003fd]); // save FP and LR
         let (size, va) = self.e.stack_frame(f);
         self.save_locals(f, size);
         if va {
@@ -518,6 +527,9 @@ impl Machine for Arm<'_> {
                 );
             } else if let Some(r) = self.locals.slot((i + 1) * 8) {
                 self.mem(true, K::UL, r, 29, self.e.stack_offset((i + 1) * 8));
+                if let Some(k) = self.locals.kind(r) {
+                    self.normalize(k, r);
+                }
             }
         }
         if va {
@@ -537,6 +549,10 @@ impl Machine for Arm<'_> {
         size
     }
     fn ret(&mut self) {
+        if self.locals.frameless {
+            self.emit(0xd65f03c0);
+            return;
+        }
         self.preserve(true);
         self.code(&[0x910003bf, 0xa8c17bfd, 0xd65f03c0]);
     }

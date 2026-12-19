@@ -72,6 +72,9 @@ pub(super) trait Machine {
     const ARG: u32;
     const FIRST: u32;
     const COUNT: u32;
+    fn capacity(&self) -> u32 {
+        Self::COUNT
+    }
     fn pos(&self) -> usize;
     fn encoder(&mut self) -> &mut Encoder;
     fn dispatch(&mut self, x: u32, t: &JumpTable) -> usize;
@@ -81,6 +84,9 @@ pub(super) trait Machine {
     fn frame_address(&mut self, to: u32, slot: usize) {
         let off = self.encoder().stack_offset(slot);
         self.add(to, Self::FP, off);
+    }
+    fn source_reg(&self, _slot: usize, _k: K) -> Option<u32> {
+        None
     }
     fn local_reg(&self, _slot: usize) -> Option<u32> {
         None
@@ -121,55 +127,84 @@ pub(super) trait Machine {
     fn sqrt(&mut self, d: u32, x: u32);
 }
 
+// Source registers borrowed from promoted locals never overlap evaluation
+// slots. Defer their copies until an operation would overwrite a source.
 #[derive(Default)]
-struct Values(u32);
+struct Values {
+    len: u32,
+    registers: [u32; 16],
+}
 impl Values {
-    fn flush<M: Machine>(&mut self, a: &mut M) {
-        for i in 0..self.0 {
-            a.push(i + M::FIRST);
-        }
-        self.0 = 0;
+    fn read(&self, i: u32) -> u32 {
+        self.registers[i as usize]
     }
-    // Move arguments over any live prefix in register order. A nested
-    // call may already have spilled the first arguments onto the stack.
+    fn borrow<M: Machine>(&mut self, a: &mut M, r: u32) {
+        self.next(a);
+        self.registers[(self.len - 1) as usize] = r;
+    }
+    fn preserve<M: Machine>(&mut self, a: &mut M, r: u32) {
+        for i in 0..self.len {
+            if self.read(i) == r {
+                a.mov(M::FIRST + i, r);
+                self.registers[i as usize] = M::FIRST + i;
+            }
+        }
+    }
+    fn flush<M: Machine>(&mut self, a: &mut M) {
+        for i in 0..self.len {
+            a.push(self.read(i));
+        }
+        self.len = 0;
+    }
+    // A nested call can leave the first arguments on the stack. Move
+    // registers backwards only in that case, preserving the unread prefix.
     fn prepare_call<M: Machine>(&mut self, a: &mut M, n: u32) {
         let base = M::FIRST;
-        if self.0 >= n {
-            let prefix = self.0 - n;
+        if self.len >= n {
+            let prefix = self.len - n;
             for i in 0..prefix {
-                a.push(base + i);
+                a.push(self.read(i));
             }
-            if prefix != 0 {
-                for i in 0..n {
-                    a.mov(base + i, base + prefix + i);
-                }
+            for i in 0..n {
+                a.mov(base + i, self.read(prefix + i));
             }
         } else {
-            let spilled = n - self.0;
-            for i in (0..self.0).rev() {
-                a.mov(base + spilled + i, base + i);
+            let spilled = n - self.len;
+            for i in (0..self.len).rev() {
+                a.mov(base + spilled + i, self.read(i));
             }
             for i in (0..spilled).rev() {
                 a.pop(base + i);
             }
         }
-        self.0 = 0;
+        self.len = 0;
     }
     fn next<M: Machine>(&mut self, a: &mut M) -> u32 {
-        if self.0 == M::COUNT {
+        if self.len == a.capacity() {
             self.flush(a);
         }
-        self.0 += 1;
-        self.0 + M::FIRST - 1
+        let r = M::FIRST + self.len;
+        self.registers[self.len as usize] = r;
+        self.len += 1;
+        r
     }
     fn take<M: Machine>(&mut self, a: &mut M, fallback: u32) -> u32 {
-        if self.0 == 0 {
+        if self.len == 0 {
             a.pop(fallback);
             fallback
         } else {
-            self.0 -= 1;
-            self.0 + M::FIRST
+            self.len -= 1;
+            self.read(self.len)
         }
+    }
+    fn writable<M: Machine>(&mut self, a: &mut M, fallback: u32) -> u32 {
+        let r = self.take(a, fallback);
+        if r == fallback || r == M::FIRST + self.len {
+            return r;
+        }
+        let d = M::FIRST + self.len;
+        a.mov(d, r);
+        d
     }
     // Argument registers never alias the evaluation cache. Consume operands
     // before flushing live values so intrinsics avoid a stack round trip.
@@ -208,6 +243,9 @@ pub(super) fn function<M: Machine>(mut a: M, f: &Function, near: bool) -> Result
             && end == pc
         {
             let x = values.take(&mut a, r0);
+            if let Some(r) = a.local_reg(slot) {
+                values.preserve(&mut a, r);
+            }
             a.mem(false, k, x, M::FP, -(slot as i64));
             destination = None;
             pc += 2;
@@ -274,6 +312,7 @@ pub(super) fn function<M: Machine>(mut a: M, f: &Function, near: bool) -> Result
                 let d = values.next(&mut a);
                 a.address(d, off, matches!(op, Func(_)));
             }
+            Local(slot, k) if let Some(r) = a.source_reg(slot, k) => values.borrow(&mut a, r),
             Local(slot, k) => {
                 let d = values.next(&mut a);
                 a.mem(true, k, d, M::FP, -(slot as i64));
@@ -284,7 +323,7 @@ pub(super) fn function<M: Machine>(mut a: M, f: &Function, near: bool) -> Result
                 a.mem(true, k, d, p, 0);
             }
             Store(k) => {
-                let x = values.take(&mut a, r0);
+                let x = values.writable(&mut a, r0);
                 let p = values.take(&mut a, r1);
                 a.mem(false, k, x, p, 0);
                 if matches!(f.ops.get(pc), Some(Pop)) {
@@ -312,7 +351,7 @@ pub(super) fn function<M: Machine>(mut a: M, f: &Function, near: bool) -> Result
                 if d == M::FIRST {
                     a.mem(true, K::UL, d, M::SP, 0)
                 } else {
-                    a.mov(d, d - 1)
+                    a.mov(d, values.read(values.len - 2))
                 }
             }
             Pop => {
@@ -334,7 +373,7 @@ pub(super) fn function<M: Machine>(mut a: M, f: &Function, near: bool) -> Result
             }
             Cast(from, to) => {
                 if !Encoder::trivial_cast(from, to) {
-                    let x = values.take(&mut a, r0);
+                    let x = values.writable(&mut a, r0);
                     if !from.real() && !to.real() {
                         a.normalize(to, x);
                         values.save(&mut a, x);
@@ -374,8 +413,12 @@ pub(super) fn function<M: Machine>(mut a: M, f: &Function, near: bool) -> Result
                 let d = values.next(&mut a);
                 a.immediate(b, k, n, d, x);
             }
-            Update(slot, _, n) if let Some(r) = a.local_reg(slot) => {
+            Update(slot, k, n) if let Some(r) = a.local_reg(slot) => {
+                values.preserve(&mut a, r);
                 a.add(r, r, n as i64);
+                if a.source_reg(slot, k).is_some() {
+                    a.normalize(k, r);
+                }
             }
             Update(slot, k, n) => {
                 a.mem(true, k, r0, M::FP, -(slot as i64));
@@ -429,7 +472,7 @@ pub(super) fn function<M: Machine>(mut a: M, f: &Function, near: bool) -> Result
                 let x = values.take(&mut a, r0);
                 a.mov(r0, x);
                 a.ret();
-                values.0 = 0;
+                values.len = 0;
             }
             RetCopy(n) | Copy(n) => {
                 values.argument(&mut a, r1);

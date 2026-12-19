@@ -840,5 +840,12 @@
 | float inverse tangent underflow correction | 7.12.4.4 | run | PASS |
 | inverse angle exact fractions of pi | 7.12.4.11 | run | PASS |
 | inverse angles just below a quarter turn | 7.12.4.10 | run | PASS |
+| register arguments with a spilled prefix | 6.5.3.3 | run | PASS |
+| leaf narrow assignment and narrowing use | 6.3.1.3 | run | PASS |
+| function pointers preserve promoted locals | 6.5.3.3 | run | PASS |
+| large frame and dynamic arrays | 6.7.7.3 | run | PASS |
+| volatile and nonvolatile compound assignments | 6.5.17.3 | run | PASS |
+| large frame live across nonlocal return | 7.13.2.1 | run | PASS |
+| narrow read after same size cast | 6.3.1.3 | run | PASS |
 
-838 / 838 matched expectations.
+845 / 845 matched expectations.
