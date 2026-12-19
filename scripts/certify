@@ -64,6 +64,7 @@ for kind in run warn reject; do
 done
 step unicode ./scripts/unicode-test
 step corpus ./scripts/c-testsuite
+step libc-functional ./scripts/libc-test
 step lua ./scripts/lua-test
 step sqlite ./scripts/sqlite-test
 step guest-sqlite ./scripts/guest-test --sqlite

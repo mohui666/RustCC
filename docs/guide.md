@@ -111,7 +111,7 @@ rcc=target/release/rcc
 
 文件流支持全缓冲、行缓冲和无缓冲。`setvbuf` 可使用调用者提供的数组，或按指定大小申请缓冲区。标准输入和标准输出检测到终端时使用行缓冲，重定向时使用全缓冲，标准错误初始无缓冲。读入和写出、窄字符和宽字符操作共用同一个文件位置和可重入的流锁。`fflush(NULL)` 刷新所有待写数据。`freopen(NULL, mode, f)` 在文件路径可用时重新打开文件。
 
-[`scanf` 系列](../src/libc/scan.c)按需读取，数字的字段宽度由格式和实际输入决定。整数直接累积，浮点数在一次扫描中识别前缀、小数点和指数，短输入保存在栈上，长输入按需扩容。若读到未完成的指数或进制前缀，转换失败，后续不匹配的字符留在流中。窄字符与宽字符入口分别按字节和宽字符计算 `%n` 的值。
+[`scanf` 系列](../src/libc/scan.c)按需读取，数字的字段宽度由格式和实际输入决定。整数直接累积，浮点数在一次扫描中识别前缀、小数点和指数，短输入保存在栈上，长输入按需扩容。若读到未完成的指数或进制前缀，转换失败，后续不匹配的字符留在流中。窄字符与宽字符入口分别按字节和宽字符计算 `%n` 的值。每个流内置两个回推位置，预读后仍可调用 `ungetc` 或 `ungetwc`。额外回推按需扩容，先读出最后压入的字符。宽字符按流的实际编码字节数计算文件位置。
 
 正常返回或调用 `exit` 时按注册的逆序执行回调，再刷新输出并清理临时文件。`quick_exit` 只执行快速退出回调，`_Exit` 直接退出。两条路径均不主动刷新输出。两类回调表均可按需增长。
 
@@ -169,6 +169,8 @@ shutdown
 ```sh
 cargo test --offline --locked
 ./scripts/certify
+./scripts/libc-test
+./scripts/libc-test --math
 ./scripts/sqlite-test
 ./scripts/guest-test --sqlite
 ./scripts/benchmark --sqlite
@@ -185,11 +187,14 @@ cargo test --offline --locked
 | [语言和标准库](standards.md) | 正例核对各优化级别的退出码与输出，反例核对指定诊断。RustLinux 在系统内逐条编译。 |
 | [独立编译](../tests/independent.rs) | 在禁止查找外部工具的环境中执行编译、链接、目标格式、输出保护及运行结果检查。Linux、macOS 和 Windows 下用[标量测试](../tests/utf8.c)遍历所有 Unicode 标量值并与 Rust 编码结果校验。 |
 | [Unicode](../scripts/unicode-test) | 核对官方数据哈希，复现 XID 和规范化属性表，检查标准测试集每组的五个序列。 |
+| [标准库外部测试](../scripts/libc-test) | 按提交固定 [libc-test](https://repo.or.cz/libc-test.git) 的 21 个功能程序，使用 RustCC 编译原始测试文件和测试辅助代码。单独提供日志、`size_t`、编码查询和圆周率常量，避免依赖 POSIX 的测试设施。 |
 | [上游语料](../scripts/c-testsuite) | 对所有单文件输入执行程序并逐字节比较输出，或核对指定的约束诊断。 |
 | [Lua](../scripts/lua-test) | 运行原始源码构建的解释器，在 Linux、macOS 和 Windows 上联合编译（Windows 选择 Lua 的 `LUA_ANSI` 配置），在 RustLinux 上运行逐文件编译并链接的 Lua 5.1.5。 |
 | [SQLite](../scripts/sqlite-test) | 原版合并源码用 `-O0` 联合编译、`-O2` 分离编译及链接。使用单线程 `SQLITE_OS_OTHER` 与[测试 VFS](../tests/sqlite.c)验证 4096 行内存数据库的查询、回滚、JSON 与完整性。RustLinux 在独立根盘副本上运行。此配置不覆盖磁盘数据库和动态扩展。 |
 
-默认测试八个小型负载。`--sqlite` 增加同一配置的数据库负载，包含编译 SQLite 源码和测试主程序的成本。这个负载的运行时间与可执行文件体积仍有差距，需要独立核对。
+数学检查单独运行 `./scripts/libc-test --math`，逐个编译和执行 168 个程序。保留上游各项判定阈值，记录退出状态、异常标志差异和以末位单位衡量的数值差异。输出位于 `target/libc-math.*/results.tsv` 和同目录的单项日志。测试有失败时脚本返回非零。依赖 XSI `signgam` 的驱动和非 ISO 函数未纳入。该项暂未计入 `scripts/certify` 的通过条件。
+
+性能对照默认测试八个小型负载。`--sqlite` 增加同一配置的数据库负载，包含编译 SQLite 源码和测试主程序的成本。这个负载的运行时间与可执行文件体积仍有差距，需要独立核对。
 
 性能测试要求 x86-64、AArch64 或 RISC-V 64 位 Linux、GCC、Clang 和 rustc。ARM64 测量器需 `rustup target add aarch64-unknown-none`，RISC-V 测量器需 `rustup target add riscv64gc-unknown-none-elf`。脚本轮换三个编译器的执行次序，均使用 `-O2`，为 GCC 和 Clang 加上 `-s`。每次都核对程序输出。计时范围是进程启动到退出，使用 `wait4` 取得峰值 RSS，分别报告五次测量的中位数与 ELF 文件字节数。GCC 和 Clang 默认动态链接，RustCC 静态链接。`target/benchmarks/` 的每次记录包含主机、编译器、输入哈希、每轮原始结果和中位数。[静态测量程序](../scripts/measure.rs)通过系统调用启动被测程序，以减小启动器对内存读数的影响。`wait4` 的峰值包含启动成本，微小程序可能低于内核统计分辨率，读数为 0 不代表没有使用内存。每轮另执行一次相同程序并核对输出，在退出事件暂停进程，用 [smaps_rollup](https://www.kernel.org/doc/html/latest/filesystems/proc.html) 读取退出前的驻留集 `exit_RSS_KiB`。这次采样独立于计时，表示一个时点，环境禁止采样时记为 `NA`。数值只适用于对应工作负载和运行环境，虚拟机内的结果需注明虚拟化方式。
 

@@ -795,5 +795,11 @@
 | decoded concatenated static assertion message | 6.7.12 | reject `fail 连接` | PASS |
 | concatenated UTF16 nodiscard reason | 6.7.13.3 | warn `nodiscard call: take 值` | PASS |
 | concatenated UTF32 deprecation reason | 6.7.13.5 | warn `is deprecated: use 替代` | PASS |
+| alternate octal field width and precision | 7.23.6.1, 7.23.6.5 | run | PASS |
+| wide formatted prefix on truncation | 7.31.2.3 | run | PASS |
+| wide bounded output for oversized numbers | 7.31.2.3 | run | PASS |
+| input lookahead leaves a pushback slot | 7.23.6.2, 7.23.7.10 | run | PASS |
+| pushback stack growth EOF and seeking | 7.23.7.10, 7.23.9.4 | run | PASS |
+| wide scan and stacked multibyte pushback | 7.31.2.2, 7.31.3.10, 7.23.9.4 | run | PASS |
 
-793 / 793 matched expectations.
+799 / 799 matched expectations.

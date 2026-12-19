@@ -32,12 +32,14 @@ typedef int (*__cmp)(const void *, const void *);
 typedef struct { int quot, rem; } div_t;
 typedef struct { long quot, rem; } ldiv_t;
 typedef struct __file {
-    int fd,flags,mode,eof,bad,push,orientation,utf8,temp,owned;
+    int fd,flags,mode,eof,bad,orientation,utf8,temp,owned;
     char *path,*buffer;
     size_t capacity,pos,end,used;
     _Atomic unsigned long owner;
     unsigned depth;
     struct __file *next;
+    size_t push,back_capacity;
+    unsigned back[2],*extra;
 } FILE;
 struct tm { int tm_sec,tm_min,tm_hour,tm_mday,tm_mon,tm_year,tm_wday,tm_yday,tm_isdst; };
 struct lconv {
@@ -391,6 +393,10 @@ int rand(void){__seed=__seed*1103515245U+12345U;return (__seed>>1)&2147483647;}
 /*@*/
 unsigned long __parse_int(const char *s,char **end,int base,int sign){
     const char *p=s,*start;unsigned long value=0,max;int d,neg=0,overflow=0;
+    if(base&&(base<2||base>36)){
+        if(end)*end=(char *)s;
+        __rcc_errno=22;return 0;
+    }
     while(isspace(*p))p++;
     if(*p=='+'||*p=='-')neg=*p++=='-';
     if((!base||base==16)&&p[0]=='0'&&tolower(p[1])=='x'&&isxdigit(p[2])){base=16;p+=2;}
@@ -828,12 +834,39 @@ int __rcc_flush_all(int line){
 /*@*/
 int fflush(FILE *f){return f?__rcc_flush_one(f,0):__rcc_flush_all(0);}
 /*@*/
-int __rcc_pushed(FILE *f){
+// Reserve the top two slots for a scan lookahead and the next ungetc.
+// Additional characters are held in reverse read order on a growing stack.
+int __rcc_push(FILE *f,unsigned c){
+    size_t n;
+    unsigned *storage;
+    if(f->push<2)f->back[f->push]=c;
+    else{
+        if(f->push-2==f->back_capacity){
+            if(f->back_capacity>(size_t)-1/2/sizeof(unsigned))return 0;
+            n=f->back_capacity?2*f->back_capacity:8;
+            storage=realloc(f->extra,n*sizeof(unsigned));
+            if(!storage)return 0;
+            f->extra=storage;f->back_capacity=n;
+        }
+        f->extra[f->push-2]=c;
+    }
+    f->push++;f->eof=0;return 1;
+}
+/*@*/
+unsigned __rcc_pop(FILE *f){
+    size_t i=--f->push;
+    return i<2?f->back[i]:f->extra[i-2];
+}
+/*@*/
+size_t __rcc_pushed(FILE *f){
     unsigned c;
-    if(!f->push)return 0;
-    c=f->push-1;
-    if(f->orientation<=0||c<128)return 1;
-    return c<2048?2:c<65536?3:4;
+    size_t n=0,i;
+    if(f->orientation<=0)return f->push;
+    for(i=0;i<f->push;i++){
+        c=i<2?f->back[i]:f->extra[i-2];
+        n+=c<128?1:c<2048?2:c<65536?3:4;
+    }
+    return n;
 }
 /*@*/
 long __rcc_unread(FILE *f){return f->end-f->pos+__rcc_pushed(f);}
@@ -892,7 +925,7 @@ size_t __rcc_input(FILE *f,char *s,size_t len){
     if(!f->orientation)f->orientation=-1;
     if((f->flags&3)==1){f->bad=1;__rcc_errno=9;return 0;}
     if(f->used&&__rcc_drain(f)<0)return 0;
-    if(f->push){*s=f->push-1;f->push=0;done++;}
+    while(done<len&&f->push)s[done++]=__rcc_pop(f);
     __rcc_prepare(f);
     while(done<len){
         n=len-done;
@@ -938,7 +971,11 @@ int getc(FILE *f){return fgetc(f);}
 /*@*/
 int getchar(void){return fgetc(&__in);}
 /*@*/
-int __rcc_unlocked_ungetc(int c,FILE *f){if(f->push||c==-1)return -1;if(!f->orientation)f->orientation=-1;f->push=(unsigned char)c+1;f->eof=0;return (unsigned char)c;}
+int __rcc_unlocked_ungetc(int c,FILE *f){
+    if(c==-1||!__rcc_push(f,(unsigned char)c))return -1;
+    if(!f->orientation)f->orientation=-1;
+    return (unsigned char)c;
+}
 /*@*/
 int ungetc(int c,FILE *f){
     int result;__rcc_flock(f);
@@ -1037,6 +1074,8 @@ int __rcc_detach(FILE *f){
     if(f->temp&&__delete(f->path)<0)status=-1;
     if(f->owned)free(f->buffer);
     free(f->path);
+    free(f->extra);
+    f->extra=0;f->back_capacity=0;
     f->fd=-1;
     f->buffer=f->path=0;
     f->pos=f->end=f->capacity=f->used=0;
@@ -1437,8 +1476,8 @@ int __rcc_unlocked_format(FILE *stream,char *dest,const char *fmt,va_list ap,siz
             if(c=='p'||(alt&&base==16&&u)){prefix[extra++]='0';prefix[extra++]=c=='X'?'X':'x';}
             s=buf+sizeof buf;
             if(u||prec!=0)do{*--s=digits[u%base];len++;u/=base;}while(u);
-            if(alt&&base==8&&(!len||*s!='0')&&prec<=len)prec=len+1;
             if(prec>=0){zero=0;if(prec>len)zeros=prec-len;}
+            if(alt&&base==8&&!zeros&&(!len||*s!='0'))zeros=1;
         }else return -1;
         if((long)n+len+extra+zeros+tail>2147483647L||width>2147483647-n)return -1;
         width-=len+extra+zeros+tail;
@@ -2649,9 +2688,9 @@ int fwide(FILE *f,int mode){
 }
 /*@*/
 wint_t __rcc_unlocked_fgetwc(FILE *f){
-    int c;char b;mbstate_t st=0;size_t k;wchar_t w;
+    char b;mbstate_t st=0;size_t k;wchar_t w;
     if(__rcc_unlocked_fwide(f,1)<0)return ~0U;
-    if(f->push){c=f->push-1;f->push=0;return c;}
+    if(f->push)return __rcc_pop(f);
     do{
         if(!__rcc_input(f,&b,1)){
             if(st){__rcc_errno=84;f->bad=1;}
@@ -2692,8 +2731,8 @@ wint_t putwc(wchar_t c,FILE *f){return fputwc(c,f);}
 wint_t putwchar(wchar_t c){return fputwc(c,&__out);}
 /*@*/
 wint_t __rcc_unlocked_ungetwc(wint_t c,FILE *f){
-    if(c==~0U||__rcc_unlocked_fwide(f,1)<0||f->push||c>(f->utf8?0x10ffffU:127U)||c-0xd800U<0x800U)return ~0U;
-    f->push=c+1;f->eof=0;return c;
+    if(c==~0U||__rcc_unlocked_fwide(f,1)<0||c>(f->utf8?0x10ffffU:127U)||c-0xd800U<0x800U)return ~0U;
+    return __rcc_push(f,c)?c:~0U;
 }
 /*@*/
 wint_t ungetwc(wint_t c,FILE *f){
@@ -2762,7 +2801,7 @@ size_t wcsftime(wchar_t *dst,size_t cap,const wchar_t *fmt,const struct tm *t){
 int __rcc_wemit(FILE *f,wchar_t *dst,size_t cap,size_t i,wchar_t c){
     if(i>=2147483647UL)return 0;
     if(f)return __rcc_unlocked_fputwc(c,f)!=~0U;
-    if(i+1>=cap)return 0;
+    if(i+1>=cap){if(cap)dst[cap-1]=0;return 0;}
     dst[i]=c;return 1;
 }
 /*@*/
@@ -2791,7 +2830,7 @@ int __rcc_unlocked_wformat(FILE *f,wchar_t *dst,size_t cap,const wchar_t *fmt,va
             if(width>(2147483647-(*fmt-'0'))/10)return -1;
             width=width*10+*fmt++-'0';
         }
-        if(width>2147483647UL-n||(!f&&(size_t)width>=cap-n))return -1;
+        if(width>2147483647UL-n)return -1;
         if(*fmt=='.'){
             fmt++;prec=0;
             if(*fmt=='*'){prec=*(int *)ap;ap-=8;fmt++;}
@@ -2842,13 +2881,15 @@ int __rcc_unlocked_wformat(FILE *f,wchar_t *dst,size_t cap,const wchar_t *fmt,va
             if(!spec)return -1;
             for(i=0;i<used;i++)spec[i]=start[i];spec[used]=0;
             len=__format(0,buf,spec,begin,sizeof buf);
-            if(len<0||len>2147483647UL-n||(!f&&(size_t)len>=cap-n)){
+            if(len<0||len>2147483647UL-n){
                 if(spec!=local)free(spec);
                 return -1;
             }
-            if(len>=sizeof buf){
-                dynamic=malloc((size_t)len+1);
-                if(!dynamic||__format(0,dynamic,spec,begin,(size_t)len+1)!=len){
+            used=(size_t)len+1;
+            if(!f&&used>cap-n)used=cap-n;
+            if(used>sizeof buf){
+                dynamic=malloc(used);
+                if(!dynamic||__format(0,dynamic,spec,begin,used)!=len){
                     if(spec!=local)free(spec);
                     free(dynamic);return -1;
                 }

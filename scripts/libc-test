@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# Pinned upstream functional and math programs. Only the POSIX test harness
+# is adapted. Build the input and its helpers with RustCC's own runtime.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export LC_ALL=C
+pin=63e36e934e8f2bedf645303a90b64098e2af6c8f
+suite=functional
+case ${1:-} in
+    --math) suite=math; shift;;
+    '') ;;
+    *) echo "usage: $0 [--math]" >&2; exit 2;;
+esac
+[[ $# == 0 ]] || exit 2
+if [[ -z ${RCC:-} ]]; then
+    cargo build --release --offline --locked
+    RCC=target/release/rcc
+fi
+case $RCC in /*) bin=$RCC;; *) bin=$PWD/$RCC;; esac
+host=$("$bin" --target native --print-target)
+cache=target/libc-test
+if [[ ! -e $cache/.git ]]; then git init -q "$cache"; fi
+if ! git -C "$cache" cat-file -e "$pin^{commit}" 2>/dev/null; then
+    git -C "$cache" fetch -q --depth=1 https://repo.or.cz/libc-test.git "$pin"
+fi
+out=$(mktemp -d "$PWD/target/libc-$suite.XXXXXX")
+tmp=$(mktemp -d "$out/files.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+git -C "$cache" -c core.autocrlf=false archive "$pin" src/common "src/$suite" | tar xf - -C "$tmp"
+cd "$tmp"
+# test.h uses unistd.h for size_t. The UTF-8 tests ask which of the
+# supported encodings was selected. They check the actual bytes separately.
+echo '#include <stddef.h>' > unistd.h
+cat > langinfo.h <<'HEADER'
+#include <stdlib.h>
+#define CODESET 1
+#define nl_langinfo(item) (MB_CUR_MAX == 4 ? "UTF-8" : "ASCII")
+HEADER
+cat > harness.c <<'DRIVER'
+#include <stdio.h>
+#include <stdarg.h>
+volatile int t_status;
+int t_printf(const char *format,...){
+    va_list ap;
+    t_status=1;
+    va_start(ap,format);
+    int n=vfprintf(stderr,format,ap);
+    va_end(ap);
+    return n;
+}
+DRIVER
+report="$out/results.tsv"
+printf 'program\tstatus\texceptions\tulp\n' > "$report"
+printf 'source=%s suite=%s target=%s results=%s\n' "$pin" "$suite" "$host" "$report"
+passed=0
+total=0
+check() {
+    local name=$1 status log exceptions ulp
+    shift
+    log="$out/$name.log"
+    total=$((total+1))
+    if ! "$bin" --target native -O2 -I . -I src/common -DM_PI=0x1.921fb54442d18p+1 \
+        "src/$suite/$name.c" "$@" -o "$name.exe" >"$log" 2>&1; then
+        status=COMPILE
+    elif "./$name.exe" >>"$log" 2>&1; then
+        status=PASS
+        passed=$((passed+1))
+    else
+        status=RUN
+    fi
+    exceptions=$(grep -c 'bad fp exception' "$log" || :)
+    ulp=$(grep -c 'ulperr' "$log" || :)
+    printf '%s\t%s\t%s\t%s\n' "$name" "$status" "$exceptions" "$ulp" >>"$report"
+    if [[ $status != PASS ]]; then echo "$status $name"; head -n 1 "$log"; fi
+}
+if [[ $suite == functional ]]; then
+    for case_name in mbc snprintf sscanf string_memcpy string_memset string_strchr \
+        string_strcspn string_strstr strtod strtod_long strtod_simple strtof strtol \
+        strtold swprintf tgmath udiv ungetc wcsstr wcstol; do
+        check "$case_name" harness.c
+    done
+    check qsort harness.c src/common/rand.c
+    expected=21
+else
+    for path in src/math/*.c; do
+        name=${path##*/}
+        name=${name%.c}
+        # Non-ISO APIs and the lgamma drivers which require XSI signgam.
+        case $name in
+            drem*|exp10*|j[01n]*|lgamma*|pow10*|scalb|scalbf|sincos*|y[01n]*) continue;;
+            isless) check "$name" src/common/mtest.c harness.c;;
+            *) check "$name" src/common/mtest.c;;
+        esac
+    done
+    expected=168
+fi
+printf 'passed=%d total=%d failures=%d\n' "$passed" "$total" "$((total-passed))"
+[[ $total == "$expected" && $passed == "$total" ]]
