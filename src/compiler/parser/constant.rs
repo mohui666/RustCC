@@ -50,7 +50,7 @@ fn muldiv(name: &str, words: &[Value]) -> Option<Value> {
 }
 // Only the compiler's pure arithmetic helpers participate in a constant
 // expression. Never execute user code or dereference a program pointer.
-fn wide_call(name: &str, args: &[Value]) -> Option<Value> {
+fn wide_call(name: &str, args: &[Value], mode: i64) -> Option<Value> {
     use Value::{Destination as D, Number as N, Wide as W};
     Some(match (name, args) {
         ("__rcc_wide_cast", [N(a), N(0), N(t), D]) => W(Integer::from_real(*a as u64, *t)?),
@@ -62,7 +62,7 @@ fn wide_call(name: &str, args: &[Value]) -> Option<Value> {
         }
         ("__rcc_wide_truth", [W(a), N(_)]) => N(i64::from(a.bit_len() != 0)),
         ("__rcc_wide_cmp", [W(a), W(b), N(t)]) => N(a.cmp_signed(b, *t)),
-        ("__rcc_wide_float", [W(a), N(t), N(p)]) => N(a.real(*t, *p as usize).0),
+        ("__rcc_wide_float", [W(a), N(t), N(p)]) => N(a.real(*t, *p as usize, mode).0),
         ("__rcc_wide_eval", [W(a), W(b), N(t), N(op), D]) => W(a.calculate(Some(b), 0, *t, *op)?),
         ("__rcc_wide_eval", [W(a), N(n), N(t), N(op), D]) => W(a.calculate(None, *n, *t, *op)?),
         ("__rcc_wide_bits_op", [W(a), N(t), N(op), D | N(0)]) => match a.bits_op(*t, *op)? {
@@ -126,7 +126,7 @@ impl Compiler {
         if output {
             values.push(Value::Destination);
         }
-        let op = match wide_call(name, &values) {
+        let op = match wide_call(name, &values, 0) {
             Some(Value::Wide(x)) => Global(self.big_data(x)),
             Some(Value::Number(n)) => Kst(n),
             _ => return false,
@@ -156,7 +156,11 @@ impl Compiler {
             _ => return Err(self.err("expected integer constant")),
         };
         if self.types.kind(to).real() {
-            let (v, exact) = x.real(src, if to == FLOAT { 24 } else { 53 });
+            let (v, exact) = x.real(
+                src,
+                if to == FLOAT { 24 } else { 53 },
+                self.fp.state.round.unwrap_or_default(),
+            );
             if exact {
                 return Ok(v);
             }
@@ -211,7 +215,7 @@ impl Compiler {
         }
         self.pair(ty)
     }
-    pub(super) fn static_value(&self, start: usize, actual: T) -> Result<()> {
+    pub(super) fn static_value(&mut self, start: usize, actual: T) -> Result<()> {
         // The unnamed function contains static and thread initializers.
         // Automatic initializers run in their enclosing named function.
         if !self.f.name.is_empty() {
@@ -222,6 +226,11 @@ impl Compiler {
             return Ok(());
         }
         match self.evaluate(ops) {
+            Ok(Value::Number(n)) if self.fp.state.round.is_some() => {
+                self.f.ops.truncate(start);
+                self.emit(Kst(n));
+                Ok(())
+            }
             Ok(Value::Number(_) | Value::Pair(..) | Value::Wide(_)) => Ok(()),
             Ok(Value::Address) if self.types.element(actual).is_some() => Ok(()),
             _ => Err(self.err("static initializer is not a constant expression")),
@@ -268,6 +277,7 @@ impl Compiler {
         let mut values = Vec::new();
         let mut spills = BTreeMap::new();
         let mut pc = 0;
+        let mut fp = self.fp.state.round.unwrap_or_default();
         let invalid = || self.err("not a constant expression");
         let pop = |v: &mut Vec<Value>| v.pop().and_then(Value::number).ok_or_else(invalid);
         while let Some(&op) = ops.get(pc) {
@@ -300,7 +310,7 @@ impl Compiler {
                 }
                 Direct(id, n) if self.module.funcs[id].name.starts_with("__rcc_wide_") => {
                     let split = values.len().checked_sub(n as usize).ok_or_else(invalid)?;
-                    let v = wide_call(&self.module.funcs[id].name, &values[split..])
+                    let v = wide_call(&self.module.funcs[id].name, &values[split..], fp)
                         .ok_or_else(invalid)?;
                     values.truncate(split);
                     values.push(v);
@@ -345,7 +355,12 @@ impl Compiler {
                     let x = values.pop().ok_or_else(invalid)?;
                     let result = match (x, y, b) {
                         (Number(x), Number(y), _) => {
-                            Number(b.eval_constant(k, x, y).ok_or_else(invalid)?)
+                            let result = if k.real() && fp != 0 {
+                                crate::compiler::ir::float::binary(b, k, x, y, &mut fp)
+                            } else {
+                                b.eval_constant(k, x, y)
+                            };
+                            Number(result.ok_or_else(invalid)?)
                         }
                         (Address, Number(_), B::Add | B::Sub) | (Number(_), Address, B::Add)
                             if !k.real() =>
@@ -358,7 +373,7 @@ impl Compiler {
                 }
                 Cast(a, b) => {
                     let v = pop(&mut values)?;
-                    values.push(Number(a.cast(v, b)));
+                    values.push(Number(crate::compiler::ir::float::cast(a, v, b, &mut fp)));
                 }
                 Jz(label) | Jump(label) => {
                     if matches!(op, Jump(_)) || pop(&mut values)? == 0 {

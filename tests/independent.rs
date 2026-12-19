@@ -766,11 +766,17 @@ fn reduction_across_binary64_exponents() -> Result {
 fn isolated_standard_headers() {
     use std::{collections::BTreeMap, fmt::Write};
     let mut units = BTreeMap::new();
+    let mut signatures = BTreeMap::new();
+    let mut functions = std::collections::BTreeSet::new();
     for line in include_str!("headers.tsv")
         .lines()
         .filter(|l| !l.starts_with('#'))
     {
-        let [header, kind, names] = line.split('\t').collect::<Vec<_>>().try_into().unwrap();
+        let mut fields = line.split('\t');
+        let [header, kind, names] = std::array::from_fn(|_| fields.next().unwrap());
+        let ty = fields.next();
+        assert_eq!(ty.is_some(), kind == "function", "{line}");
+        assert!(fields.next().is_none(), "{line}");
         let src = units.entry(header).or_insert_with(|| {
             format!("#include <{header}.h>\n#include <{header}.h>\nint main(void){{\n")
         });
@@ -781,7 +787,20 @@ fn isolated_standard_headers() {
                 "struct" => writeln!(src, "(void)sizeof(struct {name} *);").unwrap(),
                 "constant" => writeln!(src, "static_assert(({name})==({name}));").unwrap(),
                 "macro" => writeln!(src, "#ifndef {name}\n#error missing {name}\n#endif").unwrap(),
-                "function" => writeln!(src, "(void)&{name};").unwrap(),
+                "function" => {
+                    assert!(
+                        functions.insert((header, name)),
+                        "duplicate {header}.{name}"
+                    );
+                    writeln!(src, "(void)&{name};").unwrap();
+                    let checks = signatures.entry(header).or_insert_with(String::new);
+                    writeln!(
+                        checks,
+                        "static_assert(_Generic(&{name}, {}:1, default:0), \"{header}.{name}\");",
+                        ty.unwrap()
+                    )
+                    .unwrap();
+                }
                 _ => panic!("bad header check {kind}"),
             }
         }
@@ -790,6 +809,17 @@ fn isolated_standard_headers() {
     let mut errors = Vec::new();
     for (header, mut src) in units {
         src.push_str("return 0;}\n");
+        // Check the header alone before introducing names needed only to
+        // spell the independent function pointer types, such as va_list.
+        if let Some(checks) = signatures.remove(header) {
+            if checks.contains("va_list") {
+                src.push_str("#include <stdarg.h>\n");
+            }
+            if checks.contains("wchar_t") && header == "inttypes" {
+                src.push_str("#include <stddef.h>\n");
+            }
+            src.push_str(&checks);
+        }
         match analyze(&src) {
             Ok(program) => {
                 for &target in Target::ALL {

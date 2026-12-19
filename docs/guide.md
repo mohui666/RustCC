@@ -160,6 +160,8 @@ shutdown
 
 [`<threads.h>`](../src/libc/include/threads.h) 提供线程、互斥锁、条件变量、一次初始化和线程专属存储。Linux 通过 [`clone`](https://man7.org/linux/man-pages/man2/clone.2.html) 创建共享地址空间的内核线程，通过 futex 等待其退出。macOS 通过 pthread、Windows 通过 CreateThread 创建原生线程。RustLinux 与解释器使用独立的线程栈协作调度，在等待、主动让出和用户循环回跳时切换。[`thread_local`](../src/compiler/native/threads.rs) 为每个新线程分配一个对齐的存储块，从不可变的初始值复制各对象，`errno`、线程专属数据和浮点环境彼此隔离。线程记录、专属键表和条件变量的等待队列随实际使用量增长。退出时最多执行四轮析构。Linux 按需映射 512 KiB 工作线程栈，RustLinux 和解释器分配 24 KiB。创建线程仍取决于系统资源，跨单元的线程变量需要重新编译为同一 ABI 的目标文件。
 
+预处理器保留 `#pragma STDC FENV_ACCESS`、`#pragma STDC FENV_ROUND` 以及对应的 `_Pragma`。默认按动态环境舍入，默认访问状态为关闭。读取异常标志或切换动态方向的代码应先打开 `FENV_ACCESS`。静态方向作用于当前翻译单元或复合语句中的浮点字面量、算术、转换和标准指定的直接库调用。离开嵌套块会恢复外层方向。通过函数指针调用、给函数名加括号或取消宏定义后调用，使用动态方向。解释器用整数运算模拟 binary32、binary64 的基本运算和异常标志，机器码直接操作目标浮点环境。
+
 [标准库导出表](../src/libc/exports.tsv)按头文件划分作用域。[构建脚本](../scripts/build.rs)生成函数依赖表、位操作函数和泛型数学分派。编译时只选取源文件提到的函数及其传递依赖。
 
 ```sh

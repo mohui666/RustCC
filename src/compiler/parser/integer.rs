@@ -348,31 +348,12 @@ impl Integer {
         }
         Some(value.resize(to, to))
     }
-    pub fn real(&self, from: i64, p: usize) -> (i64, bool) {
+    pub fn real(&self, from: i64, p: usize, mode: i64) -> (i64, bool) {
         let a = self.magnitude(from);
-        let len = a.bit_len();
-        if len == 0 {
-            return (0, true);
-        }
-        let skip = len.saturating_sub(p);
-        let mut sig = a.shift(skip, true, false).0[0] << p.saturating_sub(len);
-        let mut exp = len - 1;
-        let sign = u64::from(self.negative(from)) << if p == 24 { 31 } else { 63 };
-        let trailing = a.trailing();
-        if skip != 0 && a.bit(skip - 1) && (trailing < skip - 1 || sig & 1 != 0) {
-            sig += 1;
-            if sig >> p != 0 {
-                sig >>= 1;
-                exp += 1;
-            }
-        }
-        let bias = if p == 24 { 127 } else { 1023 };
-        let value = if exp > bias {
-            ((bias * 2 + 1) as u64) << (p - 1)
-        } else {
-            (((exp + bias - 1) as u64) << (p - 1)) + sig
-        };
-        ((value | sign) as i64, exp <= bias && trailing >= skip)
+        let shift = a.bit_len().saturating_sub(64);
+        let high = a.shift(shift, true, false).0[0];
+        let sticky = shift != 0 && a.trailing() < shift;
+        crate::compiler::ir::float::integer(self.negative(from), p, high, shift, sticky, mode)
     }
     pub fn bits_op(&self, ty: i64, op: i64) -> Option<BitResult> {
         let width = ty as usize;

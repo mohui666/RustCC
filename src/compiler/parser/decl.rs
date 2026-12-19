@@ -1111,6 +1111,7 @@ impl Compiler {
         self.f.variadic = varargs;
         self.f.returns_record = self.types.indirect(ret);
         self.f.runtime = self.runtime;
+        self.fp.start_function();
         self.labels.clear();
         self.scopes.push(Scope::default());
         for arg in &params {
@@ -1156,7 +1157,7 @@ impl Compiler {
         }
         self.block()?;
         self.close_variable_scope();
-        self.resolve_variable_scopes()?;
+        self.resolve_scopes()?;
         if let Some((name, _)) = self.labels.iter().find(|(_, (_, set))| !*set) {
             return Err(self.err(&format!("undefined label {name}")));
         }

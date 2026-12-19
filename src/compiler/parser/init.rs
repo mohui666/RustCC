@@ -512,6 +512,11 @@ impl Compiler {
         } else {
             self.static_value(mark, actual)?;
             self.convert(actual, ty)?;
+            if self.f.name.is_empty() && self.fp.state.round.is_some() && self.types.kind(ty).real()
+            {
+                let number = self.fold(mark)?;
+                self.emit(Kst(number));
+            }
         }
         let mut dest = place(ty);
         dest.bits = bits;

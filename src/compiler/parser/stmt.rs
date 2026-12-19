@@ -16,10 +16,12 @@ impl Compiler {
             self.emit(StackFree(slot));
         }
     }
-    pub(super) fn resolve_variable_scopes(&mut self) -> Result<()> {
-        if self.variable_scopes.is_empty() {
+    pub(super) fn resolve_scopes(&mut self) -> Result<()> {
+        if self.variable_scopes.is_empty() && self.fp.changes.is_empty() {
             return Ok(());
         }
+        let mut changes = core::mem::take(&mut self.fp.changes).into_iter().peekable();
+        let mut fp = super::fenv::State::default();
         let mut positions = alloc::vec![0;self.f.labels];
         for (i, op) in self.f.ops.iter().enumerate() {
             if let Label(l) = *op {
@@ -30,6 +32,9 @@ impl Compiler {
         let ops = core::mem::take(&mut self.f.ops);
         self.f.ops.reserve(ops.len());
         for (i, op) in ops.into_iter().enumerate() {
+            while changes.peek().is_some_and(|(pos, _)| *pos <= i) {
+                fp = changes.next().unwrap().1;
+            }
             if let Dispatch(t) = op {
                 // The selector precedes the entire switch body. None of
                 // its implicit edges may enter a variable-length scope.
@@ -75,7 +80,7 @@ impl Compiler {
                     self.emit(StackFree(slot));
                 }
             }
-            self.emit(op);
+            self.emit_with_fp(op, fp)?;
         }
         Ok(())
     }
@@ -83,8 +88,10 @@ impl Compiler {
         // Plain compound statements need only their lexical scope. Keep
         // nesting on the existing scope stack, including VLA cleanups.
         let outer = self.scopes.len();
+        self.enter_fp_scope();
         loop {
             if self.eat("}") {
+                self.exit_fp_scope();
                 if self.scopes.len() == outer {
                     return Ok(());
                 }
@@ -100,6 +107,7 @@ impl Compiler {
                 self.finish_fallthrough(false)?;
                 attrs.check(0, self)?;
                 self.scopes.push(Scope::default());
+                self.enter_fp_scope();
             } else if self.is_type() && self.next() != ":" {
                 self.finish_fallthrough(false)?;
                 self.declare_with(false, attrs)?;

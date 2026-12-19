@@ -28,6 +28,8 @@ mod constant;
 mod decl;
 mod enumeration;
 mod expr;
+mod fenv;
+pub(super) use fenv::standard_rounding_call;
 mod init;
 mod inline;
 mod integer;
@@ -98,6 +100,7 @@ fn place(ty: T) -> Expr {
 }
 #[derive(Default)]
 struct Scope {
+    outer_fp: fenv::State,
     deprecated: BTreeMap<String, u32>,
     names: BTreeMap<String, Symbol>,
     tags: BTreeMap<String, T>,
@@ -119,6 +122,7 @@ struct VariableScope {
 #[derive(Default)]
 pub struct Compiler {
     marks: Marks,
+    fp: fenv::Environment,
     inline: inline::Inline,
     builtin_count: usize,
     variable_scopes: Vec<VariableScope>,
@@ -356,6 +360,7 @@ impl Compiler {
     pub fn unit(&mut self, ts: Vec<Word>) -> Result<()> {
         self.ts = ts;
         self.i = 0;
+        self.fp = fenv::Environment::default();
         self.statics = Scope::default();
         if !self.runtime {
             self.types.begin_unit();
@@ -372,6 +377,9 @@ impl Compiler {
             384 * 1024
         };
         while self.i < self.ts.len() {
+            if self.fp_pragmas() {
+                continue;
+            }
             self.declare(true)?;
         }
         self.finish_inlines()?;

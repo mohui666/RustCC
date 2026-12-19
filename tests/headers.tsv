@@ -1,26 +1,33 @@
 # C23 hosted library, ISO/IEC 9899:2024 Annex B. One translation unit per header.
-# header	check	identifiers. Record tags use struct, enum members use constant.
+# header	check	identifiers	function pointer type (functions only)
+# Each group shares one type. Parameters omit names and top-level qualifiers.
+# Record tags use struct, enum members use constant.
 # Selected facilities include complex, threads, atomics and binary floating point.
 # Decimal floating point and the optional bounds-checking interfaces are excluded.
 assert	macro	__STDC_VERSION_ASSERT_H__ assert
 complex	macro	CMPLX CMPLXF CMPLXL I _Complex_I __STDC_VERSION_COMPLEX_H__ complex
-complex	function	cabs cabsf cabsl cacos cacosf cacosh cacoshf cacoshl
-complex	function	cacosl carg cargf cargl casin casinf casinh casinhf
-complex	function	casinhl casinl catan catanf catanh catanhf catanhl catanl
-complex	function	ccos ccosf ccosh ccoshf ccoshl ccosl cexp cexpf
-complex	function	cexpl cimag cimagf cimagl clog clogf clogl conj
-complex	function	conjf conjl cpow cpowf cpowl cproj cprojf cprojl
-complex	function	creal crealf creall csin csinf csinh csinhf csinhl
-complex	function	csinl csqrt csqrtf csqrtl ctan ctanf ctanh ctanhf
-complex	function	ctanhl ctanl
-ctype	function	isalnum isalpha isblank iscntrl isdigit isgraph islower isprint
-ctype	function	ispunct isspace isupper isxdigit tolower toupper
+complex	function	cabs carg cimag creal	double (*)(double complex)
+complex	function	cabsf cargf cimagf crealf	float (*)(float complex)
+complex	function	cabsl cargl cimagl creall	long double (*)(long double complex)
+complex	function	cacos cacosh casin casinh catan catanh ccos ccosh cexp clog conj cproj csin csinh csqrt ctan ctanh	double complex (*)(double complex)
+complex	function	cacosf cacoshf casinf casinhf catanf catanhf ccosf ccoshf cexpf clogf conjf cprojf csinf csinhf csqrtf ctanf ctanhf	float complex (*)(float complex)
+complex	function	cacoshl cacosl casinhl casinl catanhl catanl ccoshl ccosl cexpl clogl conjl cprojl csinhl csinl csqrtl ctanhl ctanl	long double complex (*)(long double complex)
+complex	function	cpow	double complex (*)(double complex, double complex)
+complex	function	cpowf	float complex (*)(float complex, float complex)
+complex	function	cpowl	long double complex (*)(long double complex, long double complex)
+ctype	function	isalnum isalpha isblank iscntrl isdigit isgraph islower isprint ispunct isspace isupper isxdigit tolower toupper	int (*)(int)
 errno	macro	EDOM EILSEQ ERANGE errno
 fenv	type	femode_t fenv_t fexcept_t
 fenv	macro	FE_ALL_EXCEPT FE_DFL_ENV FE_DFL_MODE FE_DIVBYZERO FE_DOWNWARD FE_INEXACT FE_INVALID FE_OVERFLOW
 fenv	macro	FE_TONEAREST FE_TOWARDZERO FE_UNDERFLOW FE_UPWARD __STDC_VERSION_FENV_H__
-fenv	function	feclearexcept fegetenv fegetexceptflag fegetmode fegetround feholdexcept feraiseexcept fesetenv
-fenv	function	fesetexcept fesetexceptflag fesetmode fesetround fetestexcept fetestexceptflag feupdateenv
+fenv	function	feclearexcept feraiseexcept fesetexcept fesetround fetestexcept	int (*)(int)
+fenv	function	fegetenv feholdexcept	int (*)(fenv_t *)
+fenv	function	fegetexceptflag	int (*)(fexcept_t *, int)
+fenv	function	fegetmode	int (*)(femode_t *)
+fenv	function	fegetround	int (*)(void)
+fenv	function	fesetenv feupdateenv	int (*)(const fenv_t *)
+fenv	function	fesetexceptflag fetestexceptflag	int (*)(const fexcept_t *, int)
+fenv	function	fesetmode	int (*)(const femode_t *)
 float	macro	DBL_DECIMAL_DIG DBL_DIG DBL_EPSILON DBL_HAS_SUBNORM DBL_IS_IEC_60559 DBL_MANT_DIG DBL_MAX DBL_MAX_10_EXP
 float	macro	DBL_MAX_EXP DBL_MIN DBL_MIN_10_EXP DBL_MIN_EXP DBL_NORM_MAX DBL_SNAN DBL_TRUE_MIN DECIMAL_DIG
 float	macro	FLT_DECIMAL_DIG FLT_DIG FLT_EPSILON FLT_EVAL_METHOD FLT_HAS_SUBNORM FLT_IS_IEC_60559 FLT_MANT_DIG FLT_MAX
@@ -54,7 +61,12 @@ inttypes	macro	SCNu16 SCNu32 SCNu64 SCNu8 SCNuFAST16 SCNuFAST32 SCNuFAST64 SCNuF
 inttypes	macro	SCNuLEAST16 SCNuLEAST32 SCNuLEAST64 SCNuLEAST8 SCNuMAX SCNuPTR SCNx16 SCNx32
 inttypes	macro	SCNx64 SCNx8 SCNxFAST16 SCNxFAST32 SCNxFAST64 SCNxFAST8 SCNxLEAST16 SCNxLEAST32
 inttypes	macro	SCNxLEAST64 SCNxLEAST8 SCNxMAX SCNxPTR __STDC_VERSION_INTTYPES_H__
-inttypes	function	imaxabs imaxdiv strtoimax strtoumax wcstoimax wcstoumax
+inttypes	function	imaxabs	intmax_t (*)(intmax_t)
+inttypes	function	imaxdiv	imaxdiv_t (*)(intmax_t, intmax_t)
+inttypes	function	strtoimax	intmax_t (*)(const char *, char **, int)
+inttypes	function	strtoumax	uintmax_t (*)(const char *, char **, int)
+inttypes	function	wcstoimax	intmax_t (*)(const wchar_t *, wchar_t **, int)
+inttypes	function	wcstoumax	uintmax_t (*)(const wchar_t *, wchar_t **, int)
 iso646	macro	and and_eq bitand bitor compl not not_eq or
 iso646	macro	or_eq xor xor_eq
 limits	macro	BITINT_MAXWIDTH BOOL_MAX BOOL_WIDTH CHAR_BIT CHAR_MAX CHAR_MIN CHAR_WIDTH INT_MAX
@@ -64,57 +76,87 @@ limits	macro	UCHAR_WIDTH UINT_MAX UINT_WIDTH ULLONG_MAX ULLONG_WIDTH ULONG_MAX U
 limits	macro	USHRT_WIDTH __STDC_VERSION_LIMITS_H__
 locale	struct	lconv
 locale	macro	LC_ALL LC_COLLATE LC_CTYPE LC_MONETARY LC_NUMERIC LC_TIME NULL
-locale	function	localeconv setlocale
+locale	function	localeconv	struct lconv *(*)(void)
+locale	function	setlocale	char *(*)(int, const char *)
 math	type	double_t float_t
 math	macro	FP_ILOGB0 FP_ILOGBNAN FP_INFINITE FP_INT_DOWNWARD FP_INT_TONEAREST FP_INT_TONEARESTFROMZERO FP_INT_TOWARDZERO FP_INT_UPWARD
 math	macro	FP_LLOGB0 FP_LLOGBNAN FP_NAN FP_NORMAL FP_SUBNORMAL FP_ZERO HUGE_VAL HUGE_VALF
 math	macro	HUGE_VALL INFINITY MATH_ERREXCEPT MATH_ERRNO NAN __STDC_VERSION_MATH_H__ fpclassify iscanonical
 math	macro	iseqsig isfinite isgreater isgreaterequal isinf isless islessequal islessgreater
 math	macro	isnan isnormal issignaling issubnormal isunordered iszero math_errhandling signbit
-math	function	acos acosf acosh acoshf acoshl acosl acospi acospif
-math	function	acospil asin asinf asinh asinhf asinhl asinl asinpi
-math	function	asinpif asinpil atan atan2 atan2f atan2l atan2pi atan2pif
-math	function	atan2pil atanf atanh atanhf atanhl atanl atanpi atanpif
-math	function	atanpil canonicalize canonicalizef canonicalizel cbrt cbrtf cbrtl ceil
-math	function	ceilf ceill compoundn compoundnf compoundnl copysign copysignf copysignl
-math	function	cos cosf cosh coshf coshl cosl cospi cospif
-math	function	cospil daddl ddivl dfmal dmull dsqrtl dsubl erf
-math	function	erfc erfcf erfcl erff erfl exp exp10 exp10f
-math	function	exp10l exp10m1 exp10m1f exp10m1l exp2 exp2f exp2l exp2m1
-math	function	exp2m1f exp2m1l expf expl expm1 expm1f expm1l fabs
-math	function	fabsf fabsl fadd faddl fdim fdimf fdiml fdiv
-math	function	fdivl ffma ffmal floor floorf floorl fma fmaf
-math	function	fmal fmax fmaxf fmaximum fmaximum_mag fmaximum_mag_num fmaximum_mag_numf fmaximum_mag_numl
-math	function	fmaximum_magf fmaximum_magl fmaximum_num fmaximum_numf fmaximum_numl fmaximumf fmaximuml fmaxl
-math	function	fmin fminf fminimum fminimum_mag fminimum_mag_num fminimum_mag_numf fminimum_mag_numl fminimum_magf
-math	function	fminimum_magl fminimum_num fminimum_numf fminimum_numl fminimumf fminimuml fminl fmod
-math	function	fmodf fmodl fmul fmull frexp frexpf frexpl fromfp
-math	function	fromfpf fromfpl fromfpx fromfpxf fromfpxl fsqrt fsqrtl fsub
-math	function	fsubl hypot hypotf hypotl ilogb ilogbf ilogbl ldexp
-math	function	ldexpf ldexpl lgamma lgammaf lgammal llogb llogbf llogbl
-math	function	llrint llrintf llrintl llround llroundf llroundl log log10
-math	function	log10f log10l log10p1 log10p1f log10p1l log1p log1pf log1pl
-math	function	log2 log2f log2l log2p1 log2p1f log2p1l logb logbf
-math	function	logbl logf logl logp1 logp1f logp1l lrint lrintf
-math	function	lrintl lround lroundf lroundl modf modff modfl nan
-math	function	nanf nanl nearbyint nearbyintf nearbyintl nextafter nextafterf nextafterl
-math	function	nextdown nextdownf nextdownl nexttoward nexttowardf nexttowardl nextup nextupf
-math	function	nextupl pow powf powl pown pownf pownl powr
-math	function	powrf powrl remainder remainderf remainderl remquo remquof remquol
-math	function	rint rintf rintl rootn rootnf rootnl round roundeven
-math	function	roundevenf roundevenl roundf roundl rsqrt rsqrtf rsqrtl scalbln
-math	function	scalblnf scalblnl scalbn scalbnf scalbnl sin sinf sinh
-math	function	sinhf sinhl sinl sinpi sinpif sinpil sqrt sqrtf
-math	function	sqrtl tan tanf tanh tanhf tanhl tanl tanpi
-math	function	tanpif tanpil tgamma tgammaf tgammal trunc truncf truncl
-math	function	ufromfp ufromfpf ufromfpl ufromfpx ufromfpxf ufromfpxl
+math	function	acos acosh acospi asin asinh asinpi atan atanh atanpi cbrt ceil cos cosh cospi erf erfc exp exp10 exp10m1 exp2 exp2m1 expm1 fabs floor lgamma log log10 log10p1 log1p log2 log2p1 logb logp1 nearbyint nextdown nextup rint round roundeven rsqrt sin sinh sinpi sqrt tan tanh tanpi tgamma trunc	double (*)(double)
+math	function	acosf acoshf acospif asinf asinhf asinpif atanf atanhf atanpif cbrtf ceilf cosf coshf cospif erfcf erff exp10f exp10m1f exp2f exp2m1f expf expm1f fabsf floorf lgammaf log10f log10p1f log1pf log2f log2p1f logbf logf logp1f nearbyintf nextdownf nextupf rintf roundevenf roundf rsqrtf sinf sinhf sinpif sqrtf tanf tanhf tanpif tgammaf truncf	float (*)(float)
+math	function	acoshl acosl acospil asinhl asinl asinpil atanhl atanl atanpil cbrtl ceill coshl cosl cospil erfcl erfl exp10l exp10m1l exp2l exp2m1l expl expm1l fabsl floorl lgammal log10l log10p1l log1pl log2l log2p1l logbl logl logp1l nearbyintl nextdownl nextupl rintl roundevenl roundl rsqrtl sinhl sinl sinpil sqrtl tanhl tanl tanpil tgammal truncl	long double (*)(long double)
+math	function	atan2 atan2pi copysign fdim fmax fmaximum fmaximum_mag fmaximum_mag_num fmaximum_num fmin fminimum fminimum_mag fminimum_mag_num fminimum_num fmod hypot nextafter pow powr remainder	double (*)(double, double)
+math	function	atan2f atan2pif copysignf fdimf fmaxf fmaximum_mag_numf fmaximum_magf fmaximum_numf fmaximumf fminf fminimum_mag_numf fminimum_magf fminimum_numf fminimumf fmodf hypotf nextafterf powf powrf remainderf	float (*)(float, float)
+math	function	atan2l atan2pil copysignl fdiml fmaximum_mag_numl fmaximum_magl fmaximum_numl fmaximuml fmaxl fminimum_mag_numl fminimum_magl fminimum_numl fminimuml fminl fmodl hypotl nextafterl nexttowardl powl powrl remainderl	long double (*)(long double, long double)
+math	function	canonicalize	int (*)(double *, const double *)
+math	function	canonicalizef	int (*)(float *, const float *)
+math	function	canonicalizel	int (*)(long double *, const long double *)
+math	function	compoundn pown rootn	double (*)(double, long long)
+math	function	compoundnf pownf rootnf	float (*)(float, long long)
+math	function	compoundnl pownl rootnl	long double (*)(long double, long long)
+math	function	daddl ddivl dmull dsubl	double (*)(long double, long double)
+math	function	dfmal	double (*)(long double, long double, long double)
+math	function	dsqrtl	double (*)(long double)
+math	function	fadd fdiv fmul fsub	float (*)(double, double)
+math	function	faddl fdivl fmull fsubl	float (*)(long double, long double)
+math	function	ffma	float (*)(double, double, double)
+math	function	ffmal	float (*)(long double, long double, long double)
+math	function	fma	double (*)(double, double, double)
+math	function	fmaf	float (*)(float, float, float)
+math	function	fmal	long double (*)(long double, long double, long double)
+math	function	frexp	double (*)(double, int *)
+math	function	frexpf	float (*)(float, int *)
+math	function	frexpl	long double (*)(long double, int *)
+math	function	fromfp fromfpx ufromfp ufromfpx	double (*)(double, int, unsigned int)
+math	function	fromfpf fromfpxf ufromfpf ufromfpxf	float (*)(float, int, unsigned int)
+math	function	fromfpl fromfpxl ufromfpl ufromfpxl	long double (*)(long double, int, unsigned int)
+math	function	fsqrt	float (*)(double)
+math	function	fsqrtl	float (*)(long double)
+math	function	ilogb	int (*)(double)
+math	function	ilogbf	int (*)(float)
+math	function	ilogbl	int (*)(long double)
+math	function	ldexp scalbn	double (*)(double, int)
+math	function	ldexpf scalbnf	float (*)(float, int)
+math	function	ldexpl scalbnl	long double (*)(long double, int)
+math	function	llogb lrint lround	long (*)(double)
+math	function	llogbf lrintf lroundf	long (*)(float)
+math	function	llogbl lrintl lroundl	long (*)(long double)
+math	function	llrint llround	long long (*)(double)
+math	function	llrintf llroundf	long long (*)(float)
+math	function	llrintl llroundl	long long (*)(long double)
+math	function	modf	double (*)(double, double *)
+math	function	modff	float (*)(float, float *)
+math	function	modfl	long double (*)(long double, long double *)
+math	function	nan	double (*)(const char *)
+math	function	nanf	float (*)(const char *)
+math	function	nanl	long double (*)(const char *)
+math	function	nexttoward	double (*)(double, long double)
+math	function	nexttowardf	float (*)(float, long double)
+math	function	remquo	double (*)(double, double, int *)
+math	function	remquof	float (*)(float, float, int *)
+math	function	remquol	long double (*)(long double, long double, int *)
+math	function	scalbln	double (*)(double, long)
+math	function	scalblnf	float (*)(float, long)
+math	function	scalblnl	long double (*)(long double, long)
+math	function	totalorder totalordermag	int (*)(const double *, const double *)
+math	function	getpayload	double (*)(const double *)
+math	function	setpayload setpayloadsig	int (*)(double *,double)
+math	function	totalorderf totalordermagf	int (*)(const float *, const float *)
+math	function	getpayloadf	float (*)(const float *)
+math	function	setpayloadf setpayloadsigf	int (*)(float *,float)
+math	function	totalorderl totalordermagl	int (*)(const long double *, const long double *)
+math	function	getpayloadl	long double (*)(const long double *)
+math	function	setpayloadl setpayloadsigl	int (*)(long double *,long double)
 setjmp	type	jmp_buf
 setjmp	macro	__STDC_VERSION_SETJMP_H__ setjmp
-setjmp	function	longjmp
+setjmp	function	longjmp	void (*)(jmp_buf, int)
 signal	type	sig_atomic_t
 signal	macro	SIGABRT SIGFPE SIGILL SIGINT SIGSEGV SIGTERM SIG_DFL SIG_ERR
 signal	macro	SIG_IGN
-signal	function	raise signal
+signal	function	raise	int (*)(int)
+signal	function	signal	void (*(*)(int, void (*)(int)))(int)
 stdalign	empty	-
 stdarg	type	va_list
 stdarg	macro	__STDC_VERSION_STDARG_H__ va_arg va_copy va_end va_start
@@ -129,19 +171,28 @@ stdatomic	macro	ATOMIC_LONG_LOCK_FREE ATOMIC_POINTER_LOCK_FREE ATOMIC_SHORT_LOCK
 stdatomic	macro	atomic_compare_exchange_weak_explicit atomic_exchange atomic_exchange_explicit atomic_fetch_add atomic_fetch_add_explicit atomic_fetch_and atomic_fetch_and_explicit atomic_fetch_or
 stdatomic	macro	atomic_fetch_or_explicit atomic_fetch_sub atomic_fetch_sub_explicit atomic_fetch_xor atomic_fetch_xor_explicit atomic_init atomic_is_lock_free atomic_load
 stdatomic	macro	atomic_load_explicit atomic_store atomic_store_explicit kill_dependency
-stdatomic	function	atomic_flag_clear atomic_flag_clear_explicit atomic_flag_test_and_set atomic_flag_test_and_set_explicit atomic_signal_fence atomic_thread_fence
+stdatomic	function	atomic_flag_clear	void (*)(volatile atomic_flag *)
+stdatomic	function	atomic_flag_clear_explicit	void (*)(volatile atomic_flag *, memory_order)
+stdatomic	function	atomic_flag_test_and_set	bool (*)(volatile atomic_flag *)
+stdatomic	function	atomic_flag_test_and_set_explicit	bool (*)(volatile atomic_flag *, memory_order)
+stdatomic	function	atomic_signal_fence atomic_thread_fence	void (*)(memory_order)
 stdbit	macro	__STDC_ENDIAN_BIG__ __STDC_ENDIAN_LITTLE__ __STDC_ENDIAN_NATIVE__ __STDC_VERSION_STDBIT_H__ stdc_bit_ceil stdc_bit_floor stdc_bit_width stdc_count_ones
 stdbit	macro	stdc_count_zeros stdc_first_leading_one stdc_first_leading_zero stdc_first_trailing_one stdc_first_trailing_zero stdc_has_single_bit stdc_leading_ones stdc_leading_zeros
 stdbit	macro	stdc_trailing_ones stdc_trailing_zeros
-stdbit	function	stdc_bit_ceil_uc stdc_bit_ceil_ui stdc_bit_ceil_ul stdc_bit_ceil_ull stdc_bit_ceil_us stdc_bit_floor_uc stdc_bit_floor_ui stdc_bit_floor_ul
-stdbit	function	stdc_bit_floor_ull stdc_bit_floor_us stdc_bit_width_uc stdc_bit_width_ui stdc_bit_width_ul stdc_bit_width_ull stdc_bit_width_us stdc_count_ones_uc
-stdbit	function	stdc_count_ones_ui stdc_count_ones_ul stdc_count_ones_ull stdc_count_ones_us stdc_count_zeros_uc stdc_count_zeros_ui stdc_count_zeros_ul stdc_count_zeros_ull
-stdbit	function	stdc_count_zeros_us stdc_first_leading_one_uc stdc_first_leading_one_ui stdc_first_leading_one_ul stdc_first_leading_one_ull stdc_first_leading_one_us stdc_first_leading_zero_uc stdc_first_leading_zero_ui
-stdbit	function	stdc_first_leading_zero_ul stdc_first_leading_zero_ull stdc_first_leading_zero_us stdc_first_trailing_one_uc stdc_first_trailing_one_ui stdc_first_trailing_one_ul stdc_first_trailing_one_ull stdc_first_trailing_one_us
-stdbit	function	stdc_first_trailing_zero_uc stdc_first_trailing_zero_ui stdc_first_trailing_zero_ul stdc_first_trailing_zero_ull stdc_first_trailing_zero_us stdc_has_single_bit_uc stdc_has_single_bit_ui stdc_has_single_bit_ul
-stdbit	function	stdc_has_single_bit_ull stdc_has_single_bit_us stdc_leading_ones_uc stdc_leading_ones_ui stdc_leading_ones_ul stdc_leading_ones_ull stdc_leading_ones_us stdc_leading_zeros_uc
-stdbit	function	stdc_leading_zeros_ui stdc_leading_zeros_ul stdc_leading_zeros_ull stdc_leading_zeros_us stdc_trailing_ones_uc stdc_trailing_ones_ui stdc_trailing_ones_ul stdc_trailing_ones_ull
-stdbit	function	stdc_trailing_ones_us stdc_trailing_zeros_uc stdc_trailing_zeros_ui stdc_trailing_zeros_ul stdc_trailing_zeros_ull stdc_trailing_zeros_us
+stdbit	function	stdc_bit_ceil_uc stdc_bit_floor_uc	unsigned char (*)(unsigned char)
+stdbit	function	stdc_bit_ceil_ui stdc_bit_floor_ui stdc_bit_width_ui stdc_count_ones_ui stdc_count_zeros_ui stdc_first_leading_one_ui stdc_first_leading_zero_ui stdc_first_trailing_one_ui stdc_first_trailing_zero_ui stdc_leading_ones_ui stdc_leading_zeros_ui stdc_trailing_ones_ui stdc_trailing_zeros_ui	unsigned int (*)(unsigned int)
+stdbit	function	stdc_bit_ceil_ul stdc_bit_floor_ul	unsigned long (*)(unsigned long)
+stdbit	function	stdc_bit_ceil_ull stdc_bit_floor_ull	unsigned long long (*)(unsigned long long)
+stdbit	function	stdc_bit_ceil_us stdc_bit_floor_us	unsigned short (*)(unsigned short)
+stdbit	function	stdc_bit_width_uc stdc_count_ones_uc stdc_count_zeros_uc stdc_first_leading_one_uc stdc_first_leading_zero_uc stdc_first_trailing_one_uc stdc_first_trailing_zero_uc stdc_leading_ones_uc stdc_leading_zeros_uc stdc_trailing_ones_uc stdc_trailing_zeros_uc	unsigned int (*)(unsigned char)
+stdbit	function	stdc_bit_width_ul stdc_count_ones_ul stdc_count_zeros_ul stdc_first_leading_one_ul stdc_first_leading_zero_ul stdc_first_trailing_one_ul stdc_first_trailing_zero_ul stdc_leading_ones_ul stdc_leading_zeros_ul stdc_trailing_ones_ul stdc_trailing_zeros_ul	unsigned int (*)(unsigned long)
+stdbit	function	stdc_bit_width_ull stdc_count_ones_ull stdc_count_zeros_ull stdc_first_leading_one_ull stdc_first_leading_zero_ull stdc_first_trailing_one_ull stdc_first_trailing_zero_ull stdc_leading_ones_ull stdc_leading_zeros_ull stdc_trailing_ones_ull stdc_trailing_zeros_ull	unsigned int (*)(unsigned long long)
+stdbit	function	stdc_bit_width_us stdc_count_ones_us stdc_count_zeros_us stdc_first_leading_one_us stdc_first_leading_zero_us stdc_first_trailing_one_us stdc_first_trailing_zero_us stdc_leading_ones_us stdc_leading_zeros_us stdc_trailing_ones_us stdc_trailing_zeros_us	unsigned int (*)(unsigned short)
+stdbit	function	stdc_has_single_bit_uc	bool (*)(unsigned char)
+stdbit	function	stdc_has_single_bit_ui	bool (*)(unsigned int)
+stdbit	function	stdc_has_single_bit_ul	bool (*)(unsigned long)
+stdbit	function	stdc_has_single_bit_ull	bool (*)(unsigned long long)
+stdbit	function	stdc_has_single_bit_us	bool (*)(unsigned short)
 stdbool	macro	__bool_true_false_are_defined
 stdckdint	macro	__STDC_VERSION_STDCKDINT_H__ ckd_add ckd_mul ckd_sub
 stddef	type	max_align_t nullptr_t ptrdiff_t size_t wchar_t
@@ -166,27 +217,101 @@ stdio	type	FILE fpos_t size_t
 stdio	macro	BUFSIZ EOF FILENAME_MAX FOPEN_MAX L_tmpnam NULL SEEK_CUR SEEK_END
 stdio	macro	SEEK_SET TMP_MAX _IOFBF _IOLBF _IONBF _PRINTF_NAN_LEN_MAX __STDC_VERSION_STDIO_H__ stderr
 stdio	macro	stdin stdout
-stdio	function	clearerr fclose feof ferror fflush fgetc fgetpos fgets
-stdio	function	fopen fprintf fputc fputs fread freopen fscanf fseek
-stdio	function	fsetpos ftell fwrite getc getchar perror printf putc
-stdio	function	putchar puts remove rename rewind scanf setbuf setvbuf
-stdio	function	snprintf sprintf sscanf tmpfile tmpnam ungetc vfprintf vfscanf
-stdio	function	vprintf vscanf vsnprintf vsprintf vsscanf
+stdio	function	clearerr rewind	void (*)(FILE *)
+stdio	function	fclose feof ferror fflush fgetc getc	int (*)(FILE *)
+stdio	function	fgetpos	int (*)(FILE *, fpos_t *)
+stdio	function	fgets	char *(*)(char *, int, FILE *)
+stdio	function	fopen	FILE *(*)(const char *, const char *)
+stdio	function	fprintf fscanf	int (*)(FILE *, const char *, ...)
+stdio	function	fputc putc ungetc	int (*)(int, FILE *)
+stdio	function	fputs	int (*)(const char *, FILE *)
+stdio	function	fread	size_t (*)(void *, size_t, size_t, FILE *)
+stdio	function	freopen	FILE *(*)(const char *, const char *, FILE *)
+stdio	function	fseek	int (*)(FILE *, long, int)
+stdio	function	fsetpos	int (*)(FILE *, const fpos_t *)
+stdio	function	ftell	long (*)(FILE *)
+stdio	function	fwrite	size_t (*)(const void *, size_t, size_t, FILE *)
+stdio	function	getchar	int (*)(void)
+stdio	function	perror	void (*)(const char *)
+stdio	function	printf scanf	int (*)(const char *, ...)
+stdio	function	putchar	int (*)(int)
+stdio	function	puts remove	int (*)(const char *)
+stdio	function	rename	int (*)(const char *, const char *)
+stdio	function	setbuf	void (*)(FILE *, char *)
+stdio	function	setvbuf	int (*)(FILE *, char *, int, size_t)
+stdio	function	snprintf	int (*)(char *, size_t, const char *, ...)
+stdio	function	sprintf	int (*)(char *, const char *, ...)
+stdio	function	sscanf	int (*)(const char *, const char *, ...)
+stdio	function	tmpfile	FILE *(*)(void)
+stdio	function	tmpnam	char *(*)(char *)
+stdio	function	vfprintf vfscanf	int (*)(FILE *, const char *, va_list)
+stdio	function	vprintf vscanf	int (*)(const char *, va_list)
+stdio	function	vsnprintf	int (*)(char *, size_t, const char *, va_list)
+stdio	function	vsprintf	int (*)(char *, const char *, va_list)
+stdio	function	vsscanf	int (*)(const char *, const char *, va_list)
 stdlib	type	div_t ldiv_t lldiv_t once_flag size_t wchar_t
 stdlib	macro	EXIT_FAILURE EXIT_SUCCESS MB_CUR_MAX NULL ONCE_FLAG_INIT RAND_MAX __STDC_VERSION_STDLIB_H__
-stdlib	function	_Exit abort abs aligned_alloc at_quick_exit atexit atof atoi
-stdlib	function	atol atoll bsearch call_once calloc div exit free
-stdlib	function	free_aligned_sized free_sized getenv labs ldiv llabs lldiv malloc
-stdlib	function	mblen mbstowcs mbtowc memalignment qsort quick_exit rand realloc
-stdlib	function	srand strfromd strfromf strfroml strtod strtof strtol strtold
-stdlib	function	strtoll strtoul strtoull system wcstombs wctomb
+stdlib	function	_Exit exit quick_exit	void (*)(int)
+stdlib	function	abort	void (*)(void)
+stdlib	function	abs	int (*)(int)
+stdlib	function	aligned_alloc calloc	void *(*)(size_t, size_t)
+stdlib	function	at_quick_exit atexit	int (*)(void (*)(void))
+stdlib	function	atof	double (*)(const char *)
+stdlib	function	atoi system	int (*)(const char *)
+stdlib	function	atol	long (*)(const char *)
+stdlib	function	atoll	long long (*)(const char *)
+stdlib	function	bsearch	void *(*)(const void *, const void *, size_t, size_t, int (*)(const void *, const void *))
+stdlib	function	call_once	void (*)(once_flag *, void (*)(void))
+stdlib	function	div	div_t (*)(int, int)
+stdlib	function	free	void (*)(void *)
+stdlib	function	free_aligned_sized	void (*)(void *, size_t, size_t)
+stdlib	function	free_sized	void (*)(void *, size_t)
+stdlib	function	getenv	char *(*)(const char *)
+stdlib	function	labs	long (*)(long)
+stdlib	function	ldiv	ldiv_t (*)(long, long)
+stdlib	function	llabs	long long (*)(long long)
+stdlib	function	lldiv	lldiv_t (*)(long long, long long)
+stdlib	function	malloc	void *(*)(size_t)
+stdlib	function	mblen	int (*)(const char *, size_t)
+stdlib	function	mbstowcs	size_t (*)(wchar_t *, const char *, size_t)
+stdlib	function	mbtowc	int (*)(wchar_t *, const char *, size_t)
+stdlib	function	memalignment	size_t (*)(const void *)
+stdlib	function	qsort	void (*)(void *, size_t, size_t, int (*)(const void *, const void *))
+stdlib	function	rand	int (*)(void)
+stdlib	function	realloc	void *(*)(void *, size_t)
+stdlib	function	srand	void (*)(unsigned int)
+stdlib	function	strfromd	int (*)(char *, size_t, const char *, double)
+stdlib	function	strfromf	int (*)(char *, size_t, const char *, float)
+stdlib	function	strfroml	int (*)(char *, size_t, const char *, long double)
+stdlib	function	strtod	double (*)(const char *, char **)
+stdlib	function	strtof	float (*)(const char *, char **)
+stdlib	function	strtol	long (*)(const char *, char **, int)
+stdlib	function	strtold	long double (*)(const char *, char **)
+stdlib	function	strtoll	long long (*)(const char *, char **, int)
+stdlib	function	strtoul	unsigned long (*)(const char *, char **, int)
+stdlib	function	strtoull	unsigned long long (*)(const char *, char **, int)
+stdlib	function	wcstombs	size_t (*)(char *, const wchar_t *, size_t)
+stdlib	function	wctomb	int (*)(char *, wchar_t)
 stdnoreturn	macro	noreturn
 string	type	size_t
 string	macro	NULL __STDC_VERSION_STRING_H__
-string	function	memccpy memchr memcmp memcpy memmove memset memset_explicit strcat
-string	function	strchr strcmp strcoll strcpy strcspn strdup strerror strlen
-string	function	strncat strncmp strncpy strndup strpbrk strrchr strspn strstr
-string	function	strtok strxfrm
+string	function	memccpy	void *(*)(void *, const void *, int, size_t)
+string	function	memchr	void *(*)(const void *, int, size_t)
+string	function	memcmp	int (*)(const void *, const void *, size_t)
+string	function	memcpy memmove	void *(*)(void *, const void *, size_t)
+string	function	memset memset_explicit	void *(*)(void *, int, size_t)
+string	function	strcat strcpy strtok	char *(*)(char *, const char *)
+string	function	strchr strrchr	char *(*)(const char *, int)
+string	function	strcmp strcoll	int (*)(const char *, const char *)
+string	function	strcspn strspn	size_t (*)(const char *, const char *)
+string	function	strdup	char *(*)(const char *)
+string	function	strerror	char *(*)(int)
+string	function	strlen	size_t (*)(const char *)
+string	function	strncat strncpy	char *(*)(char *, const char *, size_t)
+string	function	strncmp	int (*)(const char *, const char *, size_t)
+string	function	strndup	char *(*)(const char *, size_t)
+string	function	strpbrk strstr	char *(*)(const char *, const char *)
+string	function	strxfrm	size_t (*)(char *, const char *, size_t)
 tgmath	macro	__STDC_VERSION_TGMATH_H__ acos acosh acospi asin asinh asinpi atan
 tgmath	macro	atan2 atan2pi atanh atanpi carg cbrt ceil cimag
 tgmath	macro	compoundn conj copysign cos cosh cospi cproj creal
@@ -204,31 +329,100 @@ tgmath	macro	trunc ufromfp ufromfpx
 threads	type	cnd_t mtx_t once_flag thrd_start_t thrd_t tss_dtor_t tss_t
 threads	constant	mtx_plain mtx_recursive mtx_timed thrd_busy thrd_error thrd_nomem thrd_success thrd_timedout
 threads	macro	ONCE_FLAG_INIT TSS_DTOR_ITERATIONS
-threads	function	call_once cnd_broadcast cnd_destroy cnd_init cnd_signal cnd_timedwait cnd_wait mtx_destroy
-threads	function	mtx_init mtx_lock mtx_timedlock mtx_trylock mtx_unlock thrd_create thrd_current thrd_detach
-threads	function	thrd_equal thrd_exit thrd_join thrd_sleep thrd_yield tss_create tss_delete tss_get
-threads	function	tss_set
+threads	function	call_once	void (*)(once_flag *, void (*)(void))
+threads	function	cnd_broadcast cnd_init cnd_signal	int (*)(cnd_t *)
+threads	function	cnd_destroy	void (*)(cnd_t *)
+threads	function	cnd_timedwait	int (*)(cnd_t *, mtx_t *, const struct timespec *)
+threads	function	cnd_wait	int (*)(cnd_t *, mtx_t *)
+threads	function	mtx_destroy	void (*)(mtx_t *)
+threads	function	mtx_init	int (*)(mtx_t *, int)
+threads	function	mtx_lock mtx_trylock mtx_unlock	int (*)(mtx_t *)
+threads	function	mtx_timedlock	int (*)(mtx_t *, const struct timespec *)
+threads	function	thrd_create	int (*)(thrd_t *, thrd_start_t, void *)
+threads	function	thrd_current	thrd_t (*)(void)
+threads	function	thrd_detach	int (*)(thrd_t)
+threads	function	thrd_equal	int (*)(thrd_t, thrd_t)
+threads	function	thrd_exit	void (*)(int)
+threads	function	thrd_join	int (*)(thrd_t, int *)
+threads	function	thrd_sleep	int (*)(const struct timespec *, struct timespec *)
+threads	function	thrd_yield	void (*)(void)
+threads	function	tss_create	int (*)(tss_t *, tss_dtor_t)
+threads	function	tss_delete	void (*)(tss_t)
+threads	function	tss_get	void *(*)(tss_t)
+threads	function	tss_set	int (*)(tss_t, void *)
 time	type	clock_t size_t time_t
 time	struct	timespec tm
 time	macro	CLOCKS_PER_SEC NULL TIME_UTC __STDC_VERSION_TIME_H__
-time	function	asctime clock ctime difftime gmtime gmtime_r localtime localtime_r
-time	function	mktime strftime time timegm timespec_get timespec_getres
+time	function	asctime	char *(*)(const struct tm *)
+time	function	clock	clock_t (*)(void)
+time	function	ctime	char *(*)(const time_t *)
+time	function	difftime	double (*)(time_t, time_t)
+time	function	gmtime localtime	struct tm *(*)(const time_t *)
+time	function	gmtime_r localtime_r	struct tm *(*)(const time_t *, struct tm *)
+time	function	mktime timegm	time_t (*)(struct tm *)
+time	function	strftime	size_t (*)(char *, size_t, const char *, const struct tm *)
+time	function	time	time_t (*)(time_t *)
+time	function	timespec_get timespec_getres	int (*)(struct timespec *, int)
 uchar	type	char16_t char32_t char8_t mbstate_t size_t
 uchar	macro	__STDC_VERSION_UCHAR_H__
-uchar	function	c16rtomb c32rtomb c8rtomb mbrtoc16 mbrtoc32 mbrtoc8
+uchar	function	c16rtomb	size_t (*)(char *, char16_t, mbstate_t *)
+uchar	function	c32rtomb	size_t (*)(char *, char32_t, mbstate_t *)
+uchar	function	c8rtomb	size_t (*)(char *, char8_t, mbstate_t *)
+uchar	function	mbrtoc16	size_t (*)(char16_t *, const char *, size_t, mbstate_t *)
+uchar	function	mbrtoc32	size_t (*)(char32_t *, const char *, size_t, mbstate_t *)
+uchar	function	mbrtoc8	size_t (*)(char8_t *, const char *, size_t, mbstate_t *)
 wchar	type	mbstate_t size_t wchar_t wint_t
 wchar	struct	tm
 wchar	macro	NULL WCHAR_MAX WCHAR_MIN WCHAR_UTF32 WCHAR_WIDTH WEOF __STDC_VERSION_WCHAR_H__
-wchar	function	btowc fgetwc fgetws fputwc fputws fwide fwprintf fwscanf
-wchar	function	getwc getwchar mbrlen mbrtowc mbsinit mbsrtowcs putwc putwchar
-wchar	function	swprintf swscanf ungetwc vfwprintf vfwscanf vswprintf vswscanf vwprintf
-wchar	function	vwscanf wcrtomb wcscat wcschr wcscmp wcscoll wcscpy wcscspn
-wchar	function	wcsftime wcslen wcsncat wcsncmp wcsncpy wcspbrk wcsrchr wcsrtombs
-wchar	function	wcsspn wcsstr wcstod wcstof wcstok wcstol wcstold wcstoll
-wchar	function	wcstoul wcstoull wcsxfrm wctob wmemchr wmemcmp wmemcpy wmemmove
-wchar	function	wmemset wprintf wscanf
+wchar	function	btowc	wint_t (*)(int)
+wchar	function	fgetwc getwc	wint_t (*)(FILE *)
+wchar	function	fgetws	wchar_t *(*)(wchar_t *, int, FILE *)
+wchar	function	fputwc putwc	wint_t (*)(wchar_t, FILE *)
+wchar	function	fputws	int (*)(const wchar_t *, FILE *)
+wchar	function	fwide	int (*)(FILE *, int)
+wchar	function	fwprintf fwscanf	int (*)(FILE *, const wchar_t *, ...)
+wchar	function	getwchar	wint_t (*)(void)
+wchar	function	mbrlen	size_t (*)(const char *, size_t, mbstate_t *)
+wchar	function	mbrtowc	size_t (*)(wchar_t *, const char *, size_t, mbstate_t *)
+wchar	function	mbsinit	int (*)(const mbstate_t *)
+wchar	function	mbsrtowcs	size_t (*)(wchar_t *, const char **, size_t, mbstate_t *)
+wchar	function	putwchar	wint_t (*)(wchar_t)
+wchar	function	swprintf	int (*)(wchar_t *, size_t, const wchar_t *, ...)
+wchar	function	swscanf	int (*)(const wchar_t *, const wchar_t *, ...)
+wchar	function	ungetwc	wint_t (*)(wint_t, FILE *)
+wchar	function	vfwprintf vfwscanf	int (*)(FILE *, const wchar_t *, va_list)
+wchar	function	vswprintf	int (*)(wchar_t *, size_t, const wchar_t *, va_list)
+wchar	function	vswscanf	int (*)(const wchar_t *, const wchar_t *, va_list)
+wchar	function	vwprintf vwscanf	int (*)(const wchar_t *, va_list)
+wchar	function	wcrtomb	size_t (*)(char *, wchar_t, mbstate_t *)
+wchar	function	wcscat wcscpy	wchar_t *(*)(wchar_t *, const wchar_t *)
+wchar	function	wcschr wcsrchr	wchar_t *(*)(const wchar_t *, wchar_t)
+wchar	function	wcscmp wcscoll	int (*)(const wchar_t *, const wchar_t *)
+wchar	function	wcscspn wcsspn	size_t (*)(const wchar_t *, const wchar_t *)
+wchar	function	wcsftime	size_t (*)(wchar_t *, size_t, const wchar_t *, const struct tm *)
+wchar	function	wcslen	size_t (*)(const wchar_t *)
+wchar	function	wcsncat wcsncpy wmemcpy wmemmove	wchar_t *(*)(wchar_t *, const wchar_t *, size_t)
+wchar	function	wcsncmp wmemcmp	int (*)(const wchar_t *, const wchar_t *, size_t)
+wchar	function	wcspbrk wcsstr	wchar_t *(*)(const wchar_t *, const wchar_t *)
+wchar	function	wcsrtombs	size_t (*)(char *, const wchar_t **, size_t, mbstate_t *)
+wchar	function	wcstod	double (*)(const wchar_t *, wchar_t **)
+wchar	function	wcstof	float (*)(const wchar_t *, wchar_t **)
+wchar	function	wcstok	wchar_t *(*)(wchar_t *, const wchar_t *, wchar_t **)
+wchar	function	wcstol	long (*)(const wchar_t *, wchar_t **, int)
+wchar	function	wcstold	long double (*)(const wchar_t *, wchar_t **)
+wchar	function	wcstoll	long long (*)(const wchar_t *, wchar_t **, int)
+wchar	function	wcstoul	unsigned long (*)(const wchar_t *, wchar_t **, int)
+wchar	function	wcstoull	unsigned long long (*)(const wchar_t *, wchar_t **, int)
+wchar	function	wcsxfrm	size_t (*)(wchar_t *, const wchar_t *, size_t)
+wchar	function	wctob	int (*)(wint_t)
+wchar	function	wmemchr	wchar_t *(*)(const wchar_t *, wchar_t, size_t)
+wchar	function	wmemset	wchar_t *(*)(wchar_t *, wchar_t, size_t)
+wchar	function	wprintf wscanf	int (*)(const wchar_t *, ...)
 wctype	type	wctrans_t wctype_t wint_t
 wctype	macro	WEOF
-wctype	function	iswalnum iswalpha iswblank iswcntrl iswctype iswdigit iswgraph iswlower
-wctype	function	iswprint iswpunct iswspace iswupper iswxdigit towctrans towlower towupper
-wctype	function	wctrans wctype
+wctype	function	iswalnum iswalpha iswblank iswcntrl iswdigit iswgraph iswlower iswprint iswpunct iswspace iswupper iswxdigit	int (*)(wint_t)
+wctype	function	iswctype	int (*)(wint_t, wctype_t)
+wctype	function	towctrans	wint_t (*)(wint_t, wctrans_t)
+wctype	function	towlower towupper	wint_t (*)(wint_t)
+wctype	function	wctrans	wctrans_t (*)(const char *)
+wctype	function	wctype	wctype_t (*)(const char *)

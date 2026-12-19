@@ -2,7 +2,7 @@
 //! addresses in the host process. The file namespace lives for one run.
 mod file;
 mod memory;
-use super::ir::{A, Bytes, K, Module, Op::*, Sys};
+use super::ir::{A, Bytes, K, Module, Op::*, Sys, float};
 use crate::{Diagnostic, Result, error};
 use alloc::{collections::BTreeMap, string::String, vec, vec::Vec};
 use memory::{MAP_BASE, Memory};
@@ -262,11 +262,8 @@ impl Vm<'_> {
                 Volatile => {}
                 Kst(x) => self.push(x),
                 SquareRoot => {
-                    let x = f64::from_bits(self.pop()? as u64);
-                    if x < 0.0 {
-                        self.fp |= 1;
-                    }
-                    self.push(x.sqrt().to_bits() as i64);
+                    let value = float::sqrt(self.pop()?, &mut self.fp);
+                    self.push(value);
                 }
                 LeadingZeros => {
                     let x = self.pop()?;
@@ -447,7 +444,8 @@ impl Vm<'_> {
                 }
                 Cast(a, b) => {
                     let v = self.pop()?;
-                    self.push(a.cast(v, b));
+                    let value = float::cast(a, v, b, &mut self.fp);
+                    self.push(value);
                 }
                 Update(slot, k, delta) => {
                     let p = f.end - slot;
@@ -461,16 +459,12 @@ impl Vm<'_> {
                 Bin(b, k) => {
                     let y = self.pop()?;
                     let x = self.pop()?;
-                    if k.real() && b == super::ir::B::Div && k.as_double(y) == 0.0 {
-                        let a = k.as_double(x);
-                        if a.is_finite() {
-                            self.fp |= if a == 0.0 { 1 } else { 4 };
-                        }
-                    }
-                    self.push(
+                    let result = if k.real() {
+                        float::binary(b, k, x, y, &mut self.fp)
+                    } else {
                         b.eval(k, x, y)
-                            .ok_or_else(|| error(0, "arithmetic fault"))?,
-                    );
+                    };
+                    self.push(result.ok_or_else(|| error(0, "arithmetic fault"))?);
                 }
                 Label(_) => {}
                 Dispatch(id) => {

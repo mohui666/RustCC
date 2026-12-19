@@ -863,7 +863,7 @@ impl Compiler {
                 );
                 e.qualifiers = self.types.pointee_qualifiers(ptr);
             } else if self.eat("(") {
-                e = self.invoke(e, None)?;
+                e = self.invoke(e, None, false)?;
             } else if self.s() == "." || self.s() == "->" {
                 let record = if self.eat("->") {
                     e.register = false;
@@ -916,7 +916,7 @@ impl Compiler {
         }
         Ok(e)
     }
-    fn invoke(&mut self, e: Expr, qualifier: Option<usize>) -> Result<Expr> {
+    fn invoke(&mut self, e: Expr, qualifier: Option<usize>, generic: bool) -> Result<Expr> {
         let ty = self.load(e)?;
         let func = self.types.element(ty).unwrap_or(ty);
         let Type::Function {
@@ -927,7 +927,8 @@ impl Compiler {
         else {
             return Err(self.err("not callable"));
         };
-        let at = self.ts[self.i.saturating_sub(2)].at;
+        let callee = self.i.saturating_sub(2);
+        let at = self.ts[callee].at;
         let mut required = 0;
         if let Some(Func(id)) = self.f.ops.last()
             && self.module.funcs[*id].name == "printf"
@@ -994,7 +995,11 @@ impl Compiler {
             argc += 1;
         }
         let argc = u32::try_from(argc).map_err(|_| self.err("too many arguments"))?;
-        self.emit(direct.map_or(Call(argc), |id| Direct(id, argc)));
+        self.emit_call(
+            direct.map_or(Call(argc), |id| Direct(id, argc)),
+            callee,
+            generic,
+        )?;
         let mut result = val(ret);
         if !self.marks.notes.is_empty() {
             result.call_at = at as u32;
@@ -1091,7 +1096,12 @@ impl Compiler {
             self.need(",")?;
             let function = self.atom()?;
             self.need(",")?;
-            return self.invoke(function, Some(index));
+            return self.invoke(function, Some(index), false);
+        }
+        if self.eat("__rcc_tgmath") {
+            let function = self.atom()?;
+            self.need("(")?;
+            return self.invoke(function, None, true);
         }
         if self.eat("_Generic") {
             self.need("(")?;
@@ -1277,13 +1287,13 @@ impl Compiler {
                 }
                 let raw = token.strip_suffix(['F', 'f', 'L', 'l']).unwrap_or(token);
                 let single = token.ends_with(['f', 'F']);
+                let k = if single { K::F } else { K::D };
+                let mode = self.fp.state.round.unwrap_or_default();
                 let bits =
                     if let Some(hex) = raw.strip_prefix("0x").or_else(|| raw.strip_prefix("0X")) {
-                        pp::hex_float(hex, single)
-                    } else if single {
-                        raw.parse::<f32>().ok().map(|v| i64::from(v.to_bits()))
+                        pp::hex_float(hex, k, mode)
                     } else {
-                        raw.parse::<f64>().ok().map(|v| v.to_bits() as i64)
+                        crate::compiler::ir::float::decimal(k, raw, mode)
                     }
                     .ok_or_else(|| self.err("invalid number"))?;
                 let ty = if single {

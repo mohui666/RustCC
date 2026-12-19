@@ -628,5 +628,23 @@
 | compensated growth powers | 7.12.7 | run | PASS |
 | finite hyperbolic range | 7.12.5 | run | PASS |
 | nonfinite exponential | 7.12.6 | run | PASS |
+| dynamic arithmetic direction | 7.6.1, 7.6.5 | run | PASS |
+| arithmetic flags | 7.6.4 | run | PASS |
+| directed underflow and overflow | 7.6.4 | run | PASS |
+| constant direction block | 7.6.2 | run | PASS |
+| constant direction call boundaries | 7.6.2 | run | PASS |
+| dynamic override via Pragma | 7.6.2 | run | PASS |
+| rounded hex literals | 6.4.4.3, 7.6.2 | run | PASS |
+| rounded decimal literals | 6.4.4.3, 7.6.2 | run | PASS |
+| constant direction static initialization | 7.6.2 | run | PASS |
+| directed conversions and cancellation | 7.6.2 | run | PASS |
+| constant direction square root | 7.6.2 | run | PASS |
+| invalid rounding switch | 7.6.2 | reject `invalid FENV_ROUND direction` | PASS |
+| invalid access switch | 7.6.1 | reject `invalid STDC pragma switch` | PASS |
+| constant direction generic math | 7.6.2, 7.27 | run | PASS |
+| suppressed function replacement | 7.6.2, 7.1.4 | run | PASS |
+| constant direction wide conversion | 6.3.1.4, 7.6.2 | run | PASS |
+| directed complex addition | 6.5.7, 7.6.2 | run | PASS |
+| floating environment across jumps | 7.6.2 | run | PASS |
 
-626 / 626 matched expectations.
+644 / 644 matched expectations.

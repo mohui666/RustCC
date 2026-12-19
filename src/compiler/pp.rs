@@ -15,6 +15,7 @@ pub struct Word {
     pub at: usize,
     space: bool,
     hidden: bool,
+    pub(super) suppressed: bool,
 }
 impl Word {
     fn new(s: impl Into<String>, at: usize) -> Self {
@@ -24,6 +25,7 @@ impl Word {
 
             space: false,
             hidden: false,
+            suppressed: false,
         }
     }
 }
@@ -206,6 +208,7 @@ pub fn tokens(line: &str, offset: usize) -> Result<Vec<Word>> {
                 at: offset + start,
                 space,
                 hidden: false,
+                suppressed: false,
             });
             space = false;
             i += len;
@@ -252,6 +255,7 @@ pub fn tokens(line: &str, offset: usize) -> Result<Vec<Word>> {
             space,
 
             hidden: false,
+            suppressed: false,
         });
         space = false;
     }
@@ -329,6 +333,7 @@ pub struct Preprocessor {
     #[cfg(target_os = "none")]
     pub reader: Option<Reader>,
     defs: BTreeMap<String, Definition>,
+    suppressed: alloc::collections::BTreeSet<String>,
     pub warnings: Vec<crate::Diagnostic>,
     saved: BTreeMap<String, Vec<Option<Definition>>>,
     pub includes: Vec<String>,
@@ -485,6 +490,11 @@ impl Preprocessor {
         if !pending.is_empty() {
             let mut words = self.expand(core::mem::take(pending))?;
             self.numbers(&mut words)?;
+            if !self.suppressed.is_empty() {
+                for w in &mut words {
+                    w.suppressed = self.suppressed.contains(&w.s);
+                }
+            }
             if words.iter().any(|w| w.s == "_Pragma") {
                 let mut i = 0;
                 while let Some(w) = words.get(i) {
@@ -497,7 +507,7 @@ impl Preprocessor {
                         return Err(error(w.at, "expected pragma string"));
                     };
                     let text = destringize(&literal.s, literal.at)?;
-                    self.pragma(&tokens(&text, w.at)?)?;
+                    self.pragma(&tokens(&text, w.at)?, out)?;
                 }
             } else {
                 out.extend(words);
@@ -704,6 +714,9 @@ impl Preprocessor {
                         )?;
                     }
                     "undef" => {
+                        if super::parser::standard_rounding_call(arg) {
+                            self.suppressed.insert(arg.into());
+                        }
                         if let Some(old) = self.defs.remove(arg) {
                             self.changes.push((arg.into(), Some(old)));
                         }
@@ -712,7 +725,7 @@ impl Preprocessor {
                         self.warnings.push(error(pos, spelling(t)));
                     }
                     "error" => return Err(error(pos, spelling(t))),
-                    "pragma" => self.pragma(t)?,
+                    "pragma" => self.pragma(t, &mut out)?,
                     "line" => {
                         let t = self.expand(t.to_vec())?;
                         let arg = t.first().map_or("", |w| &w.s);
@@ -806,7 +819,7 @@ fn destringize(token: &str, at: usize) -> Result<String> {
     Ok(out)
 }
 impl Preprocessor {
-    fn pragma(&mut self, t: &[Word]) -> Result<()> {
+    fn pragma(&mut self, t: &[Word], out: &mut Vec<Word>) -> Result<()> {
         let Some(first) = t.first() else {
             return Ok(());
         };
@@ -834,6 +847,30 @@ impl Preprocessor {
                 }) && (t.len() != 3 || !matches!(t[2].s.as_str(), "ON" | "OFF" | "DEFAULT")) =>
             {
                 return Err(error(first.at, "invalid STDC pragma switch"));
+            }
+            "STDC"
+                if t.get(1)
+                    .is_some_and(|w| matches!(w.s.as_str(), "FENV_ACCESS" | "FENV_ROUND")) =>
+            {
+                if t[1].s == "FENV_ROUND"
+                    && (t.len() != 3
+                        || !matches!(
+                            t[2].s.as_str(),
+                            "FE_TONEAREST"
+                                | "FE_DOWNWARD"
+                                | "FE_UPWARD"
+                                | "FE_TOWARDZERO"
+                                | "FE_DYNAMIC"
+                        ))
+                {
+                    return Err(error(first.at, "invalid FENV_ROUND direction"));
+                }
+                // Keep lexical placement, including _Pragma in macros. The
+                // newline also keeps -E output valid for a second translation.
+                out.push(Word::new(
+                    format!("\n#pragma STDC {} {}\n", t[1].s, t[2].s),
+                    first.at,
+                ));
             }
             _ => {}
         }
@@ -878,10 +915,8 @@ pub fn precedence(s: &str) -> u8 {
     }
 }
 
-// Convert hexadecimal significands directly in base two. Count discarded
-// bits for round-to-nearest-even, including subnormal results.
-pub fn hex_float(s: &str, single: bool) -> Option<i64> {
-    let (fraction, bias) = if single { (23, 127) } else { (52, 1023) };
+// Preserve guard and sticky bits for all supported rounding modes.
+pub fn hex_float(s: &str, k: super::ir::K, mode: i64) -> Option<i64> {
     let (mant, exp) = s.split_once(['p', 'P'])?;
     let mut power = exp.parse::<i32>().ok()? as i64;
     let mut point = false;
@@ -908,27 +943,5 @@ pub fn hex_float(s: &str, single: bool) -> Option<i64> {
     if !digits {
         return None;
     }
-    if bits == 0 {
-        return Some(0);
-    }
-    let high = 63 - i64::from(bits.leading_zeros());
-    let exponent = power + high;
-    if exponent > bias {
-        return Some((2 * bias + 1) << fraction);
-    }
-    if exponent < -bias - fraction {
-        return Some(0);
-    }
-    let target = exponent.max(1 - bias);
-    let shift = target - fraction - power;
-    let value = if shift > 0 {
-        let wide = u128::from(bits);
-        let q = (wide >> shift) as u64;
-        let half = 1u128 << (shift - 1);
-        let tail = wide & ((half << 1) - 1);
-        q + u64::from(tail > half || tail == half && (sticky || q & 1 != 0))
-    } else {
-        bits << (-shift)
-    };
-    Some(((target + bias - 1) << fraction) + value as i64)
+    Some(super::ir::float::hex(k, bits, power, sticky, mode))
 }

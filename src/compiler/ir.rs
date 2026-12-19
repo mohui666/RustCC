@@ -2,6 +2,7 @@
 //! Only explicit casts and C's usual conversions change floating precision.
 //! Aggregates use addresses.
 mod data;
+pub(crate) mod float;
 pub(crate) use data::Layout;
 mod linear;
 use alloc::{string::String, vec, vec::Vec};
@@ -391,6 +392,7 @@ pub struct Function {
     pub variadic: bool,
     pub returns_record: bool,
     pub frame: usize,
+    pub round_slot: usize,
     pub aligned: Vec<(usize, usize)>,
     pub labels: usize,
     pub volatile: bool,

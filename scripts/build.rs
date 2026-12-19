@@ -116,7 +116,7 @@ fn main() {
             } else {
                 String::new()
             };
-            generic.push_str(&format!("#define {name}({args}) _Generic(({control}),{cases}float:{name}f,long double:{name}l,default:{name})({args})\n"));
+            generic.push_str(&format!("#define {name}({args}) __rcc_tgmath _Generic(({control}),{cases}float:{name}f,long double:{name}l,default:{name})({args})\n"));
             for (suffix, ty) in [("f", "float"), ("l", "long double")] {
                 if suffix == "f"
                     && matches!(
@@ -187,7 +187,7 @@ fn main() {
             "/*@*/\nfloat f{op}l({params}){{return f{op}({args});}}\n/*@*/\ndouble d{op}l({params}){{return {body};}}\n"
         ));
         generic.push_str(&format!(
-            "#define f{op}({args}) _Generic(({control}),long double:f{op}l,default:f{op})({args})\n#define d{op}({args}) d{op}l({args})\n"
+            "#define f{op}({args}) __rcc_tgmath _Generic(({control}),long double:f{op}l,default:f{op})({args})\n#define d{op}({args}) d{op}l({args})\n"
         ));
     }
     generic.push_str("#endif\n");
