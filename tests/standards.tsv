@@ -688,3 +688,70 @@ reserved aliases for embed parameters	6.10.1, 6.10.4	run	#if __has_embed(<limits
 newline separates stringized tokens	6.10.5.2	run	#include <string.h>\n#define F(x) #x\nint main(){return strcmp(F(abc\ndef), "abc def");}
 hex float exponent separator before suffix	6.4.4.2	reject	int main(){return 0x1p2'F;}	invalid digit separator
 duplicate embed limit using alias	6.10.4.2	reject	#if __has_embed(<limits.h> __limit__(1) limit(2))\n#endif\nint main(){return 0;}	duplicate embed parameter
+comma result is not addressable	6.5.4.2, 6.5.18	reject	int main(void){int x,y;int *p=&(x,y);}	cannot take address
+pointer cannot convert to double	6.5.5	reject	int main(void){return (double)(&main);}	cast between pointer and floating type
+float cannot convert to pointer	6.5.5	reject	int main(void){(void)(void*)1.0;}	cast between pointer and floating type
+cast rejects record operand and result	6.5.5	reject	int main(void){struct S{int n;}s;(void)(struct S)s;}	cast requires scalar operands
+cast rejects record to pointer	6.5.5	reject	int main(void){struct S{int n;}s;(void)(void*)s;}	cast requires scalar operands
+compatible pointers to void can be compared	6.2.5, 6.5.9	run	int main(void){int x=0;void *a=&x,*b=&x;return a<b||a>b||a!=b;}
+cast rejects array result type	6.5.5	reject	int main(void){(void)(int[2])1;}	cast requires scalar operands
+discard a structure with void cast	6.5.5	run	int main(void){struct A{int a;};(void)(struct A){4};return 0;}
+comma result cannot be assigned	6.5.17, 6.5.18	reject	int main(void){int x=0,y=1;(x,y)=3;}	expected modifiable lvalue
+array conversion in comma result	6.5.18	run	int main(void){int a[4]={};return sizeof((0,a))!=sizeof(int*);}
+atomic bool cast normalizes value	6.5.5	run	int main(void){bool n=(_Atomic bool)2;return n!=1;}
+side effect before integer zero is not a null constant	6.3.2.3, 6.6	reject	int f(){return 0;}\nint main(void){int *p=(f(),0);}	pointer requires an address or null
+zero after comma in right comparison operand	6.5.10	reject	int main(void){int *p=0;return p==(1,0);}	incompatible pointer comparison
+zero after comma in left comparison operand	6.5.10	reject	int main(void){int *p=0;return (1,0)==p;}	incompatible pointer comparison
+comma zero in conditional with pointer	6.5.16	reject	int main(void){int *p=0;(void)(1?p:(1,0));}	invalid conditional operands
+comma zero in pointer argument	6.5.3.3	reject	void f(int*p){}\nint main(void){f((1,0));}	pointer requires an address or null
+comma zero returned as pointer	6.8.7.5	reject	int *f(){return (1,0);}\nint main(void){return 0;}	pointer requires an address or null
+constexpr void pointer is not a null pointer constant	6.3.2.3, 6.6	reject	int main(void){constexpr void *q=0;int(*p)()=q;}	incompatible pointer types
+pointer cast through void is not a null pointer constant	6.3.2.3, 6.5.5	reject	int main(void){int(*q)()=(void*)(double*)0;}	incompatible pointer types
+integer cast from pointer not an integer constant expression	6.6	reject	int main(void){int *p=(int)(void*)0;}	pointer requires an address or null
+constant conditional zero as null pointer	6.3.2.3, 6.5.16	run	int main(void){int *p=1?0:3;return p!=0;}
+immediately cast floating constant as null	6.3.2.3, 6.6	run	int main(void){int *p=(int)0.1;return p!=0;}
+cast constexpr floating constant to zero	6.3.2.3, 6.6	run	int main(void){constexpr double n=0.5;int *p=(int)n;return p!=0;}
+pointer comparison with conditional zero	6.5.10, 6.6	run	int main(void){int *p=0;return p!=(1?0:1);}
+unevaluated comma in conditional null	6.6	run	int main(void){int *p=1?0:(1,2);return p!=0;}
+conditional zero returned as pointer	6.8.7.5	run	int *f(){return 1?0:1;}\nint main(void){return f()!=0;}
+conditional zero in pointer argument	6.5.3.3	run	int f(int*p){return p!=0;}\nint main(void){return f((1?0:1));}
+conditional zero cast to nullptr type	6.5.5	run	int main(void){typeof(nullptr) n=(typeof(nullptr))(false?42:0);return n!=0;}
+comparison with logical constant zero	6.5.10	run	int main(void){int *p=0;bool b=p==(0||0);return !b;}
+member of returned struct cannot be assigned	6.5.3.4, 6.5.17.1	reject	struct P{int n;}; struct P f(){return (struct P){1};}\nint main(void){f().n=3;}	expected modifiable lvalue
+member of returned struct cannot be addressed	6.5.3.4, 6.5.4.2	reject	struct P{int n;}; struct P f(){return (struct P){1};}\nint main(void){int*p=&f().n;}	cannot take address
+member of conditional struct value cannot be assigned	6.5.3.4	reject	int main(void){struct P{int n;} p={};(0?p:p).n=1;}	expected modifiable lvalue
+nested member of struct value cannot be incremented	6.5.3.4	reject	int main(void){struct Q{int n;};struct P{struct Q q;} p={};(true?p:p).q.n++;}	expected modifiable lvalue
+atomic member of struct value cannot be incremented	6.5.3.4	reject	int main(void){struct P{_Atomic(int) n;}p={};(true?p:p).n++;}	expected modifiable atomic lvalue
+read array of returned struct	6.5.3.4	run	struct P{int n[2];};struct P f(){return (struct P){{1,2}};}\nint main(void){return f().n[1]-2;}
+member of struct compound literal is addressable	6.5.3.4, 6.5.3.6	run	int main(void){struct P{int n;};int*p=&(struct P){4}.n;return *p-4;}
+conditional applies integer promotions to identical char arms	6.5.16	run	int main(void){static_assert(_Generic(1?(char)1:(char)2,int:1,default:0));}
+conditional applies promotions to bool arms	6.5.16	run	int main(void){return !_Generic(1?true:false,int:1,default:0);}
+bit precise arms retain precision	6.5.16	run	int main(void){typedef _BitInt(6) X;return !_Generic(true?(X)1:(X)2,X:1,default:0);}
+narrow unsigned bit-field promotes to int	6.3.1.1	run	int main(void){struct S{unsigned n:3;}s={1};return !_Generic(+s.n,int:1,default:0);}
+narrow bit-field arithmetic and comparison with negatives	6.3.1.1, 6.5.7	run	int main(void){struct S{unsigned n:3;}s={1};return !(s.n-2==-1&&s.n> -1);}
+narrow bit-field promoted before shift	6.3.1.1, 6.5.8	run	int main(void){struct S{unsigned n:3;}s={2};return !_Generic(s.n<<1,int:1,default:0);}
+full unsigned field retains unsigned range	6.3.1.1	run	int main(void){struct S{unsigned n:32;}s={1};return !_Generic(+s.n,unsigned int:1,default:0);}
+bit precise field uses declared precision	6.3.1.1	run	int main(void){struct S{unsigned _BitInt(9) n:3;}s={1};return !_Generic(+s.n,unsigned _BitInt(9):1,default:0);}
+conditional promotes narrow unsigned fields	6.3.1.1, 6.5.16	run	int main(void){struct S{unsigned n:3;}s={1};return !_Generic(1?s.n:s.n,int:1,default:0);}
+generic selection does not promote bit-field	6.5.2.1	run	int main(void){struct S{unsigned n:3;}s={1};return !_Generic(s.n,unsigned int:1,default:0);}
+composite array bound from third operand	6.2.7, 6.5.16	run	int main(void){int a[2]={};int(*p)[2]=&a;int(*q)[]=&a;return sizeof *(1?q:p)!=2*sizeof(int);}
+composite array bound from second operand	6.2.7, 6.5.16	run	int main(void){int a[2]={};int(*p)[2]=&a;int(*q)[]=&a;return sizeof *(1?p:q)!=2*sizeof(int);}
+block prototype not visible in another function	6.2.1	reject	int g(){int f(void);return f();}\nint main(void){return f();}	undeclared variable 'f'
+function and local object conflict	6.7.1	reject	int main(void){int f;int f(void);}	conflicting declaration
+intermediate incomplete parameter cannot hide conflicting bounds	6.2.7	reject	void f(int (*)[2]); void f(int (*)[]);void f(int (*)[3]);\nint main(void){}	conflicting declaration
+composite function parameters retain definition names	6.2.7	run	int f(int (*old)[4]);int f(int (*x)[]){return sizeof(*x)!=4*sizeof(int);}\nint main(void){return f(0);}
+composite function return type	6.2.7	run	int (*f(void))[2];int (*f(void))[]{return 0;}\nint main(void){return sizeof *f()!=2*sizeof(int);}
+recursive composite pointer and array bounds	6.2.7	run	int (**p)[3];extern int (**p)[];\nint main(void){return sizeof **p!=3*sizeof(int);}
+conditional pointer to function returning array pointer	6.2.7, 6.5.16	run	int main(void){int (*(*a)(void))[2]=0;int (*(*b)(void))[]=0;return sizeof *(1?b:a)()!=2*sizeof(int);}
+recursive tagged record composite member types	6.2.7	run	int main(void){struct Node{struct Node *next;int (*p)[];}*a=0;{struct Node{struct Node *next;int (*p)[2];}*b=0;return sizeof *(true?a:b)->next->p!=2*sizeof(int);}}
+conditional accepts distinct compatible tagged structures	6.5.16	run	int main(void){struct S{int a;} a={1};{struct S{int a;} b={2};return (1?a:b).a-1;}}
+wide conditional null on either side of equality	6.3.2.3, 6.5.10	run	int main(void){typedef _BitInt(100) N;int*p=0;return !((1?(N)0:(N)1)==p)||p!=(1?(N)0:(N)1);}
+atomic pointer store from conditional zero	7.17.7	run	#include <stdatomic.h>\nint main(void){int x=1;_Atomic(int*) p=&x;atomic_store(&p,1?0:2);return p!=0;}
+prior array bound before partial initializer	6.2.7, 6.7.11	run	extern int a[4];int a[]={1,2};\nint main(void){return sizeof a!=4*sizeof(int)||a[1]!=2||a[3];}
+prior array bound before empty initializer	6.2.7, 6.7.11	run	extern int a[4];int a[]={};\nint main(void){return sizeof a!=4*sizeof(int)||a[3];}
+prior character array bound omits terminator	6.2.7, 6.7.11	run	extern char a[2];char a[]="hi";\nint main(void){return sizeof a!=2||a[1]!='i';}
+prior bound available within initializer	6.2.7, 6.7.11	run	extern int a[4];int a[]={sizeof a};\nint main(void){return a[0]!=16;}
+prior array bound rejects excess elements	6.2.7, 6.7.11	reject	extern int a[2];int a[]={1,2,3};\nint main(void){return 0;}	excess initializer
+star in definition after bound composition	6.7.7.3	reject	int g(int (*p)[4],int *x);int g(int (*p)[],int x[*]){return 0;}\nint main(void){return 0;}	star bound requires a prototype
+composite prototype with variable parameter stride	6.2.7, 6.7.7.3	run	int g(int n,int (*p)[4],int x[][n]);int g(int n,int (*p)[],int x[][n]){return sizeof *p != sizeof(int)*4 || sizeof *x != sizeof(int)*n;}\nint main(void){int x[2][3]={};return g(3,0,x);}
+composite prototype executes each bound once	6.2.7, 6.9.2	run	int calls;int g(int (*a)[2],int *b);int g(int (*a)[],int b[++calls]){return calls!=1;}\nint main(void){int b[2]={};return g(0,b);}

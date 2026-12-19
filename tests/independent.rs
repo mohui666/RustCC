@@ -665,6 +665,42 @@ fn external_inline_linkage() -> Result {
 }
 
 #[test]
+fn composite_types_follow_visible_declarations() -> Result {
+    let definition = "int a[3]={2,4,6};int sum(int (*x)[3]){return (*x)[0]+(*x)[1]+(*x)[2];}";
+    let caller = "extern int a[];int sum(int (*)[]);int main(){return sum(&a)!=12;}";
+    cross_unit_test("bound-first", definition, caller)?;
+    cross_unit_test("bound-last", caller, definition)?;
+    // Like the value and tag pair in Lua, a declaration from a shared
+    // header may be followed by the definition in the second unit.
+    let header = "typedef union{int n;} Value;struct V{Value data;};extern const struct V v;";
+    let body = format!("{header} const struct V v={{{{42}}}};int main(){{return v.data.n-42;}}");
+    cross_unit_test("anonymous-first", header, &body)?;
+    cross_unit_test("anonymous-last", &body, header)?;
+    for (first, second) in [
+        (definition, "extern int a[];int main(){return sizeof a;}"),
+        (
+            definition,
+            "int sum(int (*)[]);int main(){extern int a[];return sizeof a;}",
+        ),
+        (
+            "int (*array(void))[3]{return 0;}",
+            "int (*array(void))[];int main(){return sizeof *array();}",
+        ),
+    ] {
+        let mut units = Vec::new();
+        for source in [first, second] {
+            let mut pp = rustcc::Preprocessor::new().map_err(|e| e.message)?;
+            units.push(pp.process(source, "bound.c").map_err(|e| e.message)?);
+        }
+        let err = rustcc::build_units(units, false)
+            .err()
+            .ok_or("array bound leaked to another unit")?;
+        assert!(err.message.contains("sizeof incomplete type"), "{err:?}");
+    }
+    Ok(())
+}
+
+#[test]
 fn compatible_tags_across_units() -> Result {
     cross_unit_test("tags",
         "enum E{A,B};union U{int v;long n;};typedef struct{int a;} T;struct S{struct S *p;T x;};

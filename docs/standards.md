@@ -691,5 +691,72 @@
 | newline separates stringized tokens | 6.10.5.2 | run | PASS |
 | hex float exponent separator before suffix | 6.4.4.2 | reject `invalid digit separator` | PASS |
 | duplicate embed limit using alias | 6.10.4.2 | reject `duplicate embed parameter` | PASS |
+| comma result is not addressable | 6.5.4.2, 6.5.18 | reject `cannot take address` | PASS |
+| pointer cannot convert to double | 6.5.5 | reject `cast between pointer and floating type` | PASS |
+| float cannot convert to pointer | 6.5.5 | reject `cast between pointer and floating type` | PASS |
+| cast rejects record operand and result | 6.5.5 | reject `cast requires scalar operands` | PASS |
+| cast rejects record to pointer | 6.5.5 | reject `cast requires scalar operands` | PASS |
+| compatible pointers to void can be compared | 6.2.5, 6.5.9 | run | PASS |
+| cast rejects array result type | 6.5.5 | reject `cast requires scalar operands` | PASS |
+| discard a structure with void cast | 6.5.5 | run | PASS |
+| comma result cannot be assigned | 6.5.17, 6.5.18 | reject `expected modifiable lvalue` | PASS |
+| array conversion in comma result | 6.5.18 | run | PASS |
+| atomic bool cast normalizes value | 6.5.5 | run | PASS |
+| side effect before integer zero is not a null constant | 6.3.2.3, 6.6 | reject `pointer requires an address or null` | PASS |
+| zero after comma in right comparison operand | 6.5.10 | reject `incompatible pointer comparison` | PASS |
+| zero after comma in left comparison operand | 6.5.10 | reject `incompatible pointer comparison` | PASS |
+| comma zero in conditional with pointer | 6.5.16 | reject `invalid conditional operands` | PASS |
+| comma zero in pointer argument | 6.5.3.3 | reject `pointer requires an address or null` | PASS |
+| comma zero returned as pointer | 6.8.7.5 | reject `pointer requires an address or null` | PASS |
+| constexpr void pointer is not a null pointer constant | 6.3.2.3, 6.6 | reject `incompatible pointer types` | PASS |
+| pointer cast through void is not a null pointer constant | 6.3.2.3, 6.5.5 | reject `incompatible pointer types` | PASS |
+| integer cast from pointer not an integer constant expression | 6.6 | reject `pointer requires an address or null` | PASS |
+| constant conditional zero as null pointer | 6.3.2.3, 6.5.16 | run | PASS |
+| immediately cast floating constant as null | 6.3.2.3, 6.6 | run | PASS |
+| cast constexpr floating constant to zero | 6.3.2.3, 6.6 | run | PASS |
+| pointer comparison with conditional zero | 6.5.10, 6.6 | run | PASS |
+| unevaluated comma in conditional null | 6.6 | run | PASS |
+| conditional zero returned as pointer | 6.8.7.5 | run | PASS |
+| conditional zero in pointer argument | 6.5.3.3 | run | PASS |
+| conditional zero cast to nullptr type | 6.5.5 | run | PASS |
+| comparison with logical constant zero | 6.5.10 | run | PASS |
+| member of returned struct cannot be assigned | 6.5.3.4, 6.5.17.1 | reject `expected modifiable lvalue` | PASS |
+| member of returned struct cannot be addressed | 6.5.3.4, 6.5.4.2 | reject `cannot take address` | PASS |
+| member of conditional struct value cannot be assigned | 6.5.3.4 | reject `expected modifiable lvalue` | PASS |
+| nested member of struct value cannot be incremented | 6.5.3.4 | reject `expected modifiable lvalue` | PASS |
+| atomic member of struct value cannot be incremented | 6.5.3.4 | reject `expected modifiable atomic lvalue` | PASS |
+| read array of returned struct | 6.5.3.4 | run | PASS |
+| member of struct compound literal is addressable | 6.5.3.4, 6.5.3.6 | run | PASS |
+| conditional applies integer promotions to identical char arms | 6.5.16 | run | PASS |
+| conditional applies promotions to bool arms | 6.5.16 | run | PASS |
+| bit precise arms retain precision | 6.5.16 | run | PASS |
+| narrow unsigned bit-field promotes to int | 6.3.1.1 | run | PASS |
+| narrow bit-field arithmetic and comparison with negatives | 6.3.1.1, 6.5.7 | run | PASS |
+| narrow bit-field promoted before shift | 6.3.1.1, 6.5.8 | run | PASS |
+| full unsigned field retains unsigned range | 6.3.1.1 | run | PASS |
+| bit precise field uses declared precision | 6.3.1.1 | run | PASS |
+| conditional promotes narrow unsigned fields | 6.3.1.1, 6.5.16 | run | PASS |
+| generic selection does not promote bit-field | 6.5.2.1 | run | PASS |
+| composite array bound from third operand | 6.2.7, 6.5.16 | run | PASS |
+| composite array bound from second operand | 6.2.7, 6.5.16 | run | PASS |
+| block prototype not visible in another function | 6.2.1 | reject `undeclared variable 'f'` | PASS |
+| function and local object conflict | 6.7.1 | reject `conflicting declaration` | PASS |
+| intermediate incomplete parameter cannot hide conflicting bounds | 6.2.7 | reject `conflicting declaration` | PASS |
+| composite function parameters retain definition names | 6.2.7 | run | PASS |
+| composite function return type | 6.2.7 | run | PASS |
+| recursive composite pointer and array bounds | 6.2.7 | run | PASS |
+| conditional pointer to function returning array pointer | 6.2.7, 6.5.16 | run | PASS |
+| recursive tagged record composite member types | 6.2.7 | run | PASS |
+| conditional accepts distinct compatible tagged structures | 6.5.16 | run | PASS |
+| wide conditional null on either side of equality | 6.3.2.3, 6.5.10 | run | PASS |
+| atomic pointer store from conditional zero | 7.17.7 | run | PASS |
+| prior array bound before partial initializer | 6.2.7, 6.7.11 | run | PASS |
+| prior array bound before empty initializer | 6.2.7, 6.7.11 | run | PASS |
+| prior character array bound omits terminator | 6.2.7, 6.7.11 | run | PASS |
+| prior bound available within initializer | 6.2.7, 6.7.11 | run | PASS |
+| prior array bound rejects excess elements | 6.2.7, 6.7.11 | reject `excess initializer` | PASS |
+| star in definition after bound composition | 6.7.7.3 | reject `star bound requires a prototype` | PASS |
+| composite prototype with variable parameter stride | 6.2.7, 6.7.7.3 | run | PASS |
+| composite prototype executes each bound once | 6.2.7, 6.9.2 | run | PASS |
 
-689 / 689 matched expectations.
+756 / 756 matched expectations.

@@ -125,9 +125,7 @@ impl Compiler {
             if matches!(prev.loc, Loc::Thread(_)) != d.thread {
                 return Err(self.err("conflicting thread_local declarations"));
             }
-            if matches!(self.types[ty], Type::Array(_, 0)) && self.types.size(prev.ty) > 0 {
-                ty = prev.ty;
-            }
+            ty = self.types.composite(ty, prev.ty);
         }
         if d.requested != 0 {
             if info.requested != 0 && info.requested != d.requested {
@@ -184,7 +182,21 @@ impl Compiler {
             self.globals.names.insert(name.into(), sym);
             self.objects.external.insert(name.into(), info);
         }
-        Ok(sym)
+        // The linker needs the full allocation, but a declaration
+        // in another translation unit is not visible here.
+        let local = if let Some(prior) = self
+            .lookup(name)
+            .filter(|s| s.loc.address() == sym.loc.address())
+        {
+            if previous.is_some_and(|p| p.ty == prior.ty) {
+                ty
+            } else {
+                self.types.composite(d.ty, prior.ty)
+            }
+        } else {
+            d.ty
+        };
+        Ok(Symbol { ty: local, ..sym })
     }
 
     pub(super) fn complete_objects(&mut self) -> Result<()> {

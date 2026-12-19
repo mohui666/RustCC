@@ -1030,34 +1030,35 @@ impl Compiler {
         Ok(ty)
     }
     pub(super) fn prototype(&mut self, name: &str, ty: T, internal: bool) -> Result<usize> {
-        let old = self
-            .statics
+        if self
+            .scope()
             .names
             .get(name)
-            .or_else(|| {
-                if internal {
-                    None
-                } else {
-                    self.globals.names.get(name)
-                }
-            })
-            .copied();
+            .is_some_and(|s| !matches!(s.loc, Loc::Function(_)))
+        {
+            return Err(self.err(&format!("conflicting declaration of {name}")));
+        }
+        let visible = self
+            .lookup(name)
+            .filter(|s| matches!(s.loc, Loc::Function(_)));
+        let old = visible.or_else(|| {
+            if internal {
+                None
+            } else {
+                self.globals.names.get(name).copied()
+            }
+        });
         if let Some(s) = old {
             if let Loc::Function(id) = s.loc {
                 if !self.types.compatible(s.ty, ty) {
                     return Err(self.err(&format!("conflicting declaration of {name}")));
                 }
-                if !internal {
-                    self.statics.names.insert(
-                        name.into(),
-                        Symbol {
-                            register: false,
-                            ty,
-                            loc: s.loc,
-                            qualifiers: Qualifiers::NONE,
-                        },
-                    );
-                }
+                let ty = if visible.is_some() {
+                    self.types.composite(ty, s.ty)
+                } else {
+                    ty
+                };
+                self.scope().names.insert(name.into(), Symbol { ty, ..s });
                 return Ok(id);
             }
             return Err(self.err(&format!("conflicting declaration of {name}")));
@@ -1067,24 +1068,17 @@ impl Compiler {
             name: name.into(),
             ..Function::default()
         });
-        let scope = if internal {
-            &mut self.statics
-        } else {
-            &mut self.globals
+        let sym = Symbol {
+            register: false,
+            qualifiers: Qualifiers::NONE,
+            ty,
+            loc: Loc::Function(id),
         };
-        scope.names.insert(
-            name.into(),
-            Symbol {
-                register: false,
-                qualifiers: Qualifiers::NONE,
-                ty,
-                loc: Loc::Function(id),
-            },
-        );
         if !internal {
-            let sym = self.globals.names[name];
-            self.statics.names.insert(name.into(), sym);
+            self.globals.names.insert(name.into(), sym);
         }
+        // Linkage can outlive the block, visibility cannot.
+        self.scope().names.insert(name.into(), sym);
         Ok(id)
     }
     fn function(&mut self, id: usize, ty: T) -> Result<()> {
@@ -1476,7 +1470,9 @@ impl Compiler {
                 if name == "main" && attrs.has(INLINE | SPEC_NORETURN) {
                     return Err(self.err("function specifier on main"));
                 }
-                let earlier = self.statics.names.contains_key(&name);
+                let earlier = self
+                    .lookup(&name)
+                    .is_some_and(|s| matches!(s.loc, Loc::Function(_)));
                 let id = self.prototype(&name, ty, storage == Storage::Internal)?;
                 self.declare_function_linkage(
                     id,
@@ -1488,7 +1484,15 @@ impl Compiler {
                 let marks = self.function_attrs(id, attrs, earlier)?;
                 if file && self.s() == "{" {
                     self.marks.deprecated_context |= marks.deprecated != 0;
-                    return self.function(id, ty);
+                    let composite = self.statics.names[&name].ty;
+                    // Parameter initialization belongs to the definition. Its
+                    // type may have acquired bounds from a prior prototype.
+                    if ty != composite
+                        && let Some(init) = self.bounds.remove(&ty)
+                    {
+                        self.bounds.insert(composite, init);
+                    }
+                    return self.function(id, composite);
                 }
             } else {
                 if !file && storage == Storage::Internal {
@@ -1497,6 +1501,17 @@ impl Compiler {
                 let mut initialized = inferred || self.eat("=");
                 if initialized && storage == Storage::External && !file {
                     return Err(self.err("block extern declaration cannot have an initializer"));
+                }
+                // A visible bound is part of the new declaration before
+                // its initializer. It permits partial and empty lists and
+                // determines sizeof even inside the initializer itself.
+                if file
+                    && matches!(self.types[ty], Type::Array(_, 0))
+                    && let Some(prior) = self.statics.names.get(&name)
+                    && prior.loc.address().is_some()
+                    && self.types.compatible(ty, prior.ty)
+                {
+                    ty = self.types.composite(ty, prior.ty);
                 }
                 if let Type::Array(_, 0) = self.types[ty] {
                     if initialized {

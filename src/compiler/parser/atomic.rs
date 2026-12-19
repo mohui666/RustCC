@@ -87,7 +87,7 @@ impl Compiler {
         Ok(())
     }
     pub(super) fn atomic_modify(&mut self, e: Expr, op: B, rhs: T, post: bool) -> Result<Expr> {
-        if !e.place || e.qualifiers.readonly() {
+        if !e.lvalue() || e.qualifiers.readonly() {
             return Err(self.err("expected modifiable atomic lvalue"));
         }
         let ty = self.types.unqualified(e.ty);
@@ -225,6 +225,7 @@ impl Compiler {
         let rhs = self.load(e)?;
         self.need(")")?;
         if matches!(op, "compare" | "store" | "exchange") {
+            let rhs = self.assignment_source(e, rhs, ty);
             self.convert(rhs, ty)?;
             if op == "compare" {
                 self.atomic_compare(ty)?;

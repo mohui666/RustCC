@@ -493,6 +493,7 @@ impl Compiler {
             self.f.ops[mark - 1] = Offset(obj.off as i64);
         }
         let Object { ty, off, bits } = obj;
+        let actual = self.assignment_source(rhs, actual, ty);
         if self.types.record(ty) && (outer.is_some() || self.f.name.is_empty()) {
             self.convert(actual, ty)?;
             return self.record_value(start, base, off, ty, rhs, outer);

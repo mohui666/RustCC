@@ -251,6 +251,23 @@ impl Compiler {
         self.f.ops.truncate(start);
         result
     }
+    // A null pointer constant is a property of the entire operand,
+    // not just its final instruction. Preserve short-circuit control
+    // flow and evaluate no calls, loads or user-visible side effects.
+    pub(super) fn constant_zero(&self, start: usize, end: usize) -> bool {
+        let Some(ops) = self.f.ops.get(start..end) else {
+            return false;
+        };
+        match ops {
+            [Kst(x)] => *x == 0,
+            [Global(k)] => self.wide_literals.get(k).is_some_and(|n| n.bit_len() == 0),
+            _ => match self.evaluate(ops) {
+                Ok(Value::Number(n)) => n == 0,
+                Ok(Value::Wide(n)) => n.bit_len() == 0,
+                _ => false,
+            },
+        }
+    }
     // Find a pure integer suffix of the stack program. Walking backwards
     // avoids a separate nesting limit for long chains of arithmetic.
     pub(super) fn constant_word(&self, end: usize) -> Option<(usize, i64)> {

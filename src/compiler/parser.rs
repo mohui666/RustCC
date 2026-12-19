@@ -63,8 +63,22 @@ struct Frozen {
     offset: usize,
     start: usize,
 }
+// Preserve the source-level distinction between an integer zero, an
+// integer zero cast to void *, and a pointer whose value happens to be null.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Form {
+    Ordinary,
+    FloatLiteral,
+    VoidNull,
+    NonIce,
+    // A member of a record value is address-backed in the IR only.
+    TemporaryMember,
+}
+
 #[derive(Clone, Copy, Debug)]
 struct Expr {
+    start: usize,
+    form: Form,
     register: bool,
     must_use: u32,
     call_at: u32,
@@ -74,8 +88,28 @@ struct Expr {
     bits: Option<Bits>,
     frozen: Option<Frozen>,
 }
+impl Expr {
+    fn lvalue(self) -> bool {
+        self.place && self.form != Form::TemporaryMember
+    }
+
+    // A narrow unsigned int bit-field has only values representable
+    // in int. Preserve its declared type outside promotion contexts.
+    fn arithmetic_type(self, loaded: T) -> T {
+        if underlying(loaded) == UINT && self.bits.is_some_and(|b| b.width < 32) {
+            INT
+        } else {
+            loaded
+        }
+    }
+    fn ice_operand(self) -> bool {
+        self.form != Form::NonIce && integral(self.ty)
+    }
+}
 fn val(ty: T) -> Expr {
     Expr {
+        start: 0,
+        form: Form::Ordinary,
         register: false,
         must_use: 0,
         call_at: 0,
@@ -88,6 +122,8 @@ fn val(ty: T) -> Expr {
 }
 fn place(ty: T) -> Expr {
     Expr {
+        start: 0,
+        form: Form::Ordinary,
         register: false,
         must_use: 0,
         call_at: 0,

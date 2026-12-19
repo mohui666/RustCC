@@ -133,7 +133,7 @@ impl Compiler {
     }
     pub(super) fn store(&mut self, e: Expr) -> Result<()> {
         self.access(e);
-        if !e.place
+        if !e.lvalue()
             || e.qualifiers.readonly()
             || matches!(
                 self.types[e.ty],
@@ -208,24 +208,28 @@ impl Compiler {
             }
         }
     }
-    fn null_constant(&self, t: T, end: usize) -> bool {
-        if t == NULLPTR {
-            return true;
-        }
-        if !integral(t) && !matches!(self.types[t], Type::Ptr(VOID, Qualifiers::NONE)) {
-            return false;
-        }
-        let ops = &self.f.ops[..end];
-        if wide(t) {
-            return matches!(ops.last(), Some(Global(k)) if self.wide_literals.get(k).is_some_and(|n|n.bit_len()==0));
-        }
-        self.constant_word(end).is_some_and(|(_, n)| n == 0)
+    fn null_constant(&self, e: Expr, t: T, end: usize) -> bool {
+        t == NULLPTR
+            || e.form == Form::VoidNull
+            || integral(t) && e.form != Form::NonIce && self.constant_zero(e.start, end)
     }
-    // A wide literal is represented by an address. A null pointer uses
-    // the value zero, never the address of the all-zero literal.
-    fn lower_null(&mut self, t: T, end: usize) {
+    // Replace wide integer values with a machine null, never the
+    // address of the wide zero. The full expression has been checked.
+    fn lower_null(&mut self, e: Expr, t: T, end: usize) {
         if wide(t) {
-            self.f.ops[end - 1] = Kst(0);
+            self.f.ops.splice(e.start..end, [Kst(0)]);
+        }
+    }
+    pub(super) fn assignment_source(&mut self, e: Expr, from: T, to: T) -> T {
+        let to = self.types.unqualified(to);
+        let end = self.f.ops.len();
+        if (to == NULLPTR || matches!(self.types[to], Type::Ptr(..)))
+            && self.null_constant(e, from, end)
+        {
+            self.lower_null(e, from, end);
+            NULLPTR
+        } else {
+            from
         }
     }
     pub(super) fn convert(&mut self, from: T, to: T) -> Result<()> {
@@ -249,10 +253,7 @@ impl Compiler {
                 .extend([Kst(0), Bin(B::Ne, self.types.kind(from))]);
             return Ok(());
         }
-        if (self.types.element(to).is_some() || to == NULLPTR)
-            && self.null_constant(from, self.f.ops.len())
-        {
-            self.lower_null(from, self.f.ops.len());
+        if self.types.element(to).is_some() && from == NULLPTR {
             return Ok(());
         }
         if from == NULLPTR || to == NULLPTR {
@@ -301,7 +302,10 @@ impl Compiler {
         Ok(())
     }
     pub(super) fn expr(&mut self, min: u8) -> Result<Expr> {
-        self.nested(|c| c.expr_inner(min))
+        let start = self.f.ops.len();
+        let mut result = self.nested(|c| c.expr_inner(min))?;
+        result.start = start;
+        Ok(result)
     }
     fn expr_inner(&mut self, min: u8) -> Result<Expr> {
         // Grouping has no intermediate value of its own. Collapse opening
@@ -314,6 +318,7 @@ impl Compiler {
             }
             groups += 1;
         }
+        let start = self.f.ops.len();
         let mut lhs = self.prefix()?;
         loop {
             let min = if groups == 0 { min } else { 0 };
@@ -329,7 +334,15 @@ impl Compiler {
             if self.s() == "," && min == 0 {
                 self.i += 1;
                 self.discard_value(lhs)?;
-                lhs = self.expr(1)?;
+                // Both operands undergo value conversion. Even a plain
+                // identifier on the right cannot make a comma expression
+                // an lvalue, array designator or bit-field.
+                let right = self.expr(1)?;
+                lhs = Expr {
+                    must_use: right.must_use,
+                    call_at: right.call_at,
+                    ..val(self.load(right)?)
+                };
                 continue;
             }
             if p == 0 || p < min {
@@ -351,11 +364,12 @@ impl Compiler {
             } else if assignment {
                 let got = if op != "=" {
                     self.emit(Dup);
-                    let a = self.load(lhs)?;
+                    let a = lhs.arithmetic_type(self.load(lhs)?);
                     self.infix(a, &op[..op.len() - 1], 1)?
                 } else {
                     let rhs = self.expr(1)?;
-                    self.load(rhs)?
+                    let actual = self.load(rhs)?;
+                    self.assignment_source(rhs, actual, lhs.ty)
                 };
                 self.convert(got, lhs.ty)?;
                 if self.types.member_qualifiers(lhs.ty).readonly() {
@@ -368,18 +382,18 @@ impl Compiler {
                 let (alt, end) = (self.label(), self.label());
                 self.emit(Jz(alt));
                 let a = self.expr(0)?;
-                let yes = self.load(a)?;
+                let yes = a.arithmetic_type(self.load(a)?);
                 let patch = self.f.ops.len();
                 self.need(":")?;
                 self.f.ops.extend([Jump(end), Label(alt)]);
                 let b = self.expr(2)?;
-                let no = self.load(b)?;
+                let no = b.arithmetic_type(self.load(b)?);
                 let ty = match (&self.types[yes], &self.types[no]) {
-                    (Type::Ptr(..), _) if self.null_constant(no, self.f.ops.len()) => yes,
-                    (_, Type::Ptr(..)) if self.null_constant(yes, patch) => no,
+                    (Type::Ptr(..), _) if self.null_constant(b, no, self.f.ops.len()) => yes,
+                    (_, Type::Ptr(..)) if self.null_constant(a, yes, patch) => no,
                     (&Type::Ptr(a, qa), &Type::Ptr(b, qb)) => {
                         let pointee = if self.types.compatible(a, b) {
-                            a
+                            self.types.composite(a, b)
                         } else if a == VOID && !self.types.function(b)
                             || b == VOID && !self.types.function(a)
                         {
@@ -389,13 +403,18 @@ impl Compiler {
                         };
                         self.types.pointer(pointee, qa | qb)
                     }
-                    _ if yes == no => yes,
                     _ if arithmetic(yes) && arithmetic(no) => common(yes, no),
+                    _ if yes == no => yes,
+                    (Type::Record { .. }, Type::Record { .. })
+                        if self.types.compatible(yes, no) =>
+                    {
+                        self.types.composite(yes, no)
+                    }
                     _ => return Err(self.err("invalid conditional operands")),
                 };
                 if matches!(self.types[ty], Type::Ptr(..)) {
-                    self.lower_null(yes, patch);
-                    self.lower_null(no, self.f.ops.len());
+                    self.lower_null(b, no, self.f.ops.len());
+                    self.lower_null(a, yes, patch);
                 }
                 if arithmetic(ty) {
                     self.convert(no, ty)?;
@@ -406,7 +425,11 @@ impl Compiler {
                     }
                 }
                 self.emit(Label(end));
+                let non_ice = !lhs.ice_operand() || !a.ice_operand() || !b.ice_operand();
                 lhs = val(ty);
+                if non_ice {
+                    lhs.form = Form::NonIce;
+                }
             } else if matches!(p, 3 | 4) {
                 self.truth(lhs)?;
                 let (short, end) = (self.label(), self.label());
@@ -424,10 +447,34 @@ impl Compiler {
                     Kst(i64::from(p == 3)),
                     Label(end),
                 ]);
+                let non_ice = !lhs.ice_operand() || !rhs.ice_operand();
                 lhs = val(INT);
+                if non_ice {
+                    lhs.form = Form::NonIce;
+                }
             } else {
-                let left = self.load(lhs)?;
-                lhs = val(self.infix(left, &op, p + 1)?);
+                let left = lhs.arithmetic_type(self.load(lhs)?);
+                lhs.start = start;
+                let mark = self.f.ops.len();
+                let rhs = self.expr(p + 1)?;
+                let right = rhs.arithmetic_type(self.load(rhs)?);
+                let bin = B::parse(&op).ok_or_else(|| self.err("unknown operator"))?;
+                let (mut a, mut b) = (left, right);
+                if matches!(bin, B::Eq | B::Ne) {
+                    b = self.assignment_source(rhs, right, left);
+                    if (right == NULLPTR || matches!(self.types[right], Type::Ptr(..)))
+                        && self.null_constant(lhs, left, mark)
+                    {
+                        self.lower_null(lhs, left, mark);
+                        a = NULLPTR;
+                    }
+                }
+                let ty = self.combine(a, b, bin, mark)?;
+                let non_ice = !lhs.ice_operand() || !rhs.ice_operand();
+                lhs = val(ty);
+                if non_ice {
+                    lhs.form = Form::NonIce;
+                }
             }
         }
 
@@ -437,7 +484,7 @@ impl Compiler {
         let op = B::parse(s).ok_or_else(|| self.err("unknown operator"))?;
         let mark = self.f.ops.len();
         let right = self.expr(min)?;
-        let b = self.load(right)?;
+        let b = right.arithmetic_type(self.load(right)?);
         self.combine(a, b, op, mark)
     }
     pub(super) fn combine(&mut self, a: T, b: T, op: B, mark: usize) -> Result<T> {
@@ -450,13 +497,11 @@ impl Compiler {
         let (pa, pb) = (self.types.element(a), self.types.element(b));
         if a == NULLPTR || b == NULLPTR {
             if !matches!(op, B::Eq | B::Ne)
-                || pa.is_none() && !self.null_constant(a, mark)
-                || pb.is_none() && !self.null_constant(b, self.f.ops.len())
+                || pa.is_none() && a != NULLPTR
+                || pb.is_none() && b != NULLPTR
             {
                 return Err(self.err("invalid nullptr operands"));
             }
-            self.lower_null(a, mark);
-            self.lower_null(b, self.f.ops.len());
             self.emit(Bin(op, K::UL));
             return Ok(INT);
         }
@@ -465,15 +510,9 @@ impl Compiler {
                 let eq = matches!(op, B::Eq | B::Ne);
                 let compatible = matches!((pa,pb),(Some(x),Some(y)) if self.types.compatible(x,y) &&
                     (eq || !self.types.function(x)) || eq && (x==VOID && !self.types.function(y) || y==VOID && !self.types.function(x)));
-                if !compatible
-                    && !(eq
-                        && ((pb.is_some() && self.null_constant(a, mark))
-                            || (pa.is_some() && self.null_constant(b, self.f.ops.len()))))
-                {
+                if !compatible {
                     return Err(self.err("incompatible pointer comparison"));
                 }
-                self.lower_null(a, mark);
-                self.lower_null(b, self.f.ops.len());
                 self.emit(Bin(op, K::UL));
                 return Ok(INT);
             }
@@ -661,6 +700,38 @@ impl Compiler {
                 }
                 let rhs = self.expr(13)?;
                 let from = self.load(rhs)?;
+                let t = self.types.unqualified(t);
+                if t != VOID {
+                    let ptr = |ty| matches!(self.types[ty], Type::Ptr(..));
+                    let scalar = |ty| arithmetic(ty) || ptr(ty) || ty == NULLPTR;
+                    if !scalar(t) || !scalar(from) {
+                        return Err(self.err("cast requires scalar operands"));
+                    }
+                    let float = |ty| arithmetic(ty) && !integral(ty);
+                    if ptr(from) && float(t) || float(from) && ptr(t) {
+                        return Err(self.err("cast between pointer and floating type"));
+                    }
+                }
+                let form = if matches!(self.types[t], Type::Ptr(VOID, Qualifiers::NONE))
+                    && integral(from)
+                    && self.null_constant(rhs, from, self.f.ops.len())
+                {
+                    Form::VoidNull
+                } else if integral(t)
+                    && (rhs.form == Form::NonIce
+                        || !integral(from)
+                            && rhs.form != Form::FloatLiteral
+                            && rhs.frozen.is_none())
+                {
+                    Form::NonIce
+                } else {
+                    Form::Ordinary
+                };
+                let from = if t == NULLPTR {
+                    self.assignment_source(rhs, from, t)
+                } else {
+                    from
+                };
                 if underlying(t) == BOOL
                     || t == NULLPTR
                     || from == NULLPTR
@@ -669,9 +740,6 @@ impl Compiler {
                 {
                     self.convert(from, t)?;
                 } else if t != VOID && (wide(t) || wide(from)) {
-                    if self.types.record(from) || self.types.record(t) || from == VOID {
-                        return Err(self.err("invalid scalar cast"));
-                    }
                     self.wide_convert(from, t)?;
                 } else if t != VOID
                     && !(self.types.element(from).is_some() && self.types.element(t).is_some())
@@ -679,7 +747,7 @@ impl Compiler {
                     self.emit(Cast(self.types.kind(from), self.types.kind(t)));
                     self.narrow(t);
                 }
-                return Ok(val(t));
+                return Ok(Expr { form, ..val(t) });
             }
             self.i -= 1;
         }
@@ -694,6 +762,7 @@ impl Compiler {
             while i > begin {
                 i -= 1;
                 let op = PREFIX.into_iter().find(|&x| self.ts[i].s == x).unwrap();
+                let disqualify = matches!(op, "!" | "+" | "-" | "~") && !e.ice_operand();
                 if op == "!" {
                     let end = i;
                     while i > begin && self.ts[i - 1].s == "!" {
@@ -709,6 +778,9 @@ impl Compiler {
                     e = val(INT);
                 } else {
                     e = self.unary(op, e)?;
+                }
+                if disqualify {
+                    e.form = Form::NonIce;
                 }
             }
             return Ok(e);
@@ -793,7 +865,7 @@ impl Compiler {
                 if e.register {
                     return Err(self.err("cannot take address of register object"));
                 }
-                if !e.place || e.bits.is_some() {
+                if !e.lvalue() || e.bits.is_some() {
                     return Err(self.err("cannot take address"));
                 }
                 Ok(val(self.types.pointer(e.ty, e.qualifiers)))
@@ -811,7 +883,7 @@ impl Compiler {
             }
 
             _ => {
-                let ty = promote(self.load(e)?);
+                let ty = promote(e.arithmetic_type(self.load(e)?));
                 if complex(ty) {
                     if op == "~" {
                         return Err(self.err("integer required"));
@@ -865,7 +937,13 @@ impl Compiler {
             } else if self.eat("(") {
                 e = self.invoke(e, None, false)?;
             } else if self.s() == "." || self.s() == "->" {
-                let record = if self.eat("->") {
+                let arrow = self.eat("->");
+                let form = if arrow || e.lvalue() {
+                    Form::Ordinary
+                } else {
+                    Form::TemporaryMember
+                };
+                let record = if arrow {
                     e.register = false;
                     e.frozen = None;
                     let ty = self.load(e)?;
@@ -893,6 +971,8 @@ impl Compiler {
                 self.deprecated(at, &name, f.deprecated);
                 let offset = f.offset;
                 e = Expr {
+                    start: 0,
+                    form,
                     register: e.register,
                     must_use: 0,
                     call_at: 0,
@@ -973,11 +1053,19 @@ impl Compiler {
                     ret = self.types.pointer(t, Qualifiers::CONST);
                 }
                 if let Some(p) = params.get(argc) {
+                    let got = self.assignment_source(arg, got, p.ty);
                     self.convert(got, p.ty)?;
                 } else if !varargs {
                     return Err(self.err("too many arguments"));
                 } else {
-                    self.convert(got, if got == FLOAT { DOUBLE } else { promote(got) })?;
+                    self.convert(
+                        got,
+                        if got == FLOAT {
+                            DOUBLE
+                        } else {
+                            promote(arg.arithmetic_type(got))
+                        },
+                    )?;
                 }
                 argc += 1;
                 if !self.eat(",") {
@@ -1307,7 +1395,11 @@ impl Compiler {
             };
             self.i += 1;
             self.emit(Kst(v));
-            return Ok(val(ty));
+            let mut e = val(ty);
+            if self.types.kind(ty).real() {
+                e.form = Form::FloatLiteral;
+            }
+            return Ok(e);
         }
         let at = self.at();
         let name = self.id()?;

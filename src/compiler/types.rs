@@ -1,3 +1,4 @@
+mod composite;
 use super::ir::K;
 use alloc::{collections::BTreeMap, string::String, vec, vec::Vec};
 pub type T = usize;
@@ -168,6 +169,9 @@ pub struct Types {
     pointers: Vec<[T; 2]>,
     sparse_pointers: BTreeMap<(T, Qualifiers), T>,
     units: Vec<usize>,
+    // A composite of two anonymous records carries the declaration identity
+    // of the current unit. Its fields can still gain e.g. an array bound.
+    origins: BTreeMap<T, T>,
 }
 impl Default for Types {
     fn default() -> Self {
@@ -199,6 +203,7 @@ impl Default for Types {
             entries,
             pointers: Vec::new(),
             units: Vec::new(),
+            origins: BTreeMap::new(),
         }
     }
 }
@@ -221,6 +226,9 @@ impl core::ops::Index<T> for Types {
 impl Types {
     pub fn begin_unit(&mut self) {
         self.units.push(self.entries.len());
+    }
+    fn origin(&self, t: T) -> T {
+        self.origins.get(&t).copied().unwrap_or(t)
     }
     fn different_units(&self, a: T, b: T) -> bool {
         let unit = |t| self.units.partition_point(|&start| start <= type_index(t));
@@ -538,7 +546,9 @@ impl Types {
                     return false;
                 }
                 let separate = self.different_units(a, b);
-                if !anonymous && (same || x.is_empty() && !separate) {
+                if !anonymous
+                    && (same || x.is_empty() && !separate && self.origin(a) != self.origin(b))
+                {
                     return false;
                 }
                 if *n == 0 || *m == 0 {

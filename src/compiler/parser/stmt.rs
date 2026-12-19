@@ -253,6 +253,7 @@ impl Compiler {
                 }
                 let e = self.expr(0)?;
                 let t = self.load(e)?;
+                let t = self.assignment_source(e, t, self.ret);
                 self.convert(t, self.ret)?;
                 self.need(";")?;
             }
@@ -313,7 +314,7 @@ impl Compiler {
             self.emit(Jump(end)); // resolved once all case labels are known
             self.controls.push((end, None));
             self.switches.push(Switch {
-                ty: promote(ty),
+                ty: promote(e.arithmetic_type(ty)),
                 ..Switch::default()
             });
             self.statement()?;
