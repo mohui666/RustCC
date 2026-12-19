@@ -539,7 +539,7 @@ impl Machine for Arm<'_> {
             while regs != 0 {
                 let i = regs.trailing_zeros();
                 let slot = self.locals.scratch[i as usize].0;
-                self.raw_memory(restore, K::UL, 10 + i, 29, -(slot as i64));
+                self.raw_memory(restore, K::UL, locals::TEMP[i as usize], 29, -(slot as i64));
                 regs &= regs - 1;
             }
             if restore {
@@ -960,15 +960,18 @@ impl Machine for Arm<'_> {
         size
     }
     fn ret(&mut self) {
+        self.restore_frame();
+        self.emit(0xd65f03c0);
+    }
+    fn restore_frame(&mut self) {
         if self.locals.frameless {
-            self.emit(0xd65f03c0);
             return;
         }
         self.preserve(true);
         if self.locals.adjust.is_none() {
             self.emit(0x910003bf);
         }
-        self.code(&[0xa8c17bfd, 0xd65f03c0]);
+        self.emit(0xa8c17bfd);
     }
     fn mem(&mut self, load: bool, k: K, r: u32, base: u32, off: i64) {
         Arm::mem(self, load, k, r, base, off);

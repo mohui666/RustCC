@@ -7,18 +7,20 @@ impl Encoder {
     // A direct-only callee can consume the expression registers already
     // populated by its caller. Entry points, callbacks, structure returns
     // and symbols visible to another translation unit keep the stack ABI.
-    pub(super) fn select_calls(&mut self, m: &Module, live: &[bool]) {
-        self.variadic = m
-            .funcs
-            .iter()
-            .map(|f| f.ops.is_empty() || f.variadic || f.ops.contains(&Va))
-            .collect();
-        self.register_calls = m
+    pub(super) fn select_calls(
+        &mut self,
+        m: &Module,
+        live: &[bool],
+        public: impl Fn(usize) -> bool,
+    ) {
+        self.calls = m
             .funcs
             .iter()
             .enumerate()
             .map(|(id, f)| {
-                live[id]
+                if f.ops.is_empty() || f.variadic || f.ops.contains(&Va) {
+                    CallKind::Variadic
+                } else if live[id]
                     && id != 0
                     && id != m.main
                     && Some(id) != m.finish
@@ -26,7 +28,12 @@ impl Encoder {
                     && (self.target.arch != Architecture::X86_64
                         || (!self.cooperative && f.params.len() <= super::expression::REGS.len()))
                     && !f.returns_record
-                    && !self.variadic[id]
+                    && !public(id)
+                {
+                    CallKind::Registers
+                } else {
+                    CallKind::Stack
+                }
             })
             .collect();
         for (f, &reachable) in m.funcs.iter().zip(live) {
@@ -34,18 +41,37 @@ impl Encoder {
                 continue;
             }
             for &op in &f.ops {
-                match op {
-                    Func(id) => self.register_calls[id] = false,
-                    Direct(id, n, _) if n as usize != m.funcs[id].params.len() => {
-                        self.register_calls[id] = false
-                    }
-                    _ => {}
+                let id = match op {
+                    Func(id) => id,
+                    Direct(id, n, _) if n as usize != m.funcs[id].params.len() => id,
+                    _ => continue,
+                };
+                if self.uses_registers(id) {
+                    self.calls[id] = CallKind::Stack;
+                }
+            }
+        }
+        // For x86, keep the hardware return predictor for terminal
+        // calls. Forward the return address along chains of tail calls,
+        // including all edges of mutually recursive register callees.
+        if self.target.arch == Architecture::X86_64 {
+            for (i, f) in m.funcs.iter().enumerate() {
+                if self.uses_registers(i)
+                    && f.ops
+                        .windows(2)
+                        .any(|p| matches!(*p, [Direct(id, ..), Ret] if self.uses_registers(id)))
+                    && f.reusable_frame()
+                {
+                    self.calls[i] = CallKind::Chain;
                 }
             }
         }
     }
     pub(super) fn uses_registers(&self, id: usize) -> bool {
-        self.register_calls.get(id) == Some(&true)
+        matches!(
+            self.calls.get(id),
+            Some(CallKind::Registers | CallKind::Chain)
+        )
     }
     // Fixed parameters live in the caller-provided slots until return.
     // Variadic callees compact the unnamed tail and retain a local copy
@@ -162,6 +188,7 @@ pub(super) trait Machine {
         }
     }
     fn prologue(&mut self, f: &Function) -> usize;
+    fn restore_frame(&mut self);
     fn ret(&mut self);
     fn mem(&mut self, load: bool, k: K, r: u32, base: u32, off: i64);
     fn write_bytes(&mut self, k: K, big: bool, x: u32, p: u32);
@@ -271,6 +298,17 @@ impl Values {
             self.read(self.len)
         }
     }
+    // A returned scalar has exactly one consumer. Produce it in the ABI
+    // result register and let Ret perform the normal epilogue.
+    fn result<M: Machine>(&mut self, a: &mut M, next: Option<&Op>) -> u32 {
+        if self.len == 0 && next == Some(&Ret) {
+            self.borrow(a, M::ARG);
+            M::ARG
+        } else {
+            self.next(a)
+        }
+    }
+
     // A promoted local can be the destination of the instruction
     // producing its value. Preserve any earlier use still on the stack.
     fn destination<M: Machine>(&mut self, a: &mut M, code: &[Op], pc: &mut usize, k: K) -> u32 {
@@ -282,7 +320,7 @@ impl Values {
             *pc += 1;
             return r;
         }
-        self.next(a)
+        self.result(a, code.get(*pc))
     }
     // Argument registers never alias the evaluation cache. Consume operands
     // before flushing live values so intrinsics avoid a stack round trip.
@@ -371,6 +409,7 @@ fn masked_test(ops: &[Op]) -> Option<(u64, bool, usize, usize)> {
 pub(super) fn function<M: Machine>(mut a: M, f: &Function, range: Reach) -> Result<()> {
     let near = range != Reach::Long;
     let (r0, r1, r2) = (M::ARG, M::ARG + 1, M::ARG + 2);
+    let tail_calls = f.reusable_frame();
     let size = a.prologue(f);
     let mut labels = vec![0; f.labels];
     let mut branches = Vec::new();
@@ -511,7 +550,7 @@ pub(super) fn function<M: Machine>(mut a: M, f: &Function, range: Reach) -> Resu
             }
             Kst(v) if let Some(r) = a.constant_reg(v) => values.borrow(&mut a, r),
             Kst(v) => {
-                let d = values.next(&mut a);
+                let d = values.result(&mut a, f.ops.get(pc));
                 a.imm(d, v);
             }
             Addr(n) => {
@@ -525,7 +564,7 @@ pub(super) fn function<M: Machine>(mut a: M, f: &Function, range: Reach) -> Resu
                 }
             }
             Global(off) | Func(off) => {
-                let d = values.next(&mut a);
+                let d = values.destination(&mut a, &f.ops, &mut pc, K::UL);
                 a.address(d, off, matches!(op, Func(_)));
             }
             Local(slot, k) if let Some(r) = a.read_reg(slot, k, &f.ops[pc..]) => {
@@ -647,7 +686,7 @@ pub(super) fn function<M: Machine>(mut a: M, f: &Function, range: Reach) -> Resu
             }
             SquareRoot => {
                 let x = values.take(&mut a, r0);
-                let d = values.next(&mut a);
+                let d = values.result(&mut a, f.ops.get(pc));
                 a.sqrt(d, x);
             }
             // A pointer-width multiply and add can share one address
@@ -769,8 +808,17 @@ pub(super) fn function<M: Machine>(mut a: M, f: &Function, range: Reach) -> Resu
                 } else {
                     None
                 };
-                if id.is_some_and(|i| a.encoder().uses_registers(i)) {
+                if let Some(id) = id
+                    && a.encoder().uses_registers(id)
+                {
                     values.prepare_call(&mut a, n);
+                    if tail_calls && f.ops.get(pc) == Some(&Ret) {
+                        a.restore_frame();
+                        let at = a.jump();
+                        a.encoder().functions.push((at, id));
+                        pc += 1;
+                        continue;
+                    }
                 } else {
                     values.flush(&mut a);
                 }

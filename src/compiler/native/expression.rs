@@ -37,9 +37,12 @@ impl Operand {
         (self.base >> 3) | ((self.index.unwrap_or(0) >> 3) << 1)
     }
     fn load(self, e: &mut Encoder, k: K, r: u8) {
-        let extra = self.rex();
-        e.load_ext(k, extra);
-        self.encode(e, r);
+        e.load_ext(k, self.rex() | (r >> 3) << 2);
+        self.encode(e, r & 7);
+    }
+    fn address(self, e: &mut Encoder, r: u8) {
+        e.raw(&[0x48 | self.rex() | ((r >> 3) << 2), 0x8d]);
+        self.encode(e, r & 7);
     }
     // A folded compare still reads exactly the original object. Only
     // narrow a promoted comparison when the literal fits and ordering
@@ -157,6 +160,40 @@ fn low_word(ops: &[Op], slot: usize) -> bool {
         _ => false,
     }
 }
+// A scaled bit-field extraction may need only one shift. Moving a
+// power-of-two scale into a nonnegative mask is exact if the selected
+// bits still fit both operations. Keep small scales available for SIB.
+fn scaled_field(k: K, shift: i32, tail: &[Op]) -> Option<(i32, i32)> {
+    let [
+        Immediate(B::And, masked, mask),
+        Immediate(b, result, n),
+        ref rest @ ..,
+    ] = *tail
+    else {
+        return None;
+    };
+    if !matches!(k, K::I | K::U | K::L | K::UL)
+        || masked.real()
+        || result.real()
+        || masked.size() < 4
+        || result.size() < 4
+        || mask <= 0
+        || !(0..(8 * k.size() as i32)).contains(&shift)
+    {
+        return None;
+    }
+    let scale = match b {
+        B::Mul if n > 0 && n.count_ones() == 1 => n.trailing_zeros() as i32,
+        B::Shl if (0..31).contains(&n) => n,
+        _ => return None,
+    };
+    if scale <= 3 && matches!(rest.first(), Some(Bin(B::Add, K::UL))) {
+        return None;
+    }
+    let mask = i32::try_from(i64::from(mask) << scale).ok()?;
+    Some((shift - scale, mask))
+}
+
 fn shift_group(b: B, k: K) -> u8 {
     if b == B::Shl {
         0xe0
@@ -368,6 +405,21 @@ impl Encoder {
                 *value = Register;
             }
         }
+    }
+
+    // Writing directly into the destination of the following assignment
+    // is safe for matching representations. Retain any older value still
+    // borrowed by the surrounding expression before changing its register.
+    fn assignment(&mut self, live: &mut [Value], tail: &[Op], k: K) -> Option<u8> {
+        let [Save(slot, t), ..] = *tail else {
+            return None;
+        };
+        if !slots::same_scalar(k, t) {
+            return None;
+        }
+        let reg = self.homes.get(slot)?;
+        self.protect_borrowed(live, reg);
+        Some(reg)
     }
 
     // A 32-bit signed expression may have deliberately omitted MOVSXD
@@ -703,6 +755,7 @@ impl Encoder {
         ops: &[Op],
         start_pc: usize,
         cached: bool,
+        tail_calls: bool,
         branches: &mut Vec<(usize, usize)>,
     ) -> Option<(usize, bool)> {
         let mut live = [Register; REGS.len()];
@@ -789,6 +842,12 @@ impl Encoder {
                                     return Some((i + 1 + n, false));
                                 }
                             }
+                            if let Some(dst) = self.assignment(&mut live[..depth], tail, k) {
+                                self.load_ext(k, 4);
+                                self.frame_operand(slot, dst & 7);
+                                i += 2;
+                                continue;
+                            }
                             self.load_opcode(if k == K::I && low_word(tail, depth) {
                                 K::U
                             } else {
@@ -836,6 +895,19 @@ impl Encoder {
                     }
                 }
                 Load(k) | ReadBytes(k, _) if depth != 0 => {
+                    if !matches!(op, ReadBytes(_, true))
+                        && let Some(dst) = self.assignment(&mut live[..d], tail, k)
+                    {
+                        if let Static(base) = live[d] {
+                            self.load_ext(k, 4);
+                            self.rip_field(base, dst & 7);
+                        } else {
+                            self.read_operand(live[d], top, 0).load(self, k, dst);
+                        }
+                        depth -= 1;
+                        i += 2;
+                        continue;
+                    }
                     if let Static(base) = live[d] {
                         self.load_opcode(k);
                         self.rip_field(base, top);
@@ -889,14 +961,29 @@ impl Encoder {
                         {
                             return Some((i + 2 + n, false));
                         }
+                        if !matches!(load, ReadBytes(_, true))
+                            && let Some(dst) =
+                                self.assignment(&mut live[..d - 1], &rest[advance + 1..], k)
+                        {
+                            mem.load(self, k, dst);
+                            depth -= 2;
+                            i += 3;
+                            continue;
+                        }
                         mem.load(self, k, r);
                         if matches!(load, ReadBytes(_, true)) {
                             self.reverse_bytes(k, r);
                         }
                         i += 1;
+                    } else if let Some(dst) =
+                        self.assignment(&mut live[..d - 1], &rest[advance..], K::UL)
+                    {
+                        mem.address(self, dst);
+                        depth -= 2;
+                        i += 2;
+                        continue;
                     } else {
-                        self.raw(&[0x48 | mem.rex(), 0x8d]);
-                        mem.encode(self, r);
+                        mem.address(self, r);
                     }
                     live[d - 1] = Register;
                     depth -= 1;
@@ -913,6 +1000,14 @@ impl Encoder {
                         {
                             return Some((i + 2 + n, false));
                         }
+                        if !matches!(tail[0], ReadBytes(_, true))
+                            && let Some(dst) = self.assignment(&mut live[..d], &tail[1..], k)
+                        {
+                            mem.load(self, k, dst);
+                            depth -= 1;
+                            i += 3;
+                            continue;
+                        }
                         mem.load(self, k, top);
                         if matches!(tail[0], ReadBytes(_, true)) {
                             self.reverse_bytes(k, top);
@@ -926,14 +1021,51 @@ impl Encoder {
                     && matches!(live[d], Saved(_) | Frame(_)) =>
                 {
                     let mem = self.read_operand(live[d], top, n);
-                    self.raw(&[0x48 | mem.rex(), 0x8d]);
-                    mem.encode(self, top);
+                    if let Some(dst) = self.assignment(&mut live[..d], tail, K::UL) {
+                        mem.address(self, dst);
+                        depth -= 1;
+                        i += 2;
+                        continue;
+                    }
+                    mem.address(self, top);
                     live[d] = Register;
                 }
                 Offset(n) if depth != 0 && i32::try_from(n).is_ok() => {
                     self.materialize(live[d], top);
                     self.small_imm(top, B::Add, K::UL, n as i32);
                     live[d] = Register;
+                }
+                Immediate(B::And, k @ (K::I | K::U | K::L | K::UL), mask)
+                    if depth == 1
+                        && let Some((n, label, cc)) = target(tail, 0x85) =>
+                {
+                    let r = self.source(live[0], 0);
+                    let byte = u8::try_from(mask).is_ok();
+                    let rex = (r >> 3) | if k.size() == 8 && mask < 0 { 8 } else { 0 };
+                    if rex != 0 || byte && r >= 4 {
+                        self.raw(&[0x40 | rex]);
+                    }
+                    self.raw(&[if byte { 0xf6 } else { 0xf7 }, 0xc0 | (r & 7)]);
+                    self.raw(&mask.to_le_bytes()[..if byte { 1 } else { 4 }]);
+                    self.raw(&[0x0f, cc]);
+                    branches.push((self.hole(), label));
+                    return Some((i + 1 + n, false));
+                }
+                Immediate(B::Shr, k, n)
+                    if depth > 0
+                        && let Some((delta, mask)) = scaled_field(k, n, tail) =>
+                {
+                    self.materialize(live[d], top);
+                    if delta > 0 {
+                        self.small_imm(top, B::Shr, k, delta);
+                    }
+                    if delta < 0 {
+                        self.small_imm(top, B::Shl, K::U, -delta);
+                    }
+                    self.small_imm(top, B::And, K::U, mask);
+                    live[d] = Register;
+                    i += 3;
+                    continue;
                 }
                 Immediate(b, k, n)
                     if depth != 0
@@ -1115,6 +1247,17 @@ impl Encoder {
                         for j in prefix..depth {
                             self.spill_arg(live[j], REGS[j]);
                         }
+                    }
+                    if tail_calls
+                        && prefix == 0
+                        && tail.first() == Some(&Ret)
+                        && self.calls.get(id) == Some(&CallKind::Chain)
+                    {
+                        self.restore_frame();
+                        self.raw(&[0xe9]);
+                        let at = self.hole();
+                        self.functions.push((at, id));
+                        return Some((i + 2, false));
                     }
                     self.protect_call(start_pc + i, false);
                     self.direct(id, n as usize);

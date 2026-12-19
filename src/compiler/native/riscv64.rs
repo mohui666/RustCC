@@ -622,11 +622,14 @@ impl Machine for Rv<'_> {
         frame
     }
     fn ret(&mut self) {
+        self.restore_frame();
+        self.emit(i(0x67, 0, RA, 0));
+    }
+    fn restore_frame(&mut self) {
         self.mov(SP, FP);
         self.mem(true, K::L, FP, SP, 0);
         self.mem(true, K::L, RA, SP, 8);
         self.add(SP, SP, 16);
-        self.emit(i(0x67, 0, RA, 0));
     }
     fn move_bytes(&mut self, fill: bool) {
         self.transfer(fill, true);

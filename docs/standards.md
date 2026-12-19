@@ -926,5 +926,10 @@
 | conditional store keeps calls and volatile reads ordered | 6.5.16 | run | PASS |
 | conditional result with an addressable destination | 6.5.16, 6.5.17.2 | run | PASS |
 | six independent inputs in a leaf function | 6.5.3.3 | run | PASS |
+| tail arguments keep their original values | 6.5.3.3, 6.8.7.5 | run | PASS |
+| recursive accesses to an enclosing frame | 6.2.4, 6.5.3.3 | run | PASS |
+| scaling masked extractions across integer widths | 6.5.6, 6.5.8, 6.5.11 | run | PASS |
+| high bits and branch tests after integer promotion | 6.5.8, 6.5.11 | run | PASS |
+| an indexed argument can replace another parameter | 6.5.3.3, 6.5.17.2 | run | PASS |
 
-924 / 924 matched expectations.
+929 / 929 matched expectations.

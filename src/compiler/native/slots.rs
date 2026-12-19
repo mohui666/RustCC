@@ -99,6 +99,58 @@ fn solve(
     None
 }
 
+// Estimate local accesses and caller saves on the same scale. A shared
+// continuation can execute along any incoming path. A backward edge
+// gives the range from its target through its source a loop weight.
+// End the path estimate at the next transfer of control.
+pub(super) struct Weights {
+    targets: Vec<(usize, usize)>,
+    paths: usize,
+    end: usize,
+    calls: BTreeMap<usize, usize>,
+}
+impl Weights {
+    pub(super) fn new(f: &Function) -> Self {
+        let mut targets = vec![(0, 0); f.labels];
+        if f.labels != 0 {
+            for (i, &op) in f.ops.iter().enumerate() {
+                if let Jump(l) | Jz(l) = op {
+                    targets[l].0 += 1;
+                    targets[l].1 = i;
+                }
+            }
+        }
+        Self {
+            targets,
+            paths: 1,
+            end: 0,
+            calls: BTreeMap::new(),
+        }
+    }
+    pub(super) fn in_loop(&self, pc: usize) -> bool {
+        pc < self.end
+    }
+    pub(super) fn visit(&mut self, pc: usize, op: Op) -> usize {
+        match op {
+            Label(l) => {
+                self.paths += self.targets[l].0;
+                self.end = self.end.max(self.targets[l].1);
+            }
+            Jump(_) | Ret | RetCopy(_) | Dispatch(_) => self.paths = 0,
+            Jz(_) => self.paths = 1,
+            _ => {}
+        }
+        let weight = self.paths.max(1) * if self.in_loop(pc) { 4 } else { 1 };
+        if weight > 1 && matches!(op, Call(..) | Direct(..)) {
+            self.calls.insert(pc, weight);
+        }
+        weight
+    }
+    pub(super) fn at_call(&self, pc: usize) -> usize {
+        self.calls.get(&pc).copied().unwrap_or(1)
+    }
+}
+
 // A caller-saved register is cheapest for a value dead at every call.
 // A value crossing a few calls can also use one by saving only on those
 // edges. Slots with aliases and unresolved liveness stay out of both sets.
@@ -182,6 +234,7 @@ impl CallSites {
         &self,
         mut candidates: Vec<(usize, usize, usize, T)>,
         registers: core::ops::Range<usize>,
+        weight: impl Fn(usize) -> usize,
         mut assign: impl FnMut(usize, usize, T),
     ) -> Vec<(usize, u8)> {
         let mut plan = Vec::new();
@@ -189,20 +242,18 @@ impl CallSites {
             return plan;
         }
         let mut costs = [0usize; 64];
-        for &(_, mut live) in &self.sites {
+        for &(pc, mut live) in &self.sites {
+            let cost = 2 * weight(pc);
             while live != 0 {
-                costs[live.trailing_zeros() as usize] += 2;
+                costs[live.trailing_zeros() as usize] += cost;
                 live &= live - 1;
             }
         }
-        candidates
-            .sort_by_key(|&(score, i, _, _)| core::cmp::Reverse(score.saturating_sub(costs[i])));
+        candidates.retain(|&(score, i, _, _)| costs[i] == 0 || score > costs[i] + 2);
+        candidates.sort_by_key(|&(score, i, _, _)| core::cmp::Reverse(score - costs[i]));
         let mut selected = 0u64;
         let mut reg_for = [0u8; 64];
-        for (reg, (score, i, slot, kind)) in registers.zip(candidates) {
-            if score <= costs[i] + 2 {
-                break;
-            }
+        for (reg, (_, i, slot, kind)) in registers.zip(candidates) {
             selected |= 1u64 << i;
             reg_for[i] = 1u8 << reg;
             assign(reg, slot, kind);

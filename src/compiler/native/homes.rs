@@ -1,5 +1,5 @@
 //! Register homes for nonescaping scalars in the private x86-64 ABI.
-//! R8..R11 hold locals that never cross a call. Whole images may also
+//! R8..R11 spill only at calls with live locals. Whole images may also
 //! keep locals in R12..R15 across nested calls.
 use super::*;
 use alloc::collections::{BTreeMap, BTreeSet};
@@ -107,7 +107,7 @@ impl Encoder {
         let mut candidates = Vec::new();
         let (mut temp, mut keep) = (0, 4);
         for (i, (slot, (k, score))) in order.into_iter().enumerate() {
-            let j = if temp < 4 && calls.free(i) {
+            let j = if temp < 4 && calls.free(i) && (keep < 8 || leaf) {
                 temp += 1;
                 temp - 1
             } else if !leaf && self.spare && keep < 8 && score >= 7 {
@@ -122,10 +122,15 @@ impl Encoder {
             self.homes.slots[j] = slot;
             self.homes.kinds[j] = Some(k);
         }
-        self.homes.call_spills = calls.assign(candidates, temp..4, |i, slot, k| {
-            self.homes.slots[i] = slot;
-            self.homes.kinds[i] = Some(k);
-        });
+        self.homes.call_spills = calls.assign(
+            candidates,
+            temp..4,
+            |_| 1,
+            |i, slot, k| {
+                self.homes.slots[i] = slot;
+                self.homes.kinds[i] = Some(k);
+            },
+        );
     }
     pub(super) fn protect_call(&mut self, pc: usize, restore: bool) {
         if let Some(&(site, mut regs)) = self.homes.call_spills.last()
@@ -172,6 +177,10 @@ impl Encoder {
         }
     }
     pub(super) fn xreturn(&mut self) {
+        self.restore_frame();
+        self.raw(&[0xc3]);
+    }
+    pub(super) fn restore_frame(&mut self) {
         let n = self.homes.preserved();
         for i in 0..n {
             self.raw(&[0x4c, 0x8b]);
@@ -180,7 +189,6 @@ impl Encoder {
         if !self.homes.frameless {
             self.raw(&[0xc9]);
         }
-        self.raw(&[0xc3]);
     }
     pub(super) fn set_home(&mut self, r: u8, k: K) {
         self.raw(match k {

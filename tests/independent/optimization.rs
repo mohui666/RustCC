@@ -353,3 +353,87 @@ fn private_calls_with_external_callbacks() -> Result {
         "#,
     )
 }
+
+#[test]
+fn tail_calls_across_private_functions() -> Result {
+    let Some(target) = Target::NATIVE else {
+        return Ok(());
+    };
+    let name = "tail-calls";
+    let source = r#"
+        #include <stdio.h>
+        #include <stdlib.h>
+        typedef unsigned long U;
+        static U left(unsigned n, U a, U b, U c, U d);
+        static U right(unsigned n, U a, U b, U c, U d) {
+            if (!n) return (a+b) ^ (c-d);
+            return left(n-1, b+29, c^n, d+a, a*43+b);
+        }
+        static U left(unsigned n, U a, U b, U c, U d) {
+            if (!n) return (a-b) ^ (c+d);
+            return right(n-1, d, c+5, b^n, d*27+a);
+        }
+        static int inspect(int depth, int *outer) {
+            if (!depth) return *outer;
+            int local=depth*5;
+            return inspect(depth-1,&local);
+        }
+        int main(int argc, char **argv) {
+            if(argc!=2 || inspect(8,nullptr)!=5) return 1;
+            unsigned n=(unsigned)strtoul(argv[1],nullptr,10);
+            U value = n & 1 ? left(n,19,13,7,5) : right(n,19,13,7,5);
+            printf("%lu\n",value);
+            return 0;
+        }
+    "#;
+    let mut program =
+        rustcc::analyze_for_target(source, target).map_err(|e| e.render(name, source))?;
+    program.optimize_size_and_calls();
+    let whole = program.executable(target).map_err(|e| e.message)?;
+    let mut pp = rustcc::Preprocessor::for_target(target).map_err(|e| e.message)?;
+    let tokens = pp.process(source, name).map_err(|e| e.message)?;
+    let obj = rustcc::relocatable(vec![tokens], target, true, false).map_err(|e| e.message)?;
+    let linked = rustcc::link(&[obj], vec![], target, true).map_err(|e| e.message)?;
+    for count in [28u64, 1_200_393] {
+        let mut left = count % 2 != 0;
+        let (mut a, mut b, mut c, mut d) = (19u64, 13u64, 7u64, 5u64);
+        for n in (1..=count).rev() {
+            (a, b, c, d) = if left {
+                (
+                    d,
+                    c.wrapping_add(5),
+                    b ^ n,
+                    d.wrapping_mul(27).wrapping_add(a),
+                )
+            } else {
+                (
+                    b.wrapping_add(29),
+                    c ^ n,
+                    d.wrapping_add(a),
+                    a.wrapping_mul(43).wrapping_add(b),
+                )
+            };
+            left = !left;
+        }
+        let answer = if left {
+            a.wrapping_sub(b) ^ c.wrapping_add(d)
+        } else {
+            a.wrapping_add(b) ^ c.wrapping_sub(d)
+        };
+        let expected = format!("{answer}\n");
+        let arg = count.to_string();
+        if count < 100 {
+            let (status, out) = program
+                .run_with_args(&[name.into(), arg.clone()])
+                .map_err(|e| e.message)?;
+            assert_eq!(status, 0);
+            assert_eq!(out, expected.as_bytes());
+        }
+        for executable in [&whole, &linked] {
+            let run = run_native(name, executable, &[&arg])?;
+            assert!(run.status.success(), "{count} {run:?}");
+            assert_eq!(run.stdout, expected.as_bytes(), "{count}");
+        }
+    }
+    Ok(())
+}

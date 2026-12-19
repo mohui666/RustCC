@@ -201,7 +201,7 @@ impl Module {
                 .funcs
                 .iter()
                 .any(|f| f.runtime && f.name == "thrd_create");
-        for f in &mut self.funcs {
+        for (id, f) in self.funcs.iter_mut().enumerate() {
             if f.labels != 0
                 && !f.volatile
                 && f.ops.iter().enumerate().any(|(i, op)| {
@@ -221,9 +221,135 @@ impl Module {
             };
             local_stores(f, &refs);
             consume_at_edges(f, &refs);
+            if !scheduler {
+                tail_recursion(f, id);
+            }
             slots::compact(f);
             packed::fold(f);
             scalar::simplify(f);
+        }
+    }
+}
+
+// Defer a parameter's own integer increment across side-effect-free
+// arguments. They still see the old value. Leave nontrivial evaluations
+// on the ordinary expression stack and do not move loads across writes.
+fn tail_arguments(f: &mut Function) {
+    let mut pos = f.ops.len();
+    let mut update = None;
+    'arg: for (i, &k) in f.params.iter().enumerate().rev() {
+        let end = pos;
+        let mut values = 1;
+        while values != 0 {
+            if pos == 0 {
+                break 'arg;
+            }
+            pos -= 1;
+            match f.ops[pos] {
+                Local(..) | Kst(_) | Global(_) | Func(_) => values -= 1,
+                Cast(..) | Immediate(..) | Offset(_) | Load(_) | LeadingZeros => {}
+                Bin(..) | Select(..) => values += 1,
+                _ => break 'arg,
+            }
+        }
+        let slot = (i + 1) * 8;
+        if let [Local(a, t), Immediate(b, u, x)] = f.ops[pos..end]
+            && matches!(k, K::I | K::U | K::L | K::UL)
+            && a == slot
+            && t == k
+            && u == k
+            && let Some(n) = match b {
+                B::Add => Some(x),
+                B::Sub => x.checked_neg(),
+                _ => None,
+            }
+        {
+            f.ops.drain(pos..end);
+            update = Some((slot, Update(slot, k, n)));
+            break;
+        }
+    }
+    for (i, &k) in f.params.iter().enumerate().rev() {
+        let slot = (i + 1) * 8;
+        if update.is_none_or(|(s, _)| s != slot) {
+            f.ops.push(Save(slot, k));
+        }
+    }
+    if let Some((_, op)) = update {
+        f.ops.push(op);
+    }
+}
+
+impl Function {
+    // Tail calls can discard the caller only if no pointer into that
+    // frame or saved continuation could still be used by the callee.
+    pub(super) fn reusable_frame(&self) -> bool {
+        !self.variadic
+            && !self.returns_record
+            && !self.volatile
+            && !self.ops.iter().any(|op| {
+                matches!(
+                    op,
+                    Addr(_)
+                        | Pair(..)
+                        | Va
+                        | StackAlloc(_)
+                        | StackFree(_)
+                        | ZeroVla(_)
+                        | Trap(_)
+                        | RetCopy(_)
+                )
+            })
+    }
+}
+
+// At a direct self-call immediately returned to the caller, all arguments
+// have already been evaluated. Keep their values on the expression stack
+// until every argument is ready, including for a permutation such as
+// f(y, x). A frame with an observable address or nonlocal continuation
+// must remain alive throughout the nested call.
+fn tail_recursion(f: &mut Function, id: usize) {
+    let argc = f.params.len();
+    let tail = |code: &[Op]| matches!(code,[Direct(to,n,_),Ret,..] if *to==id && *n as usize==argc);
+    if !f.ops.windows(2).any(tail) || !f.reusable_frame() {
+        return;
+    }
+    let top = f.label();
+    let old = core::mem::take(&mut f.ops);
+    f.ops.reserve(old.len() + f.params.len());
+    // A short initial guard (a conditional return is common) can
+    // branch directly back into the body from a recursive edge.
+    let mut start = 0;
+    for (i, &op) in old.iter().take(10).enumerate() {
+        match op {
+            Jz(l)
+                if old
+                    .iter()
+                    .skip(i + 1)
+                    .take(32)
+                    .take_while(|&&op| op != Label(l))
+                    .any(|&op| op == Ret) =>
+            {
+                start = i + 1;
+                break;
+            }
+            Local(..) | Kst(_) | Global(_) | Load(_) | Bin(..) | Cast(..) | Immediate(..)
+            | Offset(_) => {}
+            _ => break,
+        }
+    }
+    f.ops.extend_from_slice(&old[..start]);
+    f.ops.push(Label(top));
+    let mut pc = start;
+    while pc < old.len() {
+        if tail(&old[pc..]) {
+            tail_arguments(f);
+            f.ops.extend_from_slice(&old[..start]);
+            f.ops.push(Jump(top));
+            pc += 2;
+        } else {
+            f.ops.push(old[pc]);
+            pc += 1;
         }
     }
 }
@@ -505,6 +631,45 @@ fn select_values(f: &mut Function) -> Vec<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reuse_only_unobservable_tail_frames() {
+        let mut p = crate::analyze(
+            "unsigned step(unsigned n, unsigned a, unsigned b) {
+                if (!n) return a+3*b;
+                return step(n-1,b,a+n);
+            }
+            int preserve(int n,int *p) {
+                if (!n) return *p;
+                return preserve(n-1,&n);
+            }
+            int grow(int n) {
+                if(!n)return 2;
+                return grow(n-1)+3;
+            }
+            int main() {
+                return step(7,13,19)+preserve(5,0)+grow(6);
+            }",
+        )
+        .unwrap();
+        let expected = p.run().unwrap();
+        p.optimize_size_and_calls();
+        assert_eq!(p.run().unwrap(), expected);
+        for (name, recursive) in [("step", false), ("preserve", true), ("grow", true)] {
+            let (id, f) =
+                p.0.funcs
+                    .iter()
+                    .enumerate()
+                    .find(|(_, f)| f.name == name)
+                    .unwrap();
+            assert_eq!(
+                f.ops.iter().any(|&op| matches!(op,Direct(c,..) if c==id)),
+                recursive,
+                "{name}: {:?}",
+                f.ops
+            );
+        }
+    }
 
     #[test]
     fn hoist_only_already_evaluated_operands() {

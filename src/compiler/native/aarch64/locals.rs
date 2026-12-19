@@ -8,6 +8,10 @@ use alloc::collections::BTreeMap;
 
 pub(super) const FIRST: u32 = 24;
 pub(super) const COUNT: usize = 5;
+// Nonleaf functions save the link register in their prologue. The
+// call-site liveness masks protect its temporary value just like x3 and
+// x10..x15. Inline kernels and system calls use their own register sets.
+pub(super) const TEMP: [u32; 8] = [10, 11, 12, 13, 14, 15, 3, 30];
 const EXTRA: u32 = 20;
 const EXTENDED: usize = COUNT + (FIRST - EXTRA) as usize;
 
@@ -47,15 +51,12 @@ impl Locals {
                 ..Self::default()
             };
         }
-        let mut labels = vec![usize::MAX; f.labels];
-        let mut ranges = Vec::new();
         // Volatile accesses keep their address and marker. Exclude
         // those slots below while unrelated scalars can use registers.
         let mut leaf = !f.variadic && !f.returns_record;
         let mut scratch = leaf;
-        for (i, &op) in f.ops.iter().enumerate() {
+        for &op in &f.ops {
             match op {
-                Op::Label(l) => labels[l] = i,
                 Op::Call(..) | Op::Direct(..) => leaf = false,
                 Op::Copy(n) | Op::Clear(n) if n <= FIXED_BYTES => {}
                 Op::Trap(_)
@@ -72,11 +73,10 @@ impl Locals {
                     leaf = false;
                     scratch = false;
                 }
-                Op::Jump(l) | Op::Jz(l) if labels[l] < i => ranges.push(labels[l]..i),
                 _ => {}
             }
         }
-        if scratch && !ranges.is_empty() {
+        if scratch && f.labels != 0 {
             // Counted kernels own all caller-saved registers.
             use super::super::patterns::{ByteLoop, Counted};
             scratch = !f.ops.iter().enumerate().any(|(i, op)| {
@@ -100,33 +100,12 @@ impl Locals {
         // A slot must never escape, even outside the loop. A standalone
         // assignment is allowed only if stack lowering folds that address.
         let mut excluded = alloc::collections::BTreeSet::new();
-        // A frequently shared continuation can run once per incoming
-        // path. Reuse the label workspace for static incoming edge counts
-        // and carry the estimate only through straight-line code.
-        labels.fill(0);
-        for &op in &f.ops {
-            if let Op::Jump(l) | Op::Jz(l) = op {
-                labels[l] += 1;
-            }
-        }
-        let mut weight = 1usize;
-        let mut start = 0;
-        let mut end = 0;
-        ranges.sort_unstable_by_key(|r| r.start);
+        let mut weights = super::super::slots::Weights::new(f);
         for (i, &op) in f.ops.iter().enumerate() {
-            while start < ranges.len() && ranges[start].start <= i {
-                end = end.max(ranges[start].end);
-                start += 1;
-            }
-            match op {
-                Op::Label(l) => weight += labels[l],
-                Op::Ret | Op::RetCopy(_) | Op::Jump(_) | Op::Dispatch(_) => weight = 0,
-                Op::Jz(_) => weight = 1,
-                _ => {}
-            }
+            let weight = weights.visit(i, op);
             // Only keep a loop invariant if it would require materializing
             // a constant in the loop. Variables take priority over literals.
-            if i < end {
+            if weights.in_loop(i) {
                 match op {
                     Op::Kst(v)
                         if let Some(&Op::Bin(b @ (B::Div | B::Rem), k)) = f.ops.get(i + 1) =>
@@ -174,7 +153,7 @@ impl Locals {
                 _ => continue,
             };
             let candidate = cost.entry(key).or_default();
-            candidate.score += value * weight.max(1) * if i < end { 4 } else { 1 };
+            candidate.score += value * weight;
             if let Some(k) = kind {
                 let first = *candidate.kind.get_or_insert(k);
                 // A narrow write through a character alias must leave
@@ -255,11 +234,16 @@ impl Locals {
             {
                 let i = next;
                 next += 1;
-                if locals.scratch.len() < 6 && calls.free(i) {
+                if locals.registers.len() < limit
+                    && locals.scratch.len() < TEMP.len()
+                    && calls.free(i)
+                {
                     locals.scratch.push((s, kind));
                     continue;
                 }
-                if calls.available(i) && locals.registers.len() == limit && locals.scratch.len() < 6
+                if calls.available(i)
+                    && locals.registers.len() == limit
+                    && locals.scratch.len() < TEMP.len()
                 {
                     candidates.push((c.score, i, s, kind));
                 }
@@ -272,9 +256,12 @@ impl Locals {
                 locals.registers.push(key);
             }
         }
-        locals.call_spills = calls.assign(candidates, locals.scratch.len()..6, |_, s, kind| {
-            locals.scratch.push((s, kind))
-        });
+        locals.call_spills = calls.assign(
+            candidates,
+            locals.scratch.len()..TEMP.len(),
+            |pc| weights.at_call(pc),
+            |_, s, kind| locals.scratch.push((s, kind)),
+        );
         locals.frameless = leaf
             && excluded.is_empty()
             && slots <= 6
@@ -325,8 +312,10 @@ impl Locals {
         self.lookup(Input::GlobalAddress(n))
     }
     pub(super) fn kind(&self, reg: u32) -> Option<K> {
-        if !self.leaf && reg < 16 {
-            return self.scratch[(reg - 10) as usize].1;
+        if !self.leaf
+            && let Some(i) = TEMP.iter().position(|&r| r == reg)
+        {
+            return self.scratch[i].1;
         }
         self.narrow[(reg - self.first()) as usize]
     }
@@ -335,7 +324,7 @@ impl Locals {
             self.scratch
                 .iter()
                 .position(|(s, _)| *s == n)
-                .map(|i| 10 + i as u32)
+                .map(|i| TEMP[i])
         })
     }
 }

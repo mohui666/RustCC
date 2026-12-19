@@ -207,8 +207,7 @@ fn adapter(e: &mut Encoder) -> Result<Adapter> {
             }
         }
     }
-    e.variadic = vec![false; m.funcs.len()];
-    e.register_calls.clear();
+    e.calls = vec![CallKind::Stack; m.funcs.len()];
     e.register_params = false;
     let base = e.globals.len();
     let mut starts = vec![0; m.funcs.len()];

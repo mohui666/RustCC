@@ -41,6 +41,13 @@ fn entry_offset(target: Target) -> usize {
         target.page()
     }
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CallKind {
+    Stack,
+    Variadic,
+    Registers,
+    Chain,
+}
 struct Encoder {
     bytes: Vec<u8>,
     functions: Vec<(usize, usize)>,
@@ -51,8 +58,7 @@ struct Encoder {
     alignment: usize,
     needs_heap: bool,
     cooperative: bool,
-    variadic: Vec<bool>,
-    register_calls: Vec<bool>,
+    calls: Vec<CallKind>,
     register_params: bool,
     incoming: usize,
     result_slot: usize,
@@ -87,9 +93,8 @@ fn prepare(m: &Module, target: Target) -> Result<(Encoder, Vec<bool>)> {
         needs_heap: false,
         cooperative: target == Target::RustLinux
             && m.funcs.iter().any(|f| f.runtime && f.name == "thrd_create"),
-        register_calls: Vec::new(),
+        calls: Vec::new(),
         register_params: false,
-        variadic: Vec::new(),
         incoming: 0,
         result_slot: 0,
         homes: homes::Homes::default(),
@@ -118,7 +123,7 @@ fn prepare(m: &Module, target: Target) -> Result<(Encoder, Vec<bool>)> {
             }
         }
     }
-    e.select_calls(m, &live);
+    e.select_calls(m, &live, |_| false);
     if matches!(target.arch, Architecture::X86_64 | Architecture::Aarch64) {
         let mut inputs = false;
         e.spare = true;
@@ -384,7 +389,7 @@ impl Encoder {
         self.patch(n, self.bytes.len());
     }
     fn direct(&mut self, id: usize, n: usize) {
-        if self.variadic.get(id).copied().unwrap_or(true) {
+        if matches!(self.calls.get(id), None | Some(CallKind::Variadic)) {
             if n == 0 {
                 self.raw(&[0x45, 0x31, 0xd2]);
             } else {
@@ -507,6 +512,7 @@ impl Encoder {
         let mut dest = vec![0; f.labels];
         let mut tables = Vec::new();
         let mut branches = Vec::new();
+        let tail_calls = f.reusable_frame();
         let mut top_in_rax = false;
         let mut pc = 0;
         let mut destination = None;
@@ -586,7 +592,8 @@ impl Encoder {
                 continue;
             }
             let end = destination.map_or(f.ops.len(), |(stop, _, _)| stop);
-            if let Some((n, top)) = self.expression(&f.ops[pc..end], pc, top_in_rax, &mut branches)
+            if let Some((n, top)) =
+                self.expression(&f.ops[pc..end], pc, top_in_rax, tail_calls, &mut branches)
             {
                 pc += n;
                 top_in_rax = top;

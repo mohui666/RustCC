@@ -60,8 +60,7 @@ fn encoder(target: Target, heap: usize) -> Encoder {
         alignment: 16,
         needs_heap: false,
         cooperative: target == Target::RustLinux,
-        variadic: Vec::new(),
-        register_calls: Vec::new(),
+        calls: Vec::new(),
         register_params: false,
         incoming: 0,
         result_slot: 0,
@@ -99,10 +98,9 @@ fn compile(
     // Every emitted definition may be reached through a public entry.
     // Locally defined, direct-only private helpers still have a complete
     // caller set, even when the rest of the image is linked later.
-    e.select_calls(&m, &vec![true; m.funcs.len()]);
-    for &id in &bindings.functions {
-        e.register_calls[id] = false;
-    }
+    e.select_calls(&m, &vec![true; m.funcs.len()], |id| {
+        bindings.functions.contains(&id)
+    });
     let mut obj = Object {
         data: m.data,
         bss: m.zero_size,
@@ -134,8 +132,15 @@ fn compile(
             code: true,
         });
     }
-    for (pos, id) in e.functions {
-        obj.refs.push((pos, funcs[id]));
+    for (pos, id) in core::mem::take(&mut e.functions) {
+        // A register-only callee has no address references and cannot
+        // escape the unit. Direct calls and tail jumps use a displacement
+        // within the single text section, unchanged by the final link.
+        if e.uses_registers(id) {
+            e.relocate(pos, obj.symbols[funcs[id]].value)?;
+        } else {
+            obj.refs.push((pos, funcs[id]));
+        }
     }
     let mut imports = BTreeMap::new();
     for (pos, name) in e.imports {
