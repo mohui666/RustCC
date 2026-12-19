@@ -504,6 +504,9 @@ impl Machine for Arm<'_> {
         }
         None
     }
+    fn global_reg(&self, off: usize) -> Option<u32> {
+        self.locals.address(off)
+    }
     fn constant_reg(&self, v: i64) -> Option<u32> {
         self.locals.literal(v)
     }
@@ -717,6 +720,17 @@ impl Machine for Arm<'_> {
         if low { K::U } else { k }
     }
     fn immediate(&mut self, op: B, k: K, n: i32, d: u32, x: u32) {
+        if op.comparison() && !k.real() && n.unsigned_abs() < 4096 {
+            if op == B::Lt && n == 0 && matches!(k, K::I | K::L) {
+                self.emit((if k == K::I { 0x531f7c00 } else { 0xd37ffc00 }) | x << 5 | d);
+                return;
+            }
+            let sf = if k.size() == 4 { 0 } else { 1 << 31 };
+            let cmp = sf | if n >= 0 { 0x7100001f } else { 0x3100001f };
+            self.emit(cmp | n.unsigned_abs() << 10 | x << 5);
+            self.emit(0x9a9f07e0 | ((condition(op, k) ^ 1) << 12) | d);
+            return;
+        }
         let word = k == K::U;
         let sf = if word { 0 } else { 1 << 31 };
         let insn = match op {
@@ -1077,22 +1091,20 @@ impl Machine for Arm<'_> {
 
 pub(super) fn function(e: &mut Encoder, f: &Function) -> Result<()> {
     if e.register_params
-        && let [args @ .., Memory(kind), Ret] = f.ops.as_slice()
-        && args.len() == f.params.len()
-        && args
-            .iter()
-            .enumerate()
-            .all(|(i, &op)| matches!(op,Local(slot,_) if slot==8*(i+1)))
+        && let Some(kind) = f.byte_primitive()
     {
         let mut a = Arm {
             e,
             pushed: None,
             locals: locals::Locals::default(),
         };
-        for i in 0..args.len() as u32 {
+        if kind == Bytes::Compare {
+            a.compare_short();
+        }
+        for i in 0..f.params.len() as u32 {
             a.mov(i, Arm::FIRST + i);
         }
-        a.bytes(*kind);
+        a.bytes(kind);
         a.emit(0xd65f03c0);
         return Ok(());
     }

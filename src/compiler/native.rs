@@ -501,16 +501,11 @@ impl Encoder {
         if self.target.arch == Architecture::Aarch64 {
             return aarch64::function(self, f);
         }
-        if self.register_params && f.runtime {
-            let bytes = match f.ops.as_slice() {
-                [Local(8, _), Memory(Bytes::Length), Ret] => Some(Bytes::Length),
-                [Local(8, _), Local(16, _), Local(24, _), Memory(op), Ret] => Some(*op),
-                _ => None,
-            };
-            if let Some(op) = bytes {
-                self.byte_entry(op);
-                return Ok(());
-            }
+        if self.register_params
+            && let Some(op) = f.byte_primitive()
+        {
+            self.byte_entry(op);
+            return Ok(());
         }
         let varargs = f.ops.iter().any(|op| matches!(op, Va));
         // Fixed-arity calls already own writable argument slots above RBP.

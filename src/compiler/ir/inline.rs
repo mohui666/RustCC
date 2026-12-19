@@ -55,7 +55,13 @@ impl Body {
                 Kst(_) | Func(_) | Global(_) | LeadingZeros | SquareRoot | Load(_) | Bin(..)
                 | Cast(..) | Offset(_) | Immediate(..) | Pop | Dup | Swap | Rot => {}
                 Label(_) | Jump(_) | Jz(_) | Ret => on_stack = false,
-                Memory(_) if f.runtime && uses == 1 && i == n && ops.len() == n + 1 => {
+                Memory(b)
+                    if f.runtime
+                        && b != Bytes::Compare
+                        && uses == 1
+                        && i == n
+                        && ops.len() == n + 1 =>
+                {
                     read_only = false
                 }
                 Store(_) | Call(..) => read_only = false,
@@ -87,21 +93,28 @@ impl Body {
 // sites. A separate slot for each position and type avoids bit reinterpretation.
 #[derive(Default)]
 struct Context {
+    end: usize,
     original_frame: usize,
     args: Vec<Op>,
     slots: Vec<(usize, K, usize)>,
 }
 impl Context {
+    fn append(&mut self, f: &mut Function, op: Op) {
+        f.ops[self.end] = op;
+        self.end += 1;
+    }
     fn expand(&mut self, f: &mut Function, body: &Body) {
         if body.on_stack {
-            f.ops.extend_from_slice(&body.code);
+            let end = self.end + body.code.len();
+            f.ops[self.end..end].copy_from_slice(&body.code);
+            self.end = end;
             return;
         }
         self.args.clear();
         let mut capture = false;
         for (i, &k) in body.params.iter().enumerate().rev() {
             if !capture {
-                let simple = match f.ops.last().copied() {
+                let simple = match f.ops[..self.end].last().copied() {
                     Some(Kst(x)) => Some(Kst(k.normalize(x))),
                     Some(op @ (Global(_) | Addr(_) | Func(_))) if k.size() == 8 => Some(op),
                     // The preceding expansion can end in a read of its
@@ -115,7 +128,7 @@ impl Context {
                     _ => None,
                 };
                 if let Some(op) = simple {
-                    f.ops.pop();
+                    self.end -= 1;
                     self.args.push(op);
                     continue;
                 }
@@ -130,7 +143,7 @@ impl Context {
                 self.slots.push((i, k, pos));
                 pos
             };
-            f.ops.push(Save(pos, k));
+            self.append(f, Save(pos, k));
             self.args.push(Local(pos, k));
         }
         let params = 8 * body.params.len();
@@ -153,10 +166,10 @@ impl Context {
                 Ret => Jump(*end.get_or_insert_with(|| f.label())),
                 op => op,
             };
-            f.ops.push(op);
+            self.append(f, op);
         }
         if let Some(l) = end {
-            f.ops.push(Label(l));
+            self.append(f, Label(l));
         }
     }
 }
@@ -257,11 +270,10 @@ impl Module {
             let Some(first) = f.ops.iter().position(|op| replacement(op).is_some()) else {
                 continue;
             };
-            let old = core::mem::take(&mut f.ops);
-            // Budget one capture per argument and one join for early
-            // returns. Avoid a second full buffer when the first expansion
-            // pushes a long function just past its previous length.
-            let extra = old[first..]
+            // Budget one capture per argument and one join for early returns.
+            // Move the suffix to the far end of the same allocation. No
+            // expansion can overwrite input which has not been read yet.
+            let extra = f.ops[first..]
                 .iter()
                 .filter_map(replacement)
                 .map(|body| {
@@ -272,20 +284,25 @@ impl Module {
                     }
                 })
                 .sum::<usize>();
-            f.ops.reserve_exact(old.len() + extra);
-            f.ops.extend_from_slice(&old[..first]);
+            let n = f.ops.len();
+            f.ops.reserve_exact(extra);
+            f.ops.resize(n + extra, Pop);
+            f.ops.copy_within(first..n, first + extra);
             let mut context = Context {
+                end: first,
                 original_frame: f.frame,
                 ..Context::default()
             };
-            for &op in &old[first..] {
+            for i in first + extra..f.ops.len() {
+                debug_assert!(context.end <= i);
+                let op = f.ops[i];
                 if let Some(body) = replacement(&op) {
                     context.expand(f, body);
                 } else {
-                    f.ops.push(op);
+                    context.append(f, op);
                 }
             }
-            drop(old);
+            f.ops.truncate(context.end);
             f.optimize();
         }
     }

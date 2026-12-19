@@ -640,6 +640,8 @@ impl Function {
         if !self.volatile {
             self.fold_recurrences();
         }
+        #[cfg(target_os = "none")]
+        self.ops.shrink_to_fit();
     }
     // A short-circuit expression normally materializes a boolean value at
     // its join. If the only consumer tests that value, route each edge

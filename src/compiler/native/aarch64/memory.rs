@@ -319,6 +319,64 @@ impl Arm<'_> {
         }
         self.here(done);
     }
+    // Consume x4..x6 before the bulk paths reassign argument registers.
+    // Two overlapping words cover 4..15 bytes. A zero XOR may pick
+    // either byte, since the result is then zero at every position.
+    pub(super) fn compare_short(&mut self) {
+        self.emit(0xf10040df); // cmp x6,#16
+        let bulk = self.hole(0x54000002);
+        self.emit(0x710020df); // cmp w6,#8
+        let narrow = self.hole(0x54000003);
+        let mut done = None;
+        let mut tiny = None;
+        for n in [8, 4] {
+            if n == 4 {
+                self.here(narrow);
+                self.emit(0x710010df);
+                tiny = Some(self.hole(0x54000003));
+            }
+            self.add(1, 6, -n);
+            let size = if n == 8 { 1 << 30 } else { 0 };
+            self.code(&[
+                size | 0xb9400082,
+                size | 0xb94000a3,
+                size | 0xb8616887,
+                size | 0xb86168a8,
+            ]);
+            if n == 8 {
+                done = Some(self.hole(0x14000000));
+            }
+        }
+        self.here(done.unwrap());
+        let mismatch = self.pos();
+        self.code(&[0xeb03005f, 0x9a871042, 0x9a881063, 0xca030041]);
+        self.code(&[
+            0xdac00021, 0xdac01021, 0x927d0821, 0x9ac12442, 0x9ac12463, 0x92401c42, 0xcb230040,
+            0xd65f03c0,
+        ]);
+        self.here(tiny.unwrap());
+        self.imm(0, 0);
+        let empty = self.hole(0xb4000006);
+        self.code(&[
+            0xd341fcc2, 0xd10004c6, 0x39400080, 0x394000a1, 0x38626887, 0x386268a8, 0x38666889,
+            0x386668a6, 0xcb060129, 0xeb0800e7, 0x9a8910e7, 0xeb010000, 0x9a871000,
+        ]);
+        self.here(empty);
+        self.emit(0xd65f03c0);
+        self.here(bulk);
+        self.emit(0xf10400df);
+        let many = self.hole(0x54000002);
+        // Process two words at once and finish at the object's last byte.
+        self.emit(0xd10040c6); // x6 = offset to last window
+        let block = self.pos();
+        self.code(&[0xa8c11c82, 0xa8c120a3, 0xeb03005f, 0xfa4800e0]); // ldp post-index, cmp, ccmp
+        self.back(0x54000001, mismatch);
+        self.emit(0xf10040c6); // subs x6,x6,#16
+        self.back(0x54000008, block); // b.hi
+        self.code(&[0x8b060084, 0x8b0600a5, 0xa9401c82, 0xa94020a3]);
+        self.back(0x14000000, mismatch);
+        self.here(many);
+    }
     pub(super) fn bytes(&mut self, op: Bytes) {
         match op {
             Bytes::Length => self.string_length(),

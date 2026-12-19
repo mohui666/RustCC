@@ -20,7 +20,7 @@ int main(void) {
     }
     // Put opposite differences in overlapping windows. A later hit
     // must never displace the first one, including for a zero needle.
-    for (int n = 1; n <= 160; ++n) {
+    for (int n = 1; n <= 320; ++n) {
         unsigned char *p = a + n % 32, *q = b + 31 - n % 32;
         memset(p, 0x81, n);
         memset(q, 0x81, n);
@@ -33,6 +33,26 @@ int main(void) {
         }
         if (memcmp(p, q, n) || memchr(q, 0, n)) return 16;
     }
+    // A suffix immediately beyond the requested count must not affect
+    // the result. Cover aligned words and every relative byte offset.
+    for (int delta = 0; delta < 16; ++delta) {
+        for (int n = 0; n <= 288; ++n) {
+            unsigned char *p = page + sizeof page - 1 - n;
+            unsigned char *q = b + delta;
+            memset(p, 0x80, n);
+            memset(q, 0x80, n);
+            p[n] = 0;
+            q[n] = 0xff;
+            if (memcmp(p, q, n) || memchr(p, 0, n) || strlen((char *)p) != n) return 19;
+            if (memcmp(p, q, n + 1) >= 0 || memcmp(q, p, n + 1) <= 0) return 20;
+            if (n) {
+                int at = ((n + 7) * (delta + 31) / 11) % n;
+                p[at] = 0xfe;
+                if (memcmp(p, q, n + 1) <= 0 || memchr(p, -2, n) != p + at) return 21;
+            }
+        }
+    }
+
     for (int n = 0; n < 128; ++n) {
         for (int j = 0; j < 256; ++j) ref[j] = a[j] = (unsigned char)(j + n);
         for (int gap = 0; gap < 34; ++gap) {

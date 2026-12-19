@@ -11,103 +11,229 @@ impl Rv<'_> {
             let forward = self.forward(GEU, A4, A2);
             self.sum(A1, A1, A2);
             self.sum(A3, A3, A2);
-            let start = self.pos();
-            self.mem(true, K::U8, A4, A1, -1);
-            self.mem(false, K::U8, A4, A3, -1);
-            self.add(A1, A1, -1);
-            self.add(A3, A3, -1);
-            self.add(A2, A2, -1);
-            self.back(NE, A2, 0, start);
+            self.copy_run(false, true);
             let done = self.forward(EQ, 0, 0);
             self.here(forward);
             Some(done)
         } else {
             None
         };
-        if fill {
-            self.emit(i(0x7013, A1, A1, 255));
-            self.imm(A4, 0x0101010101010101);
-            self.emit(r(0x02000033, A1, A1, A4));
-            self.mov(A4, A0);
-        } else {
-            self.emit(r(0x6033, A4, A0, A1));
-        }
-        self.emit(i(0x7013, A4, A4, 7));
-        let bytes = self.forward(NE, A4, 0);
-        for count in [64, 8] {
-            self.imm(A5, count);
-            let tail = self.forward(LTU, A2, A5);
-            let start = self.pos();
-            for j in 0..count / 8 {
-                if !fill {
-                    self.mem(true, K::UL, A4, A1, j * 8);
-                }
-                self.mem(false, K::UL, if fill { A1 } else { A4 }, A3, j * 8);
-            }
-            if !fill {
-                self.add(A1, A1, count);
-            }
-            self.add(A3, A3, count);
-            self.add(A2, A2, -count);
-            self.back(GEU, A2, A5, start);
-            self.here(tail);
-        }
-        let aligned = self.forward(EQ, A2, 0);
-        self.here(bytes);
-        let start = self.pos();
-        if !fill {
-            self.mem(true, K::U8, A4, A1, 0);
-            self.add(A1, A1, 1);
-        }
-        self.mem(false, K::U8, if fill { A1 } else { A4 }, A3, 0);
-        self.add(A3, A3, 1);
-        self.add(A2, A2, -1);
-        self.back(NE, A2, 0, start);
-        self.here(aligned);
-        if let Some(back) = backward {
-            self.here(back);
+        self.copy_run(fill, false);
+        if let Some(at) = backward {
+            self.here(at);
         }
         self.here(empty);
     }
-    pub(super) fn memory(&mut self, b: Bytes) {
-        if b == Bytes::Length {
-            self.mov(A3, A0);
-            let start = self.pos();
-            self.mem(true, K::U8, A4, A3, 0);
-            self.add(A3, A3, 1);
-            self.back(NE, A4, 0, start);
-            self.diff(A0, A3, A0);
-            self.add(A0, A0, -1);
+
+    fn byte_ones(&mut self, ones: u32, tmp: u32) {
+        self.imm(ones, 0x0101);
+        for shift in [16, 32] {
+            self.shl(tmp, ones, shift);
+            self.emit(r(0x6033, ones, ones, tmp));
+        }
+    }
+    fn copy_run(&mut self, fill: bool, back: bool) {
+        self.imm(A5, 8);
+        let small = self.forward(LTU, A2, A5);
+        let skew = if fill {
+            None
         } else {
-            if matches!(b, Bytes::Compare | Bytes::Find) {
-                let find = b == Bytes::Find;
-                self.mov(A3, A0);
-                self.imm(A0, 0);
-                if find {
-                    self.emit(i(0x7013, A1, A1, 255));
-                }
-                let empty = self.forward(EQ, A2, 0);
-                let start = self.pos();
-                self.mem(true, K::U8, A4, A3, 0);
-                let done = if find {
-                    self.emit(br(NE, A4, A1, 12));
-                    self.mov(A0, A3);
-                    self.forward(EQ, 0, 0)
-                } else {
-                    self.mem(true, K::U8, A5, A1, 0);
-                    self.add(A1, A1, 1);
-                    self.diff(A0, A4, A5);
-                    self.forward(NE, A0, 0)
-                };
-                self.add(A3, A3, 1);
-                self.add(A2, A2, -1);
-                self.back(NE, A2, 0, start);
-                self.here(done);
-                self.here(empty);
-            } else {
-                self.transfer(b == Bytes::Fill, b == Bytes::Move);
+            self.emit(r(0x4033, A4, A3, A1));
+            self.emit(i(0x7013, A4, A4, 7));
+            Some(self.forward(NE, A4, 0))
+        };
+        // Align both pointers together, from the end for a descending move.
+        let prefix = self.pos();
+        self.emit(i(0x7013, A4, A3, 7));
+        let aligned = self.forward(EQ, A4, 0);
+        self.copy_chunk(fill, back, K::U8, 1);
+        self.back(EQ, 0, 0, prefix);
+        self.here(aligned);
+        let tail = self.forward(LTU, A2, A5);
+        if fill {
+            self.emit(i(0x7013, A1, A1, 255));
+            self.byte_ones(A4, A6);
+            self.emit(r(0x02000033, A1, A1, A4));
+        }
+        self.imm(A6, 64);
+        let short = self.forward(LTU, A2, A6);
+        let long_loop = self.pos();
+        self.copy_chunk(fill, back, K::UL, 8);
+        self.back(GEU, A2, A6, long_loop);
+        self.here(short);
+        let last = self.forward(LTU, A2, A5);
+        let words = self.pos();
+        self.copy_chunk(fill, back, K::UL, 1);
+        self.back(GEU, A2, A5, words);
+        if let Some(at) = skew {
+            let done = self.forward(EQ, 0, 0);
+            self.here(at);
+            let bytes = self.pos();
+            self.copy_chunk(fill, back, K::U8, 8);
+            self.back(GEU, A2, A5, bytes);
+            self.here(done);
+        }
+        self.here(last);
+        let full = self.forward(EQ, A2, 0);
+        self.here(small);
+        self.here(tail);
+        let bytes = self.pos();
+        self.copy_chunk(fill, back, K::U8, 1);
+        self.back(NE, A2, 0, bytes);
+        self.here(full);
+    }
+
+    // Visit chunks in memmove order even when the source and destination
+    // differ by a single byte. a0 is never changed.
+    fn copy_chunk(&mut self, fill: bool, back: bool, k: K, n: i64) {
+        let size = k.size() as i64;
+        for j in 0..n {
+            let offset = if back { -(j + 1) * size } else { j * size };
+            if !fill {
+                self.mem(true, k, A4, A1, offset);
+            }
+            self.mem(false, k, if fill { A1 } else { A4 }, A3, offset);
+        }
+        let stride = if back { -n * size } else { n * size };
+        if !fill {
+            self.add(A1, A1, stride);
+        }
+        self.add(A3, A3, stride);
+        self.add(A2, A2, -n * size);
+    }
+    pub(super) fn memory(&mut self, b: Bytes) {
+        if matches!(b, Bytes::Fill | Bytes::Copy | Bytes::Move) {
+            self.transfer(b == Bytes::Fill, b == Bytes::Move);
+            return;
+        }
+        // A3 is the scan cursor. Bounded scans start at zero for a miss.
+        // strlen keeps the base in A0 to subtract after finding the NUL.
+        let bounded = b != Bytes::Length;
+        self.mov(A3, A0);
+        if bounded {
+            self.imm(A0, 0);
+        }
+        if b == Bytes::Find {
+            self.emit(i(0x7013, A1, A1, 255)); // andi
+        }
+        let small = bounded.then(|| {
+            self.imm(5, 8);
+            self.forward(LTU, A2, 5)
+        });
+        // Never issue an unaligned LD. A single prefix aligns both inputs
+        // of memcmp only when they have the same residue modulo eight.
+        let skew = (b == Bytes::Compare).then(|| {
+            self.emit(r(0x4033, A4, A1, A3));
+            self.emit(i(0x7013, A4, A4, 7));
+            self.forward(NE, A4, 0)
+        });
+        let prefix = self.pos();
+        self.emit(i(0x7013, A4, A3, 7));
+        let aligned = self.forward(EQ, A4, 0);
+        let head_hit = self.scan_byte(b);
+        self.back(EQ, 0, 0, prefix);
+        self.here(aligned);
+        // The prefix reads at most seven bytes when at least eight were
+        // available. A final partial word must still use byte reads.
+        let tail = bounded.then(|| self.forward(LTU, A2, 5));
+        if b != Bytes::Compare {
+            self.byte_ones(A6, A7);
+            self.shl(A7, A6, 7);
+            if b == Bytes::Find {
+                self.emit(r(0x02000033, 6, A1, A6)); // replicate needle
             }
         }
+        let block = self.pos();
+        self.mem(true, K::UL, A4, A3, 0);
+        let candidate = if b == Bytes::Compare {
+            self.mem(true, K::UL, A5, A1, 0);
+            let mismatch = self.forward(NE, A4, A5);
+            self.add(A1, A1, 8);
+            mismatch
+        } else {
+            if b == Bytes::Find {
+                self.emit(r(0x4033, A4, A4, 6));
+            }
+            // A nonzero (word - ones) & ~word & high_bits indicates
+            // at least one zero byte. Locate the first one in order.
+            self.diff(A5, A4, A6);
+            self.emit(i(0x4013, A4, A4, -1));
+            self.emit(r(0x7033, A5, A5, A4));
+            self.emit(r(0x7033, A5, A5, A7));
+            self.forward(NE, A5, 0)
+        };
+        self.add(A3, A3, 8);
+        if bounded {
+            self.add(A2, A2, -8);
+            self.back(GEU, A2, 5, block);
+        } else {
+            self.back(EQ, 0, 0, block);
+        }
+        let mut differences = [0; 8];
+        if let Some(at) = skew {
+            let finished = self.forward(EQ, 0, 0);
+            self.here(at);
+            let group = self.pos();
+            for (offset, branch) in differences.iter_mut().enumerate() {
+                self.mem(true, K::U8, A4, A3, offset as i64);
+                self.mem(true, K::U8, A5, A1, offset as i64);
+                self.diff(A0, A4, A5);
+                *branch = self.forward(NE, A0, 0);
+            }
+            self.add(A1, A1, 8);
+            self.add(A3, A3, 8);
+            self.add(A2, A2, -8);
+            self.back(GEU, A2, 5, group);
+            self.here(finished);
+        }
+        for jump in [small, tail].into_iter().flatten() {
+            self.here(jump);
+        }
+        let empty = bounded.then(|| self.forward(EQ, A2, 0));
+        self.here(candidate);
+        let last = self.pos();
+        let done = self.scan_byte(b);
+        if bounded {
+            self.back(NE, A2, 0, last);
+        } else {
+            self.back(EQ, 0, 0, last);
+        }
+        if skew.is_some() {
+            for mismatch in differences {
+                self.here(mismatch);
+            }
+        }
+        self.here(head_hit);
+        self.here(done);
+        if let Some(at) = empty {
+            self.here(at);
+        }
+        if !bounded {
+            self.diff(A0, A3, A0);
+        }
+    }
+    // Branch to the common exit on a match (or the first difference).
+    fn scan_byte(&mut self, b: Bytes) -> usize {
+        self.mem(true, K::U8, A4, A3, 0);
+        let hit = match b {
+            Bytes::Length => self.forward(EQ, A4, 0),
+            Bytes::Find => {
+                self.emit(br(NE, A4, A1, 12));
+                self.mov(A0, A3);
+                self.forward(EQ, 0, 0)
+            }
+            _ => {
+                self.mem(true, K::U8, A5, A1, 0);
+                self.diff(A0, A4, A5);
+                self.add(A1, A1, 1);
+                self.forward(NE, A0, 0)
+            }
+        };
+        self.add(A3, A3, 1);
+        if b != Bytes::Length {
+            self.add(A2, A2, -1);
+        }
+        hit
     }
     pub(super) fn dynamic(&mut self, op: Op, slot: usize) {
         let at = -(slot as i64);

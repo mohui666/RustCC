@@ -3,6 +3,23 @@
 //! at control-flow boundaries, calls and stack adjustments.
 use super::super::ir::Op;
 use super::*;
+impl Function {
+    // A complete byte primitive whose operands are the incoming arguments.
+    // Each backend can consume the registers before building a frame.
+    pub(super) fn byte_primitive(&self) -> Option<Bytes> {
+        let [args @ .., Memory(kind), Ret] = self.ops.as_slice() else {
+            return None;
+        };
+        let arity = if *kind == Bytes::Length { 1 } else { 3 };
+        if args.len() != arity || self.params.len() != arity {
+            return None;
+        }
+        args.iter()
+            .enumerate()
+            .all(|(i, &op)| op == Local((i + 1) * 8, self.params[i]))
+            .then_some(*kind)
+    }
+}
 impl Encoder {
     // A fixed-argument callee can consume the expression registers already
     // populated by its caller. Entry points, structure returns
@@ -165,6 +182,9 @@ pub(super) trait Machine {
     }
     fn read_reg(&self, slot: usize, k: K, _tail: &[Op]) -> Option<u32> {
         self.source_reg(slot, k)
+    }
+    fn global_reg(&self, _off: usize) -> Option<u32> {
+        None
     }
     fn constant_reg(&self, _v: i64) -> Option<u32> {
         None
@@ -607,6 +627,18 @@ pub(super) fn function<M: Machine>(mut a: M, f: &Function, range: Reach) -> Resu
                 pc += 2;
             }
             Kst(v)
+                if let Some(&Bin(b, k)) = f.ops.get(pc)
+                    && b.comparison()
+                    && !k.real()
+                    && let Ok(n) = i32::try_from(v)
+                    && k.normalize(v) == v =>
+            {
+                let x = values.take(&mut a, r0);
+                pc += 1;
+                let d = values.destination(&mut a, &f.ops, &mut pc, K::I);
+                a.immediate(b, k, n, d, x);
+            }
+            Kst(v)
                 if let Some(&Save(slot, k)) = f.ops.get(pc)
                     && let Some(r) = a.local_reg(slot) =>
             {
@@ -629,6 +661,7 @@ pub(super) fn function<M: Machine>(mut a: M, f: &Function, range: Reach) -> Resu
                     a.frame_address(d, n);
                 }
             }
+            Global(off) if let Some(base) = a.global_reg(off) => values.borrow(&mut a, base),
             Global(off) | Func(off) => {
                 let d = values.destination(&mut a, &f.ops, &mut pc, K::UL);
                 a.address(d, off, matches!(op, Func(_)));

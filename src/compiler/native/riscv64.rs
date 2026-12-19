@@ -634,6 +634,29 @@ impl Machine for Rv<'_> {
         self.mem(true, K::L, RA, SP, 8);
         self.add(SP, SP, 16);
     }
+    fn fixed_bytes(&mut self, n: usize, dst: u32, src: Option<u32>) -> bool {
+        // No alignment is implied by a structure assignment or memmove.
+        // The expression cache is disjoint from these scratch registers.
+        const TEMP: [u32; 8] = [A3, A4, A5, A6, A7, 5, 6, 7];
+        if n > TEMP.len() {
+            return false;
+        }
+        if let Some(p) = src {
+            for (i, &tmp) in TEMP[..n].iter().enumerate() {
+                self.mem(true, K::U8, tmp, p, i as i64);
+            }
+        }
+        for (i, &tmp) in TEMP[..n].iter().enumerate() {
+            self.mem(
+                false,
+                K::U8,
+                if src.is_some() { tmp } else { 0 },
+                dst,
+                i as i64,
+            );
+        }
+        true
+    }
     fn move_bytes(&mut self, fill: bool) {
         self.transfer(fill, true);
     }
@@ -687,5 +710,16 @@ pub(super) fn startup(
     Ok(())
 }
 pub(super) fn function(e: &mut Encoder, f: &Function) -> Result<()> {
+    if e.register_params
+        && let Some(kind) = f.byte_primitive()
+    {
+        let mut a = Rv(e);
+        for i in 0..f.params.len() as u32 {
+            a.mov(A0 + i, Rv::FIRST + i);
+        }
+        a.memory(kind);
+        a.emit(i(0x67, 0, RA, 0));
+        return Ok(());
+    }
     super::stack::function(Rv(e), f, super::stack::Reach::Long)
 }

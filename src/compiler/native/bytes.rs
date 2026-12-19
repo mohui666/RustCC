@@ -27,10 +27,97 @@ impl Encoder {
             Bytes::Compare | Bytes::Find | Bytes::Length => self.search_blocks(op, false),
         }
     }
+    // Small comparisons use the incoming RAX, RCX and RDX directly.
+    // Visit the first differing word in address order. An overlapping
+    // second window only rechecks bytes known to compare equal.
+    fn compare_short(&mut self) {
+        self.raw(&[0x48, 0x83, 0xfa, 16, 0x0f, 0x83]);
+        let bulk = self.hole();
+        self.raw(&[0x83, 0xfa, 4]);
+        let tiny = self.short_branch(0x72);
+        self.raw(&[0x83, 0xfa, 8]);
+        let narrow = self.short_branch(0x72);
+        let mut found = [[0; 2]; 2];
+        let mut equal = [0; 3];
+        for (i, width) in [8, 4].into_iter().enumerate() {
+            if width == 4 {
+                self.forward(narrow);
+            }
+            for tail in [false, true] {
+                if tail {
+                    self.raw(&[0x83, 0xea, width, 0x48, 0x01, 0xd0, 0x48, 0x01, 0xd1]);
+                }
+                if width == 8 {
+                    self.raw(&[0x48]);
+                }
+                self.raw(&[0x8b, 0x38]);
+                if width == 8 {
+                    self.raw(&[0x48]);
+                }
+                self.raw(&[0x33, 0x39]);
+                found[i][tail as usize] = self.short_branch(0x75);
+            }
+            equal[i] = self.short_branch(0xeb);
+        }
+        self.forward(tiny);
+        self.raw(&[0x85, 0xd2]);
+        equal[2] = self.short_branch(0x74);
+        self.raw(&[0x31, 0xff]);
+        let start = self.bytes.len();
+        self.raw(&[0x40, 0x8a, 0x34, 0x38, 0x40, 0x3a, 0x34, 0x39]);
+        let byte = self.short_branch(0x75);
+        self.raw(&[0xff, 0xc7, 0x39, 0xd7]);
+        self.back(0x72, start);
+        for at in equal {
+            self.forward(at);
+        }
+        self.raw(&[0x31, 0xc0, 0xc3]);
+        for at in found.into_iter().flatten() {
+            self.forward(at);
+        }
+        self.raw(&[0x48, 0x0f, 0xbc, 0xff, 0xc1, 0xef, 3]); // bsf; shr by 3
+        self.forward(byte);
+        let diff = self.bytes.len();
+        self.raw(&[
+            0x0f, 0xb6, 0x04, 0x38, 0x0f, 0xb6, 0x14, 0x39, 0x29, 0xd0, 0x48, 0x98, 0xc3,
+        ]);
+        self.here(bulk);
+        self.raw(&[0x48, 0x81, 0xfa, 0, 1, 0, 0]);
+        let many = self.short_branch(0x73);
+        // Keep the displacement to the last valid window in RDX.
+        // It can become negative after advancing across the final bytes.
+        self.raw(&[0x83, 0xea, 16]);
+        let block = self.bytes.len();
+        let mut first = None;
+        for last in [false, true] {
+            if last {
+                self.raw(&[
+                    0x48, 0x83, 0xc0, 16, 0x48, 0x83, 0xc1, 16, 0x48, 0x83, 0xea, 16,
+                ]);
+                self.back(0x77, block); // ja
+                self.raw(&[0x48, 0x01, 0xd0, 0x48, 0x01, 0xd1]);
+            }
+            self.raw(&[
+                0xf3, 0x0f, 0x6f, 0x00, 0xf3, 0x0f, 0x6f, 0x09, 0x66, 0x0f, 0x74, 0xc1, 0x66, 0x0f,
+                0xd7, 0xf8, 0x81, 0xf7, 0xff, 0xff, 0, 0,
+            ]);
+            if !last {
+                first = Some(self.short_branch(0x75));
+            }
+        }
+        let same = self.short_branch(0x74);
+        self.forward(first.unwrap());
+        self.raw(&[0x0f, 0xbc, 0xff]);
+        self.back(0xeb, diff);
+        self.forward(same);
+        self.raw(&[0x31, 0xc0, 0xc3]);
+        self.forward(many);
+    }
     pub(super) fn byte_entry(&mut self, op: Bytes) {
         // Arguments arrive in RAX,RCX,RDX. Place them in the same
         // registers used by the stack form without a call frame.
         if op == Bytes::Compare {
+            self.compare_short();
             self.raw(&[0x48, 0x89, 0xc6, 0x48, 0x89, 0xcf]);
         } else {
             self.raw(&[0x48, 0x89, 0xc7]);
