@@ -107,6 +107,12 @@ pub(super) trait Machine {
     fn source_reg(&self, _slot: usize, _k: K) -> Option<u32> {
         None
     }
+    fn read_reg(&self, slot: usize, k: K, _tail: &[Op]) -> Option<u32> {
+        self.source_reg(slot, k)
+    }
+    fn constant_reg(&self, _v: i64) -> Option<u32> {
+        None
+    }
     fn local_reg(&self, _slot: usize) -> Option<u32> {
         None
     }
@@ -120,10 +126,17 @@ pub(super) trait Machine {
         self.normalize(k, d);
     }
     fn cast(&mut self, a: K, b: K);
+    fn fused_operand(&self, _op: Op, _tail: &[Op]) -> Option<(B, Option<u32>)> {
+        None
+    }
+    fn fused(&mut self, _op: Op, _user: B, _d: u32, _x: u32, _y: u32, _factor: Option<u32>) {
+        unreachable!()
+    }
     fn result_kind(&self, _b: B, k: K, _tail: &[Op]) -> K {
         k
     }
     fn immediate(&mut self, op: B, k: K, n: i32, d: u32, x: u32);
+    fn reciprocal(&mut self, op: B, d: u32, x: u32, p: division::Reciprocal);
     fn div_shift(&mut self, b: B, k: K, d: u32, x: u32, s: u32) {
         if k.unsigned() && b == B::Div {
             self.immediate(B::Shr, k, s as i32, d, x);
@@ -284,7 +297,7 @@ impl Values {
 // A value-producing store has the type of its destination. Only an
 // immediately preceding producer can establish that its high bits already
 // have that representation. A label, call or stack permutation breaks it.
-fn canonical(producer: Op, k: K) -> bool {
+pub(super) fn canonical(producer: Op, k: K) -> bool {
     if k.size() == 8 {
         return true;
     }
@@ -396,6 +409,15 @@ pub(super) fn function<M: Machine>(mut a: M, f: &Function, near: bool) -> Result
                 let d = values.destination(&mut a, &f.ops, &mut pc, k);
                 a.div_shift(b, k, d, x, n.trailing_zeros());
             }
+            Kst(n)
+                if let [Bin(b @ (B::Div | B::Rem), k), ..] = f.ops[pc..]
+                    && let Some(plan) = division::Reciprocal::new(k, n) =>
+            {
+                let x = values.take(&mut a, r0);
+                pc += 1;
+                let d = values.destination(&mut a, &f.ops, &mut pc, k);
+                a.reciprocal(b, d, x, plan);
+            }
             Kst(v)
                 if let [Bin(b, k), Jz(label), ..] = f.ops[pc..]
                     && b.comparison()
@@ -414,6 +436,7 @@ pub(super) fn function<M: Machine>(mut a: M, f: &Function, near: bool) -> Result
                 a.imm(r, k.normalize(v));
                 pc += 1;
             }
+            Kst(v) if let Some(r) = a.constant_reg(v) => values.borrow(&mut a, r),
             Kst(v) => {
                 let d = values.next(&mut a);
                 a.imm(d, v);
@@ -432,7 +455,9 @@ pub(super) fn function<M: Machine>(mut a: M, f: &Function, near: bool) -> Result
                 let d = values.next(&mut a);
                 a.address(d, off, matches!(op, Func(_)));
             }
-            Local(slot, k) if let Some(r) = a.source_reg(slot, k) => values.borrow(&mut a, r),
+            Local(slot, k) if let Some(r) = a.read_reg(slot, k, &f.ops[pc..]) => {
+                values.borrow(&mut a, r)
+            }
             Local(slot, k) => {
                 let d = values.destination(&mut a, &f.ops, &mut pc, k);
                 a.mem(true, k, d, M::FP, -(slot as i64));
@@ -585,6 +610,16 @@ pub(super) fn function<M: Machine>(mut a: M, f: &Function, near: bool) -> Result
                 let d = values.destination(&mut a, &f.ops, &mut pc, k);
                 a.select(b, k, d, x, y)?;
             }
+            Immediate(_, k, _) | Bin(B::Mul, k)
+                if let Some((user, local)) = a.fused_operand(op, &f.ops[pc..]) =>
+            {
+                let factor = matches!(op, Bin(..)).then(|| values.take(&mut a, r2));
+                let x = values.take(&mut a, r0);
+                let y = local.unwrap_or_else(|| values.take(&mut a, r1));
+                pc += 1 + usize::from(local.is_some());
+                let d = values.destination(&mut a, &f.ops, &mut pc, k);
+                a.fused(op, user, d, x, y, factor);
+            }
             Bin(b, k) => {
                 let y = values.take(&mut a, r1);
                 let x = values.take(&mut a, r0);
@@ -609,9 +644,10 @@ pub(super) fn function<M: Machine>(mut a: M, f: &Function, near: bool) -> Result
             }
             Update(slot, k, n) if let Some(r) = a.local_reg(slot) => {
                 values.preserve(&mut a, r);
-                a.add(r, r, n as i64);
                 if a.source_reg(slot, k).is_some() {
-                    a.normalize(k, r);
+                    a.immediate(B::Add, k, n, r, r);
+                } else {
+                    a.add(r, r, n as i64);
                 }
             }
             Update(slot, k, n) => {

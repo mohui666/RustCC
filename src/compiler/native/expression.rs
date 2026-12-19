@@ -181,6 +181,96 @@ impl Encoder {
         }
     }
 
+    // MUL and IMUL consume (E/R)AX and produce the high half in (E/R)DX.
+    // Save only earlier materialized operands that actually own those
+    // registers. The literal's evaluation slot can hold the dividend.
+    fn reciprocal_division(&mut self, b: B, k: K, plan: division::Reciprocal, live: &[Value]) {
+        let i = live.len() - 1;
+        let r = REGS[i];
+        let save_ax = i > 0 && matches!(live[0], Register);
+        let save_dx = i > 2 && matches!(live[2], Register);
+        if save_ax {
+            self.raw(&[0x50]);
+        }
+        if save_dx {
+            self.raw(&[0x52]);
+        }
+        let x = if matches!(r, 0 | 2) { REGS[i + 1] } else { r };
+        let op = |e: &mut Self, ins: u8, d: u8, s: u8| {
+            if !plan.word {
+                e.raw(&[0x48]);
+            }
+            e.raw(&[ins, 0xc0 | s << 3 | d]);
+        };
+        if matches!(live[i], Register) && r != x {
+            op(self, 0x89, x, r);
+        } else {
+            self.materialize(live[i], x);
+        }
+        self.materialize(Literal(plan.multiplier as i64), 0);
+        if !plan.word {
+            self.raw(&[0x48]);
+        }
+        self.raw(&[0xf7, if plan.signed { 0xe8 } else { 0xe0 } | x]);
+        let correction = if b == B::Rem { 0 } else { x };
+        if plan.adjust {
+            if plan.signed {
+                op(self, 0x01, 2, x);
+            } else {
+                if correction != x {
+                    op(self, 0x89, correction, x);
+                }
+                op(self, 0x29, correction, 2);
+                self.small_imm(correction, B::Shr, k, 1);
+                op(self, 0x01, 2, correction);
+            }
+        }
+        if plan.shift != 0 {
+            self.small_imm(2, B::Shr, k, plan.shift.into());
+        }
+        if plan.signed {
+            if correction != x {
+                op(self, 0x89, correction, x);
+            }
+            self.small_imm(
+                correction,
+                B::Shr,
+                if plan.word { K::U } else { K::UL },
+                if plan.word { 31 } else { 63 },
+            );
+            op(self, 0x01, 2, correction);
+        }
+        let result = if b == B::Rem {
+            if plan.word || plan.magnitude <= i32::MAX as u64 {
+                self.small_imm(2, B::Mul, k, plan.magnitude as i32);
+            } else {
+                self.materialize(Literal(plan.magnitude as i64), 0);
+                self.raw(&[0x48, 0x0f, 0xaf, 0xd0]);
+            }
+            op(self, 0x29, x, 2);
+            x
+        } else {
+            if plan.negative {
+                if !plan.word {
+                    self.raw(&[0x48]);
+                }
+                self.raw(&[0xf7, 0xda]);
+            }
+            2
+        };
+        if r != result {
+            op(self, 0x89, r, result);
+        }
+        if k == K::I {
+            self.extend_reg(r, k);
+        }
+        if save_dx {
+            self.raw(&[0x5a]);
+        }
+        if save_ax {
+            self.raw(&[0x58]);
+        }
+    }
     fn power_division(&mut self, r: u8, t: u8, b: B, k: K, n: i64) {
         let w = k.size() as u8 * 8;
         let shift = n.trailing_zeros() as u8;
@@ -789,6 +879,25 @@ impl Encoder {
                         }
                     }
                     self.update(slot, k, delta);
+                    // ADD, INC and DEC set ZF in the updated width. A
+                    // following sign extension preserves the flags.
+                    if depth == 0
+                        && matches!(k, K::I | K::U | K::L | K::UL)
+                        && let [
+                            Local(s, t),
+                            Kst(0),
+                            Bin(c @ (B::Eq | B::Ne), u),
+                            Jz(label),
+                            ..,
+                        ] = *tail
+                        && slot == s
+                        && k == t
+                        && k == u
+                    {
+                        self.raw(&[0x0f, if c == B::Eq { 0x85 } else { 0x84 }]);
+                        branches.push((self.hole(), label));
+                        return Some((i + 5, false));
+                    }
                 }
                 Direct(id, n, _) if n > 0 || depth < REGS.len() => {
                     let prefix = depth.saturating_sub(n as usize);
@@ -852,6 +961,15 @@ impl Encoder {
                     if k == K::I {
                         self.extend_reg(r, k);
                     }
+                    live[d - 1] = Register;
+                    depth -= 1;
+                }
+                Bin(b @ (B::Div | B::Rem), k)
+                    if depth >= 2
+                        && let Literal(n) = live[d]
+                        && let Some(plan) = division::Reciprocal::new(k, n) =>
+                {
+                    self.reciprocal_division(b, k, plan, &live[..d]);
                     live[d - 1] = Register;
                     depth -= 1;
                 }

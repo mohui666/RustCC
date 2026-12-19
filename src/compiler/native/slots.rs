@@ -17,13 +17,19 @@ const NONE: u8 = 64;
 // returning the offset. Remove this temporary marker before emission.
 pub(super) const REMOVED: Op = Addr(0);
 
+// Signed and unsigned full-width values have identical register bits.
+// Narrower integer loads require a specific extension.
+pub(super) fn same_scalar(a: K, b: K) -> bool {
+    a == b || matches!(a, K::L | K::UL) && matches!(b, K::L | K::UL)
+}
+
 fn accesses(f: &Function) -> (Vec<(usize, K)>, BTreeMap<usize, Variable>) {
     let mut stats = BTreeMap::<usize, Variable>::new();
     for &op in &f.ops {
         match op {
             Local(s, k) | Save(s, k) | Update(s, k, _) => {
                 let v = stats.entry(s).or_default();
-                v.exclude |= *v.kind.get_or_insert(k) != k;
+                v.exclude |= !same_scalar(*v.kind.get_or_insert(k), k);
                 v.count += 1;
             }
             Addr(s) | Pair(_, s) | StackAlloc(s) | StackFree(s) | ZeroVla(s) => {
@@ -144,8 +150,85 @@ pub(super) fn compact(f: &mut Function) {
     while compact_groups(f) {}
 }
 
+// A private induction variable with just an initializer, increment and
+// comparison carries only a trip count. No outside edge may skip the
+// initializer or enter the body. A single basic block also rules out
+// another way to reach the update. Count in the unsigned type so that
+// intervals spanning the signed boundary have a representable length.
+fn countdowns(f: &mut Function, stats: &BTreeMap<usize, Variable>, vars: &mut [(usize, K)]) {
+    if f.volatile || f.labels < 2 || !f.ops.iter().any(|op| matches!(op, Update(_, _, 1))) {
+        return;
+    }
+    let mut refs = vec![0usize; f.labels];
+    for &op in &f.ops {
+        match op {
+            Jump(l) | Jz(l) => refs[l] += 1,
+            Dispatch(n) => {
+                for l in f.tables[n].targets() {
+                    refs[l] += 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut last = 0;
+    let mut changed = false;
+    for i in 0..f.ops.len() {
+        let Label(test) = f.ops[i] else { continue };
+        let entry = last;
+        last = i;
+        if entry < 3 || i <= entry + 1 || refs[test] != 1 {
+            continue;
+        }
+        let [Kst(start), Save(slot, k), Jump(to), Label(body)] = f.ops[entry - 3..=entry] else {
+            continue;
+        };
+        let [Local(x, t), Kst(end), Bin(B::Ge, u), Jz(back), ..] = f.ops[i + 1..] else {
+            continue;
+        };
+        if test != to
+            || body != back
+            || refs[body] != 1
+            || slot != x
+            || k != t
+            || k != u
+            || !matches!(k, K::I | K::U | K::L | K::UL)
+            || f.ops[i - 1] != Update(slot, k, 1)
+            || slot <= f.params.len() * 8
+            || k.normalize(start) != start
+            || k.normalize(end) != end
+            || if k.unsigned() {
+                start as u64 >= end as u64
+            } else {
+                start >= end
+            }
+        {
+            continue;
+        }
+        let v = &stats[&slot];
+        if v.exclude || v.count != 3 {
+            continue;
+        }
+        let counter = if k.size() == 4 { K::U } else { K::UL };
+        vars[v.index].1 = counter;
+        f.ops[entry - 3] = Kst(end.wrapping_sub(start));
+        f.ops[entry - 2] = Save(slot, counter);
+        f.ops[entry - 1] = REMOVED;
+        f.ops[i - 1] = Update(slot, counter, -1);
+        f.ops[i] = REMOVED;
+        f.ops[i + 1] = Local(slot, counter);
+        f.ops[i + 2] = Kst(0);
+        f.ops[i + 3] = Bin(B::Eq, counter);
+        changed = true;
+    }
+    if changed {
+        f.ops.retain(|&op| op != REMOVED);
+    }
+}
+
 fn compact_groups(f: &mut Function) -> bool {
-    let (vars, stats) = accesses(f);
+    let (mut vars, stats) = accesses(f);
+    countdowns(f, &stats, &mut vars);
     if vars.is_empty() {
         return false;
     }
@@ -254,6 +337,22 @@ fn batch(
             continue;
         }
         let bit = 1u64 << id;
+        // A store whose sole remaining read immediately follows it can
+        // leave the producer on the expression stack. Retain conversions
+        // that truncate or extend a noncanonical value.
+        if let Local(s, k) = op
+            && live & bit == 0
+            && pc >= 2
+            && ids[pc - 1] == id
+            && f.ops[pc - 1] == Save(s, k)
+            && stack::canonical(f.ops[pc - 2], k)
+        {
+            f.ops[pc - 1] = REMOVED;
+            f.ops[pc] = REMOVED;
+            ids[pc - 1] = NONE;
+            ids[pc] = NONE;
+            continue;
+        }
         if matches!(op, Save(..) | Update(..)) {
             if live & bit == 0 {
                 f.ops[pc] = if matches!(op, Save(..)) { Pop } else { REMOVED };

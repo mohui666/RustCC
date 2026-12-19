@@ -419,6 +419,38 @@ mod tests {
     }
 
     #[test]
+    fn only_a_private_induction_value_can_be_replaced() {
+        let mut p = crate::analyze(
+            "
+            long step(long x){for(int i=-3;i<19;i++)x=(x+5)%17;return x;}
+            long use_index(long x){for(int i=-3;i<19;i++)x=(x+i)%17;return x;}
+            long use_final(long x){int i;for(i=-3;i<19;i++)x=(x+5)%17;return x+i;}
+            long skip(long x){for(int i=20;i<19;i++)x=(x+5)%17;return x;}
+            int main(){return step(9)!=0||use_index(9)!=4||use_final(9)!=19||skip(9)!=9;}
+        ",
+        )
+        .unwrap();
+        let original = p.run().unwrap();
+        p.optimize_size_and_calls();
+        for (name, private) in [
+            ("step", true),
+            ("use_index", false),
+            ("use_final", false),
+            ("skip", false),
+        ] {
+            let f = p.0.funcs.iter().find(|f| f.name == name).unwrap();
+            assert_eq!(
+                f.ops.iter().any(|op| matches!(op, Update(_, K::U, -1))),
+                private,
+                "{name}: {:?}",
+                f.ops
+            );
+        }
+        assert_eq!(p.run().unwrap(), original);
+        assert_eq!(original.0, 0);
+    }
+
+    #[test]
     fn rotated_loop_has_only_a_conditional_back_edge() {
         let mut p = crate::analyze(
             "

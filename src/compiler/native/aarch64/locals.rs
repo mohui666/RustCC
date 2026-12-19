@@ -16,6 +16,7 @@ enum Input {
     Frame,
     Slot(usize),
     GlobalAddress(usize),
+    Literal(i64),
 }
 
 #[derive(Default)]
@@ -76,6 +77,7 @@ impl Locals {
         struct Candidate {
             score: usize,
             kind: Option<K>,
+            written: Option<K>,
             mixed: bool,
         }
         let mut cost = BTreeMap::<Input, Candidate>::new();
@@ -106,6 +108,38 @@ impl Locals {
                 Op::Jz(_) => weight = 1,
                 _ => {}
             }
+            // Only keep a loop invariant if it would require materializing
+            // a constant in the loop. Variables take priority over literals.
+            if i < end {
+                match op {
+                    Op::Kst(v)
+                        if let Some(&Op::Bin(b @ (B::Div | B::Rem), k)) = f.ops.get(i + 1) =>
+                    {
+                        if let Some(p) = division::Reciprocal::new(k, v) {
+                            cost.entry(Literal(reciprocal_factor(p, b)))
+                                .or_default()
+                                .score += if p.word { 8 } else { 16 };
+                            if b == B::Rem && shifted_remainder(p.magnitude).is_none() {
+                                cost.entry(Literal(p.magnitude as i64)).or_default().score += 4;
+                            }
+                        }
+                    }
+                    Op::Kst(v) if v.unsigned_abs() >= 4096 => {
+                        cost.entry(Literal(v)).or_default().score +=
+                            if v.unsigned_abs() >= 65536 { 8 } else { 4 };
+                    }
+                    Op::Immediate(B::Mul, k, n)
+                        if !k.real()
+                            && n.unsigned_abs() > 1
+                            && !n.unsigned_abs().is_power_of_two()
+                            && !n.abs_diff(1).is_power_of_two() =>
+                    {
+                        cost.entry(Literal(n as i64)).or_default().score +=
+                            if n.unsigned_abs() >= 65536 { 8 } else { 4 };
+                    }
+                    _ => {}
+                }
+            }
             let (key, value, kind) = match op {
                 Op::Local(n, k) | Op::Save(n, k) => (Slot(n), 1, Some(k)),
                 Op::Update(n, k, _) => (Slot(n), 2, Some(k)),
@@ -132,7 +166,13 @@ impl Locals {
                 if first.size() != k.size() {
                     excluded.insert(key);
                 }
-                candidate.mixed |= first != k;
+                // A read with another signedness only needs a conversion
+                // on that read. Track the common extension of *writers*
+                // (also used for the incoming parameter, if present).
+                if !matches!(op, Op::Local(..)) {
+                    let prior = *candidate.written.get_or_insert(k);
+                    candidate.mixed |= !super::super::slots::same_scalar(prior, k);
+                }
             }
         }
         if !leaf && base > 256 {
@@ -149,7 +189,7 @@ impl Locals {
                 !excluded.contains(&key)
                     && n >= match (leaf, key) {
                         (true, Slot(_)) => 1,
-                        (true, GlobalAddress(_)) => 4,
+                        (true, GlobalAddress(_) | Literal(_)) => 4,
                         (true, Frame) => unreachable!(),
                         (false, Slot(_)) if scratch => 2,
                         (false, _) => 3,
@@ -157,7 +197,11 @@ impl Locals {
             })
             .collect::<Vec<_>>();
         scored.sort_by_key(|(key, c)| {
-            core::cmp::Reverse((leaf && slots <= 6 && matches!(key, Slot(_)), c.score))
+            core::cmp::Reverse((
+                !matches!(key, Literal(_)),
+                leaf && slots <= 6 && matches!(key, Slot(_)),
+                c.score,
+            ))
         });
         let limit = if leaf {
             6
@@ -189,7 +233,7 @@ impl Locals {
         };
         let mut next = 0;
         for (key, c) in scored {
-            let kind = if c.mixed { None } else { c.kind };
+            let kind = if c.mixed { None } else { c.written.or(c.kind) };
             if let Slot(s) = key
                 && !leaf
             {
@@ -234,6 +278,9 @@ impl Locals {
         let adjusted = off + self.base as i64;
         (off < -256 && adjusted >= 0 && self.registers.first() == Some(&Input::Frame))
             .then_some((self.first(), adjusted))
+    }
+    pub(super) fn literal(&self, n: i64) -> Option<u32> {
+        self.lookup(Input::Literal(n))
     }
     pub(super) fn address(&self, n: usize) -> Option<u32> {
         self.lookup(Input::GlobalAddress(n))
@@ -283,7 +330,9 @@ impl Arm<'_> {
             self.add(self.locals.first(), 29, -(base as i64));
         }
         for i in 0..count {
-            if let Input::GlobalAddress(n) = self.locals.registers[i] {
+            if let Input::Literal(v) = self.locals.registers[i] {
+                self.imm(self.locals.first() + i as u32, v);
+            } else if let Input::GlobalAddress(n) = self.locals.registers[i] {
                 self.raw_address(self.locals.first() + i as u32, n, false);
             }
         }

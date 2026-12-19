@@ -466,6 +466,52 @@ impl Machine for Rv<'_> {
             self.normalize(k, d);
         }
     }
+    fn reciprocal(&mut self, op: B, d: u32, x: u32, p: division::Reciprocal) {
+        self.imm(5, p.multiplier as i64);
+        // A 32-bit signed numerator is sign extended and its multiplier
+        // is zero extended, so their full product already includes the
+        // top multiplier bit. The 64-bit case uses MULH or MULHU.
+        let mul = if p.word {
+            0x02000033
+        } else if p.signed {
+            0x02001033
+        } else {
+            0x02003033
+        };
+        self.emit(r(mul, 6, x, 5));
+        let mut shift = i64::from(p.shift) + if p.word { 32 } else { 0 };
+        if p.adjust {
+            if p.signed {
+                if !p.word {
+                    self.sum(6, 6, x);
+                }
+            } else {
+                if p.word {
+                    self.shr(6, 6, 32);
+                    shift -= 32;
+                }
+                self.diff(5, x, 6);
+                self.shr(5, 5, 1);
+                self.sum(6, 6, 5);
+            }
+        }
+        if shift > 0 {
+            self.emit(i(if p.signed { 0x40005013 } else { 0x5013 }, 6, 6, shift));
+        }
+        if p.signed {
+            self.shr(5, x, 63);
+            self.sum(6, 6, 5);
+        }
+        if op == B::Rem {
+            self.imm(5, p.magnitude as i64);
+            self.emit(r(0x02000033, 6, 6, 5));
+            self.diff(d, x, 6);
+        } else if p.negative {
+            self.diff(d, 0, 6);
+        } else {
+            self.mov(d, 6);
+        }
+    }
     fn immediate(&mut self, b: B, k: K, n: i32, d: u32, x: u32) {
         use B::*;
         let num = i64::from(n);

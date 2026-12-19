@@ -13,6 +13,32 @@ mod system;
 mod windows;
 #[cfg(not(target_os = "none"))]
 pub(super) use windows::{win_api, win_thread};
+// A positive divisor of the form 2^h +/- 2^l permits a remainder
+// with two shifted additions/subtractions instead of a literal and MSUB.
+fn shifted_remainder(magnitude: u64) -> Option<(bool, u32, u32)> {
+    let lo = magnitude.trailing_zeros();
+    let odd = magnitude >> lo;
+    let (add, top) = if (odd - 1).is_power_of_two() {
+        (false, odd - 1)
+    } else {
+        let higher = odd.checked_add(1)?;
+        if !higher.is_power_of_two() {
+            return None;
+        }
+        (true, higher)
+    };
+    let hi = lo + top.trailing_zeros();
+    (hi < 64).then_some((add, lo, hi))
+}
+fn reciprocal_factor(p: division::Reciprocal, b: B) -> i64 {
+    let m = p.multiplier as i64;
+    if p.negative && b == B::Div {
+        m.wrapping_neg()
+    } else {
+        m
+    }
+}
+
 // Logical immediates consist of a rotated run of ones repeated in every
 // 2, 4, 8, 16, 32 or 64-bit element. Find the fundamental period, then
 // reject any element with more than one run.
@@ -103,6 +129,13 @@ pub(super) fn patch(bytes: &mut [u8], at: usize, dest: usize) -> Result<()> {
 }
 
 impl Arm<'_> {
+    fn literal(&mut self, temp: u32, v: i64) -> u32 {
+        if let Some(r) = self.locals.literal(v) {
+            return r;
+        }
+        self.imm(temp, v);
+        temp
+    }
     fn raw_address(&mut self, reg: u32, index: usize, func: bool) {
         let pos = self.pos();
         if func {
@@ -397,7 +430,30 @@ impl Machine for Arm<'_> {
     }
     fn source_reg(&self, slot: usize, k: K) -> Option<u32> {
         let reg = self.locals.slot(slot)?;
-        (self.locals.kind(reg) == Some(k)).then_some(reg)
+        super::slots::same_scalar(self.locals.kind(reg)?, k).then_some(reg)
+    }
+    fn read_reg(&self, slot: usize, k: K, tail: &[super::super::ir::Op]) -> Option<u32> {
+        let r = self.locals.slot(slot)?;
+        if self
+            .locals
+            .kind(r)
+            .is_some_and(|t| super::slots::same_scalar(t, k))
+        {
+            return Some(r);
+        }
+        // SMULL sign extends both inputs. No later use needs the high
+        // bits of the dividend when computing just this quotient.
+        if k == K::I
+            && let [Kst(n), Bin(B::Div, K::I), ..] = *tail
+            && let Some(p) = division::Reciprocal::new(k, n)
+            && !p.adjust
+        {
+            return Some(r);
+        }
+        None
+    }
+    fn constant_reg(&self, v: i64) -> Option<u32> {
+        self.locals.literal(v)
     }
     fn local_reg(&self, slot: usize) -> Option<u32> {
         self.locals.slot(slot)
@@ -467,6 +523,95 @@ impl Machine for Arm<'_> {
             self.float_out(b);
         } else {
             self.normalize(b, 0);
+        }
+    }
+    // A shifted or multiplied operand is consumed immediately. If the
+    // second value follows it, only borrow an unaliased register and
+    // commute an operation whose integer result is order independent.
+    fn fused_operand(
+        &self,
+        op: super::super::ir::Op,
+        tail: &[super::super::ir::Op],
+    ) -> Option<(B, Option<u32>)> {
+        use B::*;
+        let (first, k, n) = match op {
+            Immediate(b, k, n) => (b, k, n),
+            Bin(Mul, k) => (Mul, k, 0),
+            _ => return None,
+        };
+        if !matches!(k, K::I | K::U | K::L | K::UL) {
+            return None;
+        }
+        let (user, t, y) = match *tail {
+            [Bin(b, t), ..] => (b, t, None),
+            [Local(s, u), Bin(b, t), ..] if b != Sub && !u.real() => {
+                let r = if u.size() == 4 && k.size() == 4 {
+                    self.local_reg(s)
+                } else {
+                    self.source_reg(s, u)
+                };
+                (b, t, Some(r?))
+            }
+            _ => return None,
+        };
+        if k != t {
+            return None;
+        }
+        match first {
+            Mul if matches!(user, Add | Sub) => {}
+            Shl | Shr
+                if (0..(k.size() * 8) as i32).contains(&n)
+                    && matches!(user, Add | Sub | Or | And | Xor) => {}
+            _ => return None,
+        }
+        Some((user, y))
+    }
+    fn fused(
+        &mut self,
+        op: super::super::ir::Op,
+        user: B,
+        d: u32,
+        x: u32,
+        y: u32,
+        factor: Option<u32>,
+    ) {
+        use B::*;
+        let (first, k, n) = match op {
+            Immediate(b, k, n) => (b, k, n),
+            Bin(Mul, k) => (Mul, k, 0),
+            _ => unreachable!(),
+        };
+        let sf = if k.size() == 8 { 1 << 31 } else { 0 };
+        if first == Mul && !(n > 0 && n.count_ones() == 1) {
+            let m = factor.unwrap_or_else(|| self.literal(16, n as i64));
+            self.emit(
+                sf | 0x1b000000 | m << 16 | u32::from(user == Sub) << 15 | y << 10 | x << 5 | d,
+            );
+        } else {
+            let shift = if first == Mul {
+                n.trailing_zeros()
+            } else {
+                n as u32
+            };
+            let mode = if first != Shr {
+                0
+            } else if k.unsigned() {
+                1
+            } else {
+                2
+            };
+            let opcode = match user {
+                Add => 0x0b000000,
+                Sub => 0x4b000000,
+                And => 0x0a000000,
+                Or => 0x2a000000,
+                Xor => 0x4a000000,
+                _ => unreachable!(),
+            };
+            self.emit(sf | opcode | mode << 22 | x << 16 | shift << 10 | y << 5 | d);
+        }
+        if k == K::I {
+            self.normalize(k, d);
         }
     }
     // A W-register operation preserves the low word and clears the high
@@ -560,14 +705,75 @@ impl Machine for Arm<'_> {
                 sf | opcode | field
             }
             _ => {
-                self.imm(1, n as i64);
-                self.binary(op, k, d, x, 1, false);
+                let reg = self.literal(1, n as i64);
+                self.binary(op, k, d, x, reg, false);
                 return;
             }
         };
         self.emit(insn | x << 5 | d);
         if !word && !(k == K::I && (op == B::Shr || op == B::And && n >= 0)) {
             self.normalize(k, d);
+        }
+    }
+    fn reciprocal(&mut self, op: B, d: u32, x: u32, p: division::Reciprocal) {
+        // x16 and x17 are scratch registers, including when the quotient
+        // is assigned back to the register holding the dividend.
+        let negative = op == B::Div && p.negative;
+        let m = self.literal(16, reciprocal_factor(p, op));
+        let mul = match (p.word, p.signed) {
+            (true, true) if !p.adjust => 0x9b207c11, // smull
+            (true, true) => 0x9b007c11,              // mul with full sign-extended dividend
+            (true, false) => 0x9bb07c11,             // umull
+            (false, true) => 0x9b507c11,             // smulh
+            (false, false) => 0x9bd07c11,            // umulh
+        };
+        self.emit((mul & !(31 << 16)) | m << 16 | x << 5);
+        let mut shift = u32::from(p.shift) + if p.word { 32 } else { 0 };
+        if p.adjust {
+            if p.signed {
+                if !p.word {
+                    if !negative {
+                        self.emit(0x8b000231 | x << 16);
+                    } else if p.multiplier > 1 << 63 {
+                        self.emit(0xcb000231 | x << 16);
+                    }
+                }
+            } else {
+                if p.word {
+                    self.emit(0xd360fe31);
+                    shift -= 32;
+                }
+                self.emit(0xcb110010 | x << 5); // sub x16,x,x17
+                self.emit(0x8b500631); // add x17,x17,x16,lsr #1
+            }
+        }
+        let q = if op == B::Rem { 17 } else { d };
+        let out = if p.signed { 17 } else { q };
+        if shift > 0 {
+            let kind = if p.signed { 0x9340fc00 } else { 0xd340fc00 };
+            self.emit(kind | shift << 16 | 17 << 5 | out);
+        } else {
+            self.mov(out, 17);
+        }
+        if p.signed {
+            // A negative divisor has already negated the multiplier.
+            // Round negative products up to truncate toward zero.
+            let sign = if negative || op == B::Div && p.word && !p.adjust {
+                17
+            } else {
+                x
+            };
+            self.emit(0x8b40fc00 | sign << 16 | 17 << 5 | q);
+        }
+        if op == B::Rem {
+            if let Some((add, lo, hi)) = shifted_remainder(p.magnitude) {
+                let first = if add { 0x8b000000 } else { 0xcb000000 };
+                self.emit(first | 17 << 16 | lo << 10 | x << 5 | 16);
+                self.emit(0xcb000000 | 17 << 16 | hi << 10 | 16 << 5 | d);
+                return;
+            }
+            let den = self.literal(16, p.magnitude as i64);
+            self.emit(0x9b008000 | den << 16 | x << 10 | 17 << 5 | d); // msub d,x17,den,x
         }
     }
     fn div_shift(&mut self, b: B, k: K, d: u32, x: u32, s: u32) {
@@ -766,8 +972,8 @@ impl Machine for Arm<'_> {
             self.emit(cmp | (v.unsigned_abs() as u32) << 10 | x << 5);
             self.jump_flags(condition(b, k), near)
         } else {
-            self.imm(1, v);
-            self.compare(b, k, x, 1, near)
+            let y = self.literal(1, v);
+            self.compare(b, k, x, y, near)
         }
     }
     fn compare(&mut self, b: B, k: K, x: u32, y: u32, near: bool) -> usize {

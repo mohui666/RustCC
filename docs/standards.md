@@ -914,5 +914,9 @@
 | live ranges across calls on switch and loop edges | 6.5.3.3+6.8.5.3+6.8.6.4 | run | PASS |
 | signed comparison after a narrow operation | 6.3.1.3+6.5.9 | run | PASS |
 | assignment expression with a masked long | 6.5.11+6.5.17 | run | PASS |
+| constant quotient and remainder with both signs | 6.5.6+6.3.1.3 | run | PASS |
+| multiply and shift operands with distinct widths | 6.5.6+6.5.7+6.5.8 | run | PASS |
+| fixed trip counts and externally visible induction values | 6.8.6.4+6.8.7.2 | run | PASS |
+| aligned locals and captured parameters | 6.5.3.3+6.7.6 | run | PASS |
 
-912 / 912 matched expectations.
+916 / 916 matched expectations.

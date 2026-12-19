@@ -331,25 +331,24 @@ impl Arm<'_> {
         // Each byte of the reduction identifies one group of
         // eight consecutive input bytes. Retain order so the
         // lowest set bit locates the first nonempty group.
-        self.emit(0xf101005f);
+        // Reserve one whole block before each iteration. Post-indexed
+        // loads advance both pointers only after reading the upper half.
+        self.emit(0xf1010042); // subs x2,x2,#64
         let small = self.hole(0x54000003);
         let block = self.pos();
-        self.code(&[0xad400861, 0xad411063]); // q1..q4
+        self.code(&[0xad411063, 0xacc20861]); // q3,q4 then q1,q2, x3+=64
         if find {
             self.code(&[0x6e208c21, 0x6e208c42, 0x6e208c63, 0x6e208c84]);
         } else {
-            self.code(&[0xad404430, 0xad414c32]); // q16..q19
+            self.code(&[0xad414c32, 0xacc24430]); // q18,q19 then q16,q17, x1+=64
             self.code(&[0x6e301c21, 0x6e311c42, 0x6e321c63, 0x6e331c84]);
         }
         self.code(&[0x6e22a421, 0x6e24a463, 0x6e23a421, 0x6e21a421, 0x9e660025]);
         let hit = self.hole(0xb5000005);
-        if !find {
-            self.add(1, 1, 64);
-        }
-        self.add(3, 3, 64);
-        self.code(&[0xd1010042, 0xf101005f]);
+        self.emit(0xf1010042);
         self.back(0x54000002, block);
         self.here(small);
+        self.add(2, 2, 64);
         self.emit(0xf100405f);
         let small16 = self.hole(0x54000003);
         let done = self.scan_vectors(find);
@@ -368,6 +367,7 @@ impl Arm<'_> {
         let tiny = self.hole(0x14000000);
         self.here(hit);
         self.code(&[0xdac000a5, 0xdac010a5, 0x927d08a5]); // ctz(x5) & 56
+        self.add(5, 5, -64); // relative to the already advanced pointers
         if find {
             self.code(&[0xfc656861, 0x2e208c21, 0x9e660024, 0x8b050063]);
         } else {

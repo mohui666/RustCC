@@ -94,7 +94,7 @@ impl Encoder {
                 _ => continue,
             };
             let (ty, score) = scores.entry(slot).or_insert((k, 0));
-            if *ty != k || k.size() < 4 {
+            if !slots::same_scalar(*ty, k) || k.size() < 4 {
                 bad.insert(slot);
             }
             *score += cost;
@@ -194,7 +194,9 @@ impl Encoder {
     pub(super) fn update_home(&mut self, r: u8, k: K, x: i32) {
         let reg = r & 7;
         let prefix = if k.size() == 8 { 0x49 } else { 0x41 };
-        if let Ok(n) = i8::try_from(x) {
+        if matches!(x, 1 | -1) {
+            self.raw(&[prefix, 0xff, 0xc0 | reg | (u8::from(x < 0) << 3)]);
+        } else if let Ok(n) = i8::try_from(x) {
             self.raw(&[prefix, 0x83, 0xc0 | reg, n as u8]);
         } else {
             self.raw(&[prefix, 0x81, 0xc0 | reg]);

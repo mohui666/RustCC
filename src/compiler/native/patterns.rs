@@ -155,6 +155,45 @@ pub(super) struct Counted<'a> {
     pub len: usize,
 }
 impl<'a> Counted<'a> {
+    // Preserve a loop's private labels only when at least one register
+    // encoder can use the body. A syntactically counted loop that calls a
+    // function, divides, or uses wider locals still benefits from ordinary
+    // control-flow layout, liveness, and instruction selection.
+    fn supported(mut ops: &[Op], index: usize) -> bool {
+        use B::*;
+        while let Some((&op, tail)) = ops.split_first() {
+            ops = tail;
+            match op {
+                Addr(s) if s != index => {}
+                Local(_, K::U | K::I)
+                | Global(_)
+                | Dup
+                | Load(K::U | K::I)
+                | Cast(K::U | K::I, K::U | K::I) => {}
+                Kst(x) if (i32::MIN as i64..=u32::MAX as i64).contains(&x) => {}
+                Immediate(Add | Sub | Mul | And | Or | Xor | Shl | Shr, K::U | K::I, _)
+                | Immediate(Mul, K::L, _) => {}
+                Bin(Add | Sub | Mul | And | Or | Xor, K::U | K::I) | Bin(Add, K::UL) => {}
+                Bin(cmp, K::I | K::U) if cmp.comparison() => {
+                    let Some(sel) = Selection::parse(tail) else {
+                        return false;
+                    };
+                    if sel.dst == index
+                        || ![sel.yes, sel.no]
+                            .iter()
+                            .all(|v| matches!(v, Add | Sub | Mul | And | Or | Xor))
+                    {
+                        return false;
+                    }
+                    ops = &tail[sel.len..];
+                }
+                Store(K::I | K::U) if tail.first() == Some(&Pop) => ops = &tail[1..],
+                _ => return false,
+            }
+        }
+        true
+    }
+
     pub fn parse(ops: &'a [Op]) -> Option<Self> {
         let [
             Label(test),
@@ -187,7 +226,7 @@ impl<'a> Counted<'a> {
         let [code @ .., Jump(next)] = &rest[..end] else {
             return None;
         };
-        if next != step || code.is_empty() {
+        if next != step || code.is_empty() || !Self::supported(code, *index) {
             return None;
         }
 

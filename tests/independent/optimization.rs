@@ -96,3 +96,112 @@ int main(int argc, char **argv) {{
     }
     Ok(())
 }
+
+// Exercise signed and unsigned constant quotients, remainders and
+// multiply/shift operands in the same live register set. A single image
+// receives inputs on both sides of the signed boundary.
+#[test]
+fn invariant_divisors_and_shifted_operands() -> Result {
+    use std::fmt::Write;
+    let divisors: [(u64, i64, u32, i32); 6] = [
+        (3, -7, 6, -13),
+        (14, 19, 35, 23),
+        (127, -128, 1024, -101),
+        (
+            0x8000_0000_0000_0001,
+            0x4000_0000_0000_0001,
+            u32::MAX,
+            i32::MAX,
+        ),
+        (u64::MAX - 2, -i64::MAX, 0x8000_0003, -i32::MAX),
+        (1_000_000_007, 654_321, 0x4000_0011, -765_431),
+    ];
+    let mut source = String::from(
+        r#"
+#include <stdlib.h>
+#include <stdio.h>
+typedef unsigned long U;
+int main(int argc, char **argv) {
+    if (argc != 2) return 1;
+    U x = strtoul(argv[1], nullptr, 10);
+    long y = (long)x;
+    unsigned z = (unsigned)x;
+    int w = (int)x;
+"#,
+    );
+    for (i, (a, b, c, d)) in divisors.iter().enumerate() {
+        let m = 3 + 10 * i;
+        let s = 1 + 4 * i;
+        writeln!(
+            source,
+            r#"
+    printf("%lu %lu %ld %ld %u %u %d %d %lu %u %u\n",
+        x / {a}ul, x % {a}ul, y / ({b}l), y % ({b}l),
+        z / {c}u, z % {c}u, w / ({d}), w % ({d}),
+        x - (U)(y / ({b}l)) * {m}ul, (z << {s}) ^ z, z - (unsigned)(w >> {s}));
+    x = ((x * {m}ul + z) ^ (x >> {s})) + (x % {a}ul);
+    z = z * {m}u + (unsigned)x;
+    w = (int)z;
+    y = (long)x;"#
+        )?;
+    }
+    source.push_str("return 0;}\n");
+    let name = "invariant-divisors";
+    let mut program = analyze(&source).map_err(|e| e.render(name, &source))?;
+    for level in [0, 2] {
+        if level == 2 {
+            program.optimize_size_and_calls();
+        }
+        let image = Target::NATIVE
+            .map(|t| program.executable(t))
+            .transpose()
+            .map_err(|e| e.message)?;
+        for seed in [
+            0u64,
+            1,
+            0x8000_0000,
+            0x8000_0000_0000_0000,
+            0x7fff_ffff_ffff_ffff,
+            u64::MAX,
+        ] {
+            let mut x = seed;
+            let mut z = x as u32;
+            let mut expected = String::new();
+            for (i, &(a, b, c, d)) in divisors.iter().enumerate() {
+                let y = x as i64;
+                let w = z as i32;
+                let m = 3 + 10 * i as u64;
+                let s = 1 + 4 * i;
+                writeln!(
+                    expected,
+                    "{} {} {} {} {} {} {} {} {} {} {}",
+                    x / a,
+                    x % a,
+                    y / b,
+                    y % b,
+                    z / c,
+                    z % c,
+                    w / d,
+                    w % d,
+                    x.wrapping_sub(((y / b) as u64).wrapping_mul(m)),
+                    (z << s) ^ z,
+                    z.wrapping_sub((w >> s) as u32)
+                )?;
+                x = (x.wrapping_mul(m).wrapping_add(z as u64) ^ (x >> s)).wrapping_add(x % a);
+                z = z.wrapping_mul(m as u32).wrapping_add(x as u32);
+            }
+            let arg = seed.to_string();
+            let (code, out) = program
+                .run_with_args(&[name.into(), arg.clone()])
+                .map_err(|e| e.message)?;
+            assert_eq!(code, 0);
+            assert_eq!(out, expected.as_bytes(), "VM -O{level} {seed}");
+            if let Some(binary) = &image {
+                let run = run_native(name, binary, &[&arg])?;
+                assert!(run.status.success(), "-O{level} {seed} {run:?}");
+                assert_eq!(run.stdout, expected.as_bytes(), "-O{level} {seed}");
+            }
+        }
+    }
+    Ok(())
+}
